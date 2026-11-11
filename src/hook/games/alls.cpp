@@ -812,11 +812,18 @@ static unsigned char g_aimeUid[4], g_aimeBcd[10];
 static int g_aimeIdReady;
 static char g_aimeAccess[WL_OPTION_VALUE_SIZE];
 
+// The card stays on the reader 3 s after Insert / P1_Card is let go, as a real one held to it:
+// amdaemon polls twice a second, then reads the blocks; a card gone between the poll and the
+// reads gave blocks of zeros, and Aimedb an all-zero access code ("card not found"). The key's
+// state is the game's (it has the keyboard's focus), through the shared inputs.
 static int aime_card_held(void)
 {
-    if (g_table == g_inputs && wl_input_get(&g_inputs[IN_CARD]))
-        return 1;
-    return (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+    static volatile LONG until;
+    int held = (g_table == g_inputs && input_raw(IN_CARD)) || (GetAsyncKeyState(VK_INSERT) & 0x8000);
+    LONG now = (LONG)GetTickCount();
+    if (held)
+        InterlockedExchange(&until, now + 3000);
+    return held || until - now > 0;
 }
 
 static void aime_access_apply(const char *value)
