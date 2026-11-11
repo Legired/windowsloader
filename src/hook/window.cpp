@@ -17,6 +17,7 @@
 #include <windows.h>
 #include <stdio.h>
 
+#include "display.h"
 #include "hooks.h"
 #include "log.h"
 
@@ -178,6 +179,39 @@ static BOOL WINAPI hSetCursorPos(int x, int y)
     return TRUE;
 }
 
+static int is_minimize(int cmd)
+{
+    return cmd == SW_MINIMIZE || cmd == SW_SHOWMINIMIZED || cmd == SW_SHOWMINNOACTIVE || cmd == SW_FORCEMINIMIZE;
+}
+
+static BOOL(WINAPI *oShowWindow)(HWND, int);
+static BOOL WINAPI hShowWindow(HWND wnd, int cmd)
+{
+    HWND game = wl_display_hwnd();
+    if (g_wl.windowed && !wl_busy() && game && wnd == game && is_minimize(cmd))
+    {
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 8)
+            wl_log("ShowWindow(%d) ignored (windowed mode)", cmd);
+        return TRUE;
+    }
+    return oShowWindow(wnd, cmd);
+}
+
+static BOOL(WINAPI *oShowWindowAsync)(HWND, int);
+static BOOL WINAPI hShowWindowAsync(HWND wnd, int cmd)
+{
+    HWND game = wl_display_hwnd();
+    if (g_wl.windowed && !wl_busy() && game && wnd == game && is_minimize(cmd))
+    {
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 8)
+            wl_log("ShowWindowAsync(%d) ignored (windowed mode)", cmd);
+        return TRUE;
+    }
+    return oShowWindowAsync(wnd, cmd);
+}
+
 static WlHook g_hooks[] = {
     WL_HOOK(L"user32.dll", CreateWindowExA),
     WL_HOOK(L"user32.dll", CreateWindowExW),
@@ -187,6 +221,8 @@ static WlHook g_hooks[] = {
     WL_HOOK(L"user32.dll", ChangeDisplaySettingsExW),
     WL_HOOK(L"user32.dll", ClipCursor),
     WL_HOOK(L"user32.dll", SetCursorPos),
+    WL_HOOK(L"user32.dll", ShowWindow),
+    WL_HOOK(L"user32.dll", ShowWindowAsync),
 };
 
 void wl_window_hooks(void)

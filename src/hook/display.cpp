@@ -485,6 +485,16 @@ static void layout(void)
 {
     GetClientRect(g_wnd, &g_client);
     int w = g_client.right, h = g_client.bottom;
+    // UE4's SetFullscreenState, refused in windowed mode, shrinks the window to 0x0 (then
+    // Windows parks it at -32000,-32000). Do not place the picture there: restore the mode.
+    if (w <= 0 || h <= 0)
+    {
+        RECT wr;
+        GetWindowRect(g_wnd, &wr);
+        if (IsIconic(g_wnd) || wr.left <= -16000 || wr.top <= -16000)
+            InterlockedExchange(&g_apply, 1);
+        return;
+    }
     int stretch = g_mode == WL_MODE_WINDOW_STRETCH || g_mode == WL_MODE_FULLSCREEN_STRETCH || g_mode == WL_MODE_BORDERLESS_STRETCH;
     RECT frame = stretch ? g_client : fit(w, h, frame_aspect());
     RECT pic = frame, shown = frame;
@@ -606,11 +616,20 @@ static void apply_mode(void)
 {
     if (!g_wnd)
         return;
+    int iconic = IsIconic(g_wnd);
+    if (iconic || !IsWindowVisible(g_wnd))
+        ShowWindowAsync(g_wnd, SW_RESTORE);
     int mode = g_mode;
     screen_resolution(mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH);
     MONITORINFO mi = {sizeof mi};
     GetMonitorInfoW(MonitorFromWindow(g_wnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-    DWORD ex = (DWORD)GetWindowLongW(g_wnd, GWL_EXSTYLE) & ~(WS_EX_TOPMOST | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME);
+    DWORD ex = (DWORD)GetWindowLongW(g_wnd, GWL_EXSTYLE) & ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME);
+    int cover = mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH || mode == WL_MODE_BORDERLESS ||
+                mode == WL_MODE_BORDERLESS_STRETCH;
+    if (cover)
+        ex |= WS_EX_TOPMOST;
+    else
+        ex &= ~WS_EX_TOPMOST;
     int x, y, w, h;
     DWORD style;
 
@@ -668,10 +687,27 @@ static void apply_mode(void)
         y = work.top + (work.bottom - work.top - h) / 2;
     }
 
+    RECT wr;
+    GetWindowRect(g_wnd, &wr);
+    DWORD curStyle = (DWORD)GetWindowLongW(g_wnd, GWL_STYLE);
+    int already = !iconic && IsWindowVisible(g_wnd) && curStyle == style && wr.left == x && wr.top == y && wr.right == x + w &&
+                  wr.bottom == y + h;
+    if (already)
+    {
+        g_appliedMode = mode;
+        layout();
+        return;
+    }
+
     wl_busy_enter();
     SetWindowLongW(g_wnd, GWL_STYLE, (LONG)style);
     SetWindowLongW(g_wnd, GWL_EXSTYLE, (LONG)ex);
-    SetWindowPos(g_wnd, HWND_NOTOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    // SWP_NOACTIVATE + HWND_NOTOPMOST on an already visible window sends it behind the caller
+    // (UE4 retries exclusive fullscreen, the picture jumps in front then back). Resize in place.
+    UINT flags = SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE;
+    if (iconic || !IsWindowVisible(g_wnd))
+        flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+    SetWindowPos(g_wnd, cover ? HWND_TOPMOST : HWND_TOP, x, y, w, h, flags);
     wl_busy_leave();
     g_appliedMode = mode;
     layout();
@@ -789,6 +825,13 @@ static void focus_step(void)
 
 static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if ((msg == WM_SYSKEYDOWN && wp == VK_F4 && (lp & (1 << 29))) || msg == WM_CLOSE ||
+        (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE))
+    {
+        wl_log("display: Alt+F4, quit");
+        TerminateProcess(GetCurrentProcess(), 0);
+        return 0;
+    }
     LRESULT result;
     if (msg == g_focusMsg && g_focusMsg)
     {
@@ -828,6 +871,27 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     {
         apply_mode();
         return 0;
+    }
+    // UE4 reacts to a refused DXGI exclusive fullscreen by minimizing / parking the window at
+    // -32000,-32000. The picture then stays occluded. Keep the window where apply_mode put it.
+    if (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_MINIMIZE)
+        return 0;
+    // Arcade titles treat Alt-Tab as a cabinet fault (SWDC goes to ErrorMode).
+    // Swallow deactivate so the game keeps thinking it is in front.
+    if (msg == WM_ACTIVATEAPP && wp == FALSE)
+        return 0;
+    if (msg == WM_KILLFOCUS)
+        return 0;
+    if (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE)
+        return 0;
+    if (msg == WM_WINDOWPOSCHANGING && lp && !wl_busy())
+    {
+        WINDOWPOS *pos = (WINDOWPOS *)lp;
+        pos->flags |= SWP_NOZORDER;
+        if (pos->flags & SWP_HIDEWINDOW)
+            pos->flags &= ~SWP_HIDEWINDOW;
+        if (!(pos->flags & SWP_NOMOVE) && (pos->x <= -16000 || pos->y <= -16000))
+            pos->flags |= SWP_NOMOVE | SWP_NOSIZE;
     }
     if (msg == WM_PAINT || msg == WM_SIZE || msg == WM_ERASEBKGND)
         InterlockedExchange(&g_repaint, 1);

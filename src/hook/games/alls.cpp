@@ -272,6 +272,7 @@ enum
     IN_GREEN,
     IN_RED,
     IN_YELLOW,
+    IN_CARD,
     IN_COUNT
 };
 
@@ -296,6 +297,7 @@ static WlInput g_inputs[IN_COUNT] = {
     {"Green", "P1_Green", WL_INPUT_SWITCH, 0, 1, 0},
     {"Red", "P1_Red", WL_INPUT_SWITCH, 0, 1, 0},
     {"Yellow", "P1_Yellow", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static const struct
@@ -306,7 +308,7 @@ static const struct
     {IN_VIEW, 0, 1}, {IN_BLUE, 1, 15}, {IN_GREEN, 1, 14}, {IN_RED, 1, 13}, {IN_YELLOW, 1, 12}, {IN_PADDLE_LEFT, 1, 1}, {IN_PADDLE_RIGHT, 1, 0},
 };
 
-static volatile LONG g_io4Status = 0x02;
+static volatile LONG g_io4Status = 0x30; // already up: amdaemon often skips commands 01/02
 static LONG g_coins;
 static int g_coinWas;
 
@@ -799,12 +801,58 @@ static WlVirtualDevice g_vfd = {"COM4", NULL, vfd_read, vfd_write, vfd_modem, vf
 // 115200 bauds (segatools' board/sg-frame.c, sg-nfc.c, sg-led.c). Frames: E0, then the length
 // (the bytes up to the checksum), the address (0 the NFC reader, 8 its LEDs), a sequence number,
 // the command, the payload's length (an answer: its status first), the payload, an 8-bit sum; D0
-// escapes D0 and E0 (the byte minus 1 follows). No card is ever on it yet: a poll finds none.
+// escapes D0 and E0 (the byte minus 1 follows). Insert / P1_Card holds a virtual MIFARE Aime
+// (access code Game.AIME_ACCESS_CODE, default ).
 // ------------------------------------------------------------------------------
 
 static unsigned char g_aimeIn[512], g_aimeOut[1024];
 static int g_aimeInLength, g_aimeOutLength;
 static CRITICAL_SECTION g_aimeLock;
+static unsigned char g_aimeUid[4], g_aimeBcd[10];
+static int g_aimeIdReady;
+static char g_aimeAccess[WL_OPTION_VALUE_SIZE];
+
+static int aime_card_held(void)
+{
+    if (g_table == g_inputs && wl_input_get(&g_inputs[IN_CARD]))
+        return 1;
+    return (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+}
+
+static void aime_access_apply(const char *value)
+{
+    snprintf(g_aimeAccess, sizeof g_aimeAccess, "%s", value ? value : "");
+    g_aimeIdReady = 0;
+}
+
+static void aime_card_id(void)
+{
+    if (g_aimeIdReady)
+        return;
+    char code[64];
+    if (g_aimeAccess[0])
+        snprintf(code, sizeof code, "%s", g_aimeAccess);
+    else
+        wl_game_option("AIME_ACCESS_CODE", code, sizeof code);
+    char digits[21];
+    int n = 0;
+    for (const char *p = code; *p && n < 20; p++)
+        if (*p >= '0' && *p <= '9')
+            digits[n++] = *p;
+    while (n < 20)
+        digits[n++] = '0';
+    digits[20] = 0;
+    for (int i = 0; i < 10; i++)
+        g_aimeBcd[i] = (unsigned char)((digits[i * 2] - '0') << 4 | (digits[i * 2 + 1] - '0'));
+    g_aimeUid[0] = 0x01;
+    g_aimeUid[1] = g_aimeBcd[7];
+    g_aimeUid[2] = g_aimeBcd[8];
+    g_aimeUid[3] = g_aimeBcd[9];
+    if (g_aimeUid[0] == 0x88)
+        g_aimeUid[0] = 0x01;
+    g_aimeIdReady = 1;
+    wl_log("aime: virtual card access_code=%.20s (Insert / P1_Card)", digits);
+}
 
 static void aime_put(unsigned char b)
 {
@@ -858,7 +906,9 @@ static void aime_request(const unsigned char *r, int length)
         return;
     }
     static const unsigned char none = 0;
-    static const unsigned char block[16] = {0};
+    unsigned char block[16] = {0};
+    aime_card_id();
+    int present = aime_card_held();
     switch (cmd)
     {
     case 0x62: // reset
@@ -871,12 +921,34 @@ static void aime_request(const unsigned char *r, int length)
     case 0x32: // hardware version
         aime_answer(r, 0, g_game->aimeHardware, (int)strlen(g_game->aimeHardware));
         break;
-    case 0x42: // poll: no card
-        aime_answer(r, 0, &none, 1);
+    case 0x42: // poll: MIFARE when Insert / P1_Card is held
+        if (present)
+        {
+            unsigned char poll[7] = {1, 0x10, 4, g_aimeUid[0], g_aimeUid[1], g_aimeUid[2], g_aimeUid[3]};
+            aime_answer(r, 0, poll, 7);
+        }
+        else
+            aime_answer(r, 0, &none, 1);
         break;
-    case 0x52: // a card's block (none)
+    case 0x52: // a card's block (UID + block number in the request)
+    {
+        int blockNo = n >= 5 ? r[9] : 0;
+        if (present)
+        {
+            if (blockNo == 0)
+            {
+                memcpy(block, g_aimeUid, 4);
+                block[4] = (unsigned char)(g_aimeUid[0] ^ g_aimeUid[1] ^ g_aimeUid[2] ^ g_aimeUid[3]);
+                block[5] = 0x08;
+                block[6] = 0x04;
+            }
+            else if (blockNo == 2) // an Aime's access code: bytes 6 to 15 of block 2 (amdaemon reads them
+                                   // there; at 0 to 9 it read 00000001000000000000 for every card)
+                memcpy(block + 6, g_aimeBcd, 10);
+        }
         aime_answer(r, 0, block, 16);
         break;
+    }
     case 0x61: // hex data
         aime_answer(r, n == 0x2B ? 0x20 : 0, NULL, 0);
         break;
@@ -1452,6 +1524,12 @@ static const WlOptionChoice g_cabinets[] = {
     {NULL, NULL},
 };
 
+static const WlOptionChoice g_titleServers[] = {
+    {"LOCAL", WL_N("Local (windowsloader)")},
+    {"ARTEMIS", WL_N("Artemis")},
+    {NULL, NULL},
+};
+
 static const WlGameOption g_swdcOptions[] = {
     {"CABINET", WL_N("Type de borne"),
      WL_N("Cabinet : la borne complète, avec son tableau de bord (les boutons du volant, la vitesse) et sa carte LED, et leurs sorties "
@@ -1460,6 +1538,19 @@ static const WlGameOption g_swdcOptions[] = {
     {"LANGUAGE", WL_N("Langue des messages d'amdaemon"),
      WL_N("Les écrans d'erreur et d'avertissement de la plateforme (Error 4103...). Les textes du jeu restent en japonais."),
      WL_OPTION_CHOICE, g_languages, 0, 0, "ENGLISH", 1, NULL},
+    {"TITLE_SERVER", WL_N("Serveur titre"),
+     WL_N("LOCAL : ABaaS dans windowsloader. ARTEMIS : le jeu et Aime parlent à ton serveur (hôte et port ci-dessous, Aimedb :22345). "
+          "ALL.Net d'amdaemon reste local. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
+    {"TITLE_HOST", WL_N("Hôte du serveur"),
+     WL_N("IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+    {"TITLE_PORT", WL_N("Port du serveur"),
+     WL_N("Port HTTP du titre ABaaS, 80 en général. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 0, aime_access_apply},
 };
 
 // Initial D Zero's: the same language of amdaemon's messages
@@ -1482,14 +1573,14 @@ static void amdaemon_settings(void)
     if (!n || n + 32 > MAX_PATH)
         return;
     swprintf(path + n, MAX_PATH - n, L"windowsloader-%S-amdaemon.json", g_game->name);
-    char json[512];
+    char json[768];
     int len = snprintf(json, sizeof json,
                        "{\r\n"
                        "    \"common\" : { \"max_player\" : 1, \"language\" : \"%s\", \"custom_resource_id\" : [\"common\"] },\r\n"
                        "    \"allnet_accounting\" : { \"enable\" : false },\r\n"
                        "    \"net_delivery\" : { \"enable\" : false },\r\n"
                        "    \"emoney\" : { \"enable\" : false },\r\n"
-                       "    \"abaas_log\" : { \"enable\" : false },\r\n"
+                       "    \"abaas_log\" : { \"enable\" : true, \"root_path\" : \"log\" },\r\n"
                        "    \"lan_install\" : { \"enable\" : false }\r\n"
                        "}\r\n",
                        name);

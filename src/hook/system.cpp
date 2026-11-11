@@ -21,9 +21,11 @@
 #include <shellapi.h>
 #include <strmif.h>
 #include <stdio.h>
+#include <string.h>
 
 struct sockaddr; // read as bytes: winsock's headers are not needed
 
+#include "game.h"
 #include "hooks.h"
 #include "wlshared.h"
 #include "ioports.h"
@@ -676,6 +678,8 @@ static LSTATUS vkey_set(int k, const char *name, DWORD type, const BYTE *data, D
     }
     LeaveCriticalSection(&g_vkeyLock);
     wl_log("registry: HKLM\\%s %s written (type %lu, %lu bytes, kept for this run)", g_vkeys[k].path, name ? name : "(default)", type, size);
+    if (v && name && !_stricmp(name, "SystemError") && v->type == REG_SZ && v->size)
+        wl_log("registry: SystemError = %.*s", (int)v->size, (const char *)v->data);
     return ERROR_SUCCESS;
 }
 
@@ -1166,6 +1170,10 @@ static void OutputDebugString_log(const char *text)
     static volatile LONG logged;
     if (InterlockedIncrement(&logged) <= 2000)
         wl_log("debug: %s", text);
+    if (text && strstr(text, "NewcomerRegister"))
+        wl_swdc_on_debug(text);
+    else if (text && (strstr(text, "[GameOver] DataSaveStart") || strstr(text, "[Continue] StartDataSave")))
+        wl_swdc_on_debug(text);
 }
 
 static void(WINAPI *oOutputDebugStringA)(LPCSTR);

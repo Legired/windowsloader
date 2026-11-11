@@ -28,7 +28,8 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
 int wl_game_unis(const wchar_t *exePath, const char **name, const char **title);     // UNIS PC (Crazy Ride, x64)
 int wl_game_alls(const wchar_t *exePath, const char **name, const char **title);     // Sega ALLS (SWDC, x64: amdaemon and the game)
 void wl_allnet_start(unsigned gateway); // allnet.cpp, in amdaemon: ALL.Net and the title server on this PC (gateway 0xC0A8AC01: 192.168.172.1)
-void wl_allnet_game(void);              // allnet.cpp, in the game: its title server's connections to that server
+void wl_allnet_game(void);              // allnet.cpp, in the game: local ABaaS, or Artemis when TITLE_SERVER=ARTEMIS
+void wl_swdc_on_debug(const char *text); // allnet.cpp: capture NewcomerRegister name/team and POST /api/user/save
 int wl_game_stormracer(const wchar_t *exePath, const char **name, const char **title); // Storm Racer G (usb_io.dll)
 int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title);     // Initial D 7 and 8's card unit (picodaemon.exe)
 int wl_game_wahlap(const wchar_t *exePath, const char **name, const char **title);     // Storm Rider (motobikeio.dll)
@@ -67,7 +68,7 @@ enum
     WL_OPTION_BOOL,   // a box
     WL_OPTION_CHOICE, // a list
     WL_OPTION_INT,    // a slider, min..max
-    WL_OPTION_TEXT    // a field (a path)
+    WL_OPTION_TEXT    // a field the player types (a path, a host, a card number)
 };
 
 struct WlOptionChoice
