@@ -35,6 +35,7 @@
 #include "display.h"
 #include "servoboard.h"
 #include "game.h"
+#include "link.h"
 #include "hooks.h"
 #include "inputs.h"
 #include "jvs.h"
@@ -1558,6 +1559,10 @@ static const WlGameOption g_swdcOptions[] = {
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, aime_access_apply},
+    {"LINK", WL_N("Link en LAN (adresses des PC)"),
+     WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "
+          "Vide : la borne reste seule. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
 
 // Initial D Zero's: the same language of amdaemon's messages
@@ -1766,9 +1771,27 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
         CloseHandle(CreateThread(NULL, 0, inputs_writer, NULL, 0, NULL));
         // The title server's connections to this PC's server, with its AES key (allnet.cpp)
         wl_allnet_game();
-        // The main cabinet finds itself by its broadcast (UMainDetector, UDP 40257 to
-        // 192.168.172.255): alone, it hears its own ("CONNECT MAIN CABINET")
-        wl_system_loopback_broadcast(1);
+        // Several PCs ([Game.swdc] LINK, link.cpp): cabinet k is 192.168.172.(10 + k), LINK's PC k
+        // (its card's address, MainDetector's broadcast to 192.168.172.255 to each PC of LINK, the
+        // matching server's and the cabinets' peer-to-peer packets translated both ways). Cabinet 1
+        // is the main one: the others lose LanServer.dat. Alone, the main cabinet finds itself by
+        // its broadcast (UMainDetector, UDP 40257 to 192.168.172.255): it hears its own ("CONNECT
+        // MAIN CABINET")
+        if (wl_link_settings(GetModuleHandleW(NULL)))
+        {
+            wl_link_virtual_net_from("192.168.172", 11);
+            int k = wl_link_cabinet();
+            unsigned char macK[6];
+            memcpy(macK, mac, 6);
+            macK[5] = (unsigned char)(mac[5] + k - 1);
+            wl_netenv_fake(0xC0A8AC00u | (unsigned)(10 + k), 0xC0A8AC01, macK);
+            if (k != 1)
+                DeleteFileW(lanServer);
+            wl_log("alls: link cabinet %d of %d (192.168.172.%d)%s", k, wl_link_count(), 10 + k,
+                   k == 1 ? ", the main one" : "");
+        }
+        else
+            wl_system_loopback_broadcast(1);
     }
     return 1;
 }

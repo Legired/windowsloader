@@ -825,11 +825,21 @@ static void focus_step(void)
 
 static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
-    if ((msg == WM_SYSKEYDOWN && wp == VK_F4 && (lp & (1 << 29))) || msg == WM_CLOSE ||
-        (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE))
+    // Alt+F4 quits. Any other close asked of the window (WM_CLOSE, the window menu's Close,
+    // something sent while the player went back to Windows) is noted and left out: it quit
+    // the game in the middle of a race.
+    if (msg == WM_SYSKEYDOWN && wp == VK_F4 && (lp & (1 << 29)))
     {
         wl_log("display: Alt+F4, quit");
         TerminateProcess(GetCurrentProcess(), 0);
+        return 0;
+    }
+    if (msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE))
+    {
+        int altF4 = (GetAsyncKeyState(VK_MENU) & 0x8000) && (GetAsyncKeyState(VK_F4) & 0x8000);
+        wl_log("display: %s%s", msg == WM_CLOSE ? "WM_CLOSE" : "SC_CLOSE", altF4 ? " with Alt+F4 held, quit" : " left out (not Alt+F4)");
+        if (altF4)
+            TerminateProcess(GetCurrentProcess(), 0);
         return 0;
     }
     LRESULT result;

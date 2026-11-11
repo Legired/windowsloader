@@ -136,13 +136,6 @@ static int menu_key_pressed(void)
 int wl_menu_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT *result)
 {
     *result = 0;
-    if ((msg == WM_SYSKEYDOWN && wp == VK_F4 && (lp & (1 << 29))) || msg == WM_CLOSE ||
-        (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE))
-    {
-        wl_log("menu: Alt+F4, quit");
-        TerminateProcess(GetCurrentProcess(), 0);
-        return 1;
-    }
     // F10 is a system key: DefWindowProc would open the window menu with it and keep the keyboard
     if ((msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) && wp == VK_F10)
         return 1;

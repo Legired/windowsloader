@@ -1170,10 +1170,6 @@ static void OutputDebugString_log(const char *text)
     static volatile LONG logged;
     if (InterlockedIncrement(&logged) <= 2000)
         wl_log("debug: %s", text);
-    if (text && strstr(text, "NewcomerRegister"))
-        wl_swdc_on_debug(text);
-    else if (text && (strstr(text, "[GameOver] DataSaveStart") || strstr(text, "[Continue] StartDataSave")))
-        wl_swdc_on_debug(text);
 }
 
 static void(WINAPI *oOutputDebugStringA)(LPCSTR);
