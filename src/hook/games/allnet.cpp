@@ -61,22 +61,45 @@ static char g_titleUri[64] = ALLNET_ADDRESS; // PowerOn uri/host (hostname only:
 static int g_titleArtemis;                   // TITLE_SERVER=ARTEMIS
 static int g_titleHostPort;                  // TITLE_PORT; 80 = the game already talks to Artemis
 
-static void title_from_options(void)
+// Read on first use: the game's module starts (wl_game_init) before windowsloader reads the settings
+// (wl_settings_init), so reading them in wl_allnet_game/wl_allnet_start only ever saw the defaults.
+static BOOL CALLBACK title_load(PINIT_ONCE, PVOID, PVOID *)
 {
     char server[WL_OPTION_VALUE_SIZE];
     wl_game_option("TITLE_SERVER", server, sizeof server);
     if (_stricmp(server, "ARTEMIS"))
-        return;
+        return TRUE;
     char host[WL_OPTION_VALUE_SIZE], portStr[WL_OPTION_VALUE_SIZE];
     wl_game_option("TITLE_HOST", host, sizeof host);
     wl_game_option("TITLE_PORT", portStr, sizeof portStr);
     if (!host[0])
         snprintf(host, sizeof host, "srv.idac.legitech.ovh");
+    // "192.168.10.3:8188": the port written with the host wins over TITLE_PORT
+    char *colon = strchr(host, ':');
+    if (colon)
+    {
+        *colon = 0;
+        snprintf(portStr, sizeof portStr, "%s", colon + 1);
+    }
     snprintf(g_titleUri, sizeof g_titleUri, "%s", host);
     g_titleArtemis = 1;
     g_titleHostPort = atoi(portStr);
     if (g_titleHostPort <= 0 || g_titleHostPort > 65535)
         g_titleHostPort = 80;
+    wl_log("allnet: title server is Artemis %s, port %d (Aime :22345)", g_titleUri, g_titleHostPort);
+    return TRUE;
+}
+
+static void title_from_options(void)
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, title_load, NULL, NULL);
+}
+
+static int title_artemis(void)
+{
+    title_from_options();
+    return g_titleArtemis;
 }
 
 static char g_router[16]; // the cabinet's gateway, "192.168.172.1"
@@ -468,6 +491,7 @@ static int WSAAPI allnet_getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA 
 
 static unsigned long aime_artemis_ip(void)
 {
+    title_from_options();
     static unsigned long cached;
     static int tried;
     if (tried)
@@ -506,7 +530,7 @@ static int to_server(const sockaddr *a, int len, sockaddr_in *to, const char *ho
         int port = in->sin_addr.s_addr != ALLNET_ADDRESS_N ? 0 : in->sin_port == htons(80) ? g_serverPort : in->sin_port == htons(22345) ? AIME_PORT : 0;
         // Only the title host:80. amlog and other Sega :80 used to be sent to ABaaS too,
         // and amdaemon then wrote SystemError 4102.
-        unsigned long titleIp = g_titleArtemis ? aime_artemis_ip() : 0;
+        unsigned long titleIp = title_artemis() ? aime_artemis_ip() : 0;
         int titleProxy = titleIp && in->sin_port == htons(80) && in->sin_addr.s_addr == titleIp;
         if (InterlockedIncrement(&logged) <= 80)
         {
@@ -626,6 +650,7 @@ static void allnet_servlet(SOCKET c, const char *what, const char *body, int n, 
     int tn;
     if (!strcmp(what, "PowerOn"))
     {
+        title_from_options();
         // The PC's own time zone and time
         TIME_ZONE_INFORMATION tz;
         DWORD dst = GetTimeZoneInformation(&tz);
@@ -1010,7 +1035,7 @@ static void title_server(SOCKET c, const char *method, const char *path, const c
 
     static unsigned char out[1 << 18];
     int on = -1;
-    if (g_titleArtemis)
+    if (title_artemis())
     {
         on = title_forward(method, path, body, n, out, sizeof out);
         if (on >= 0)
@@ -1136,7 +1161,7 @@ static int recv_all(SOCKET c, unsigned char *p, int n)
 // maintenance"), and each goes on a connection of its own.
 static int aime_artemis_user(const unsigned char *q, int length)
 {
-    unsigned long ip = g_titleArtemis ? aime_artemis_ip() : 0;
+    unsigned long ip = title_artemis() ? aime_artemis_ip() : 0;
     if (!ip || length < 0x30 || length > 0x200)
         return -2;
     unsigned char packet[0x200], a[0x200];
@@ -1214,13 +1239,13 @@ static int aime_answer(const unsigned char *q, unsigned char *a)
         int uid = aime_artemis_user(q, length);
         int asked = uid != -2;
         if (!asked)
-            uid = g_titleArtemis ? -1 : 7;
+            uid = title_artemis() ? -1 : 7;
         int game = !memcmp(q + 10, "SDDS", 4) && uid > 0;
         if (game)
             uid += SWDC_USER_ID_BASE;
         memcpy(a + 0x20, &uid, 4);
         wl_log("allnet: aime: %s cmd %02x -> user_id %d%s", cmd == 0x05 ? "register" : "lookup", cmd, uid,
-               !asked ? (g_titleArtemis ? " (Artemis Aimedb did not answer)" : "") : game ? " (Artemis's + SWDC base)" : " (Artemis)");
+               !asked ? (title_artemis() ? " (Artemis Aimedb did not answer)" : "") : game ? " (Artemis's + SWDC base)" : " (Artemis)");
     }
     if (cmd == 0x11)
         memset(a + 0x24, 0xFF, 8); // its relations: -1
@@ -1565,7 +1590,6 @@ static HWND WINAPI hGetForegroundWindow(void)
 // In the game: its title server here (LOCAL), or Artemis (TITLE_SERVER=ARTEMIS); connections to :80
 void wl_allnet_game(void)
 {
-    title_from_options();
     g_serverPort = TITLE_PORT;
     InitializeCriticalSection(&g_inflateLock);
     HMODULE exe = GetModuleHandleW(NULL);
@@ -1576,12 +1600,8 @@ void wl_allnet_game(void)
     int con = wl_patch_iat(exe, "WS2_32.dll", (const char *)(ULONG_PTR)4, (void *)allnet_connect, (void **)&oconnect) || // by its number
               wl_patch_iat(exe, "WS2_32.dll", "connect", (void *)allnet_connect, (void **)&oconnect);
     int wsaCon = wl_patch_iat(exe, "WS2_32.dll", "WSAConnect", (void *)allnet_WSAConnect, (void **)&oWSAConnect);
-    if (g_titleArtemis)
-        wl_log("allnet: the game's title server is Artemis (%s:%d via 127.0.0.1:%d): connect %d, WSAConnect %d", g_titleUri, g_titleHostPort, TITLE_PORT,
-               con, wsaCon);
-    else
-        wl_log("allnet: the game's connections to the title server (%s:80) to 127.0.0.1:%d: connect %d, WSAConnect %d", ALLNET_ADDRESS, TITLE_PORT, con,
-               wsaCon);
+    // TITLE_SERVER/TITLE_HOST/TITLE_PORT are read on the first connection (title_from_options)
+    wl_log("allnet: the game's connections to the title server to 127.0.0.1:%d: connect %d, WSAConnect %d", TITLE_PORT, con, wsaCon);
     HANDLE t = CreateThread(NULL, 0, server_thread, NULL, 0, NULL);
     if (t)
         CloseHandle(t);
@@ -1592,7 +1612,6 @@ void wl_allnet_game(void)
 
 void wl_allnet_start(unsigned gateway)
 {
-    title_from_options();
     snprintf(g_router, sizeof g_router, "%u.%u.%u.%u", gateway >> 24, gateway >> 16 & 0xFF, gateway >> 8 & 0xFF, gateway & 0xFF);
     InitializeCriticalSection(&g_inflateLock);
     HMODULE exe = GetModuleHandleW(NULL);
@@ -1604,8 +1623,6 @@ void wl_allnet_start(unsigned gateway)
     int wsaCon = wl_patch_iat(exe, "WS2_32.dll", "WSAConnect", (void *)allnet_WSAConnect, (void **)&oWSAConnect);
     wl_log("allnet: amdaemon's imports taken: DnsQuery_A %d, DnsQueryEx %d, getaddrinfo %d, connect %d, WSAConnect %d; the shop's router at %s", dnsA,
            dnsEx, gai, con, wsaCon, g_router);
-    if (g_titleArtemis)
-        wl_log("allnet: PowerOn uri/host is Artemis %s (title :80 -> :%d, Aime :22345)", g_titleUri, g_titleHostPort);
     HANDLE t = CreateThread(NULL, 0, server_thread, NULL, 0, NULL);
     if (t)
         CloseHandle(t);
