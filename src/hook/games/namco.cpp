@@ -1063,7 +1063,10 @@ static DWORD WINAPI cabinet_IcmpSendEcho(HANDLE icmp, ULONG to, void *data, WORD
 {
     static int logged;
     int cabinet = (to & CABINET_MASK) == CABINET_NET ? (int)(to >> 24) - 10 : 0;
-    int known = to == CABINET_ROUTER || cabinet == g_cabinet || (cabinet >= 1 && cabinet <= g_linkCount);
+    // Outside the cabinets' network (v1.18's ALL.Net check traceroutes 10.69.69.254, 10 hops of 4 s
+    // timed out: 45 s of its boot check): answered at once from the address asked, the route's end
+    int outside = (to & CABINET_MASK) != CABINET_NET;
+    int known = outside || to == CABINET_ROUTER || cabinet == g_cabinet || (cabinet >= 1 && cabinet <= g_linkCount);
     if (!known || !reply || replySize < sizeof(WlEchoReply) + size) // the game gives no more
     {
         if (logged++ < 10)
