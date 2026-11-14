@@ -1588,6 +1588,23 @@ static int WINAPI hbind(UINT_PTR s, const struct sockaddr *a, int len)
     return r;
 }
 
+// Addresses of the local network a game may reach all the same: a server the user named (the
+// cabinet's ALL.Net authentication, AMAuthd's naominet.jp). Network order
+static volatile LONG g_allowedCount;
+static ULONG g_allowed[8];
+
+void wl_system_allow_address(unsigned long ip, const char *why)
+{
+    for (LONG i = 0; i < g_allowedCount && i < 8; i++)
+        if (g_allowed[i] == ip)
+            return;
+    LONG i = InterlockedIncrement(&g_allowedCount) - 1;
+    if (i >= 8)
+        return;
+    g_allowed[i] = ip;
+    wl_log("network: %lu.%lu.%lu.%lu reachable by the game (%s)", ip & 0xFF, ip >> 8 & 0xFF, ip >> 16 & 0xFF, ip >> 24, why);
+}
+
 // The game only talks to this PC (127.0.0.0/8): its links with the other cabinets would reach
 // the user's own network. Each address refused is logged once.
 static int lan_refused(const struct sockaddr *a, int len, const char *what, const void *caller)
@@ -1597,6 +1614,10 @@ static int lan_refused(const struct sockaddr *a, int len, const char *what, cons
     const unsigned char *b = (const unsigned char *)a;
     if (b[4] == 127 || (!b[4] && !b[5] && !b[6] && !b[7]))
         return 0;
+    ULONG ip = *(const ULONG *)(b + 4);
+    for (LONG i = 0; i < g_allowedCount && i < 8; i++)
+        if (g_allowed[i] == ip)
+            return 0;
     static unsigned g_seen[32];
     static volatile LONG g_seenCount;
     unsigned key = ((unsigned)b[4] << 24 | (unsigned)b[5] << 16 | (unsigned)b[6] << 8 | b[7]) ^ ((unsigned)b[2] << 8 | b[3]);

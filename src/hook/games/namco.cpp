@@ -1321,10 +1321,128 @@ static void mkdx_settings(void)
           "dans le fichier)."),                                                                                                         \
      WL_OPTION_INT, NULL, 0, LINK_MAX, "0", 1, NULL}
 
+#define MKDX_AUTH_OPTION                                                                                                                \
+    {"AUTH_SERVER", WL_N("Serveur ALL.Net (en ligne)"),                                                                                 \
+     WL_N("IP de ton serveur (ArcServer, ARTEMiS) pour AMAuthd, le démon d'authentification de la borne : naominet.jp lui est envoyé. " \
+          "Vide : le jeu reste hors ligne. Pris au prochain lancement."),                                                               \
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL}
+
 static const WlGameOption g_mkdxOptions[] = {
     MKDX_CABINET_OPTION,
+    MKDX_AUTH_OPTION,
     WL_CAMERA_OPTIONS,
 };
+
+// ------------------------------------------------------------------------------
+// AMAuthd (AMCUS\AMAuthd.exe): the cabinet's ALL.Net authentication daemon. The game asks it through
+// COM (class {4603BB03-058D-43D9-B96F-639BE908C1ED}, interface IAuth, a local server: AMAuthd
+// registers its class object when it starts). Played by windowsloader as its own program, with the
+// game's [Game.mkdx] settings. It looks up the shop's routers to tell the line's type
+// (tenporouter.loc, nbgi.loc, bbrouter.loc: broadband; dslrouter.loc, mobirouter.loc), counts the
+// hops to naominet.jp (GetRTTAndHopCount, which hung for minutes where the PC's DNS answers every
+// *.loc with an unreachable address), then posts ALL.Net's PowerOn to naominet.jp:80.
+// ------------------------------------------------------------------------------
+
+static const WlGameOption g_amauthdOptions[] = {
+    MKDX_AUTH_OPTION,
+};
+
+static char g_authServer[64]; // AUTH_SERVER, read on first use (the settings come after the program's module)
+
+static const char *auth_server(void)
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    struct L
+    {
+        static BOOL CALLBACK load(PINIT_ONCE, PVOID, PVOID *)
+        {
+            wl_game_option("AUTH_SERVER", g_authServer, sizeof g_authServer);
+            wl_log("amauthd: AUTH_SERVER = \"%s\"%s", g_authServer, g_authServer[0] ? "" : " (none: names left to the PC's DNS)");
+            return TRUE;
+        }
+    };
+    InitOnceExecuteOnce(&once, L::load, NULL, NULL);
+    return g_authServer;
+}
+
+static int(WSAAPI *oamauth_getaddrinfo)(PCSTR, PCSTR, const ADDRINFOA *, PADDRINFOA *);
+static int WSAAPI amauth_getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA *hints, PADDRINFOA *result)
+{
+    const char *server = auth_server();
+    const char *to = NULL;
+    if (node && server[0])
+    {
+        if (!_stricmp(node, "naominet.jp") || !_stricmp(node, "tenporouter.loc") || !_stricmp(node, "bbrouter.loc") ||
+            !_stricmp(node, "nbgi.loc"))
+            to = server; // the routers too: found (broadband) and answering (below)
+        else if (!_stricmp(node, "dslrouter.loc") || !_stricmp(node, "mobirouter.loc"))
+        {
+            wl_log("amauthd: getaddrinfo \"%s\" -> not found (a broadband line)", node);
+            if (result)
+                *result = NULL;
+            return WSAHOST_NOT_FOUND;
+        }
+    }
+    int r = oamauth_getaddrinfo(to ? to : node, service, hints, result);
+    wl_log("amauthd: getaddrinfo \"%s\"%s%s -> %d", node ? node : "", to ? " as " : "", to ? to : "", r);
+    // The ALL.Net server, on the local network: reachable (windowsloader keeps games off it)
+    if (!r && result && node && !_stricmp(node, "naominet.jp"))
+        for (const ADDRINFOA *ai = *result; ai; ai = ai->ai_next)
+            if (ai->ai_family == AF_INET && ai->ai_addr)
+                wl_system_allow_address(((const struct sockaddr_in *)ai->ai_addr)->sin_addr.s_addr, "AMAuthd's naominet.jp");
+    return r;
+}
+
+// One hop, 1 ms, to any address: the shop's router and naominet.jp behind it
+static BOOL WINAPI amauth_GetRTTAndHopCount(ULONG to, ULONG *hops, ULONG maxHops, ULONG *rtt)
+{
+    if (hops)
+        *hops = 1;
+    if (rtt)
+        *rtt = 1;
+    static int logged;
+    if (logged++ < 4)
+        wl_log("amauthd: GetRTTAndHopCount %lu.%lu.%lu.%lu (max %lu) -> 1 hop, 1 ms", to & 0xFF, to >> 8 & 0xFF, to >> 16 & 0xFF, to >> 24,
+               maxHops);
+    return TRUE;
+}
+
+// Its pings (the router's check) answered at once, from the address asked
+static DWORD WINAPI amauth_IcmpSendEcho(HANDLE icmp, ULONG to, void *data, WORD size, void *options, void *reply, DWORD replySize,
+                                        DWORD timeout)
+{
+    if (!reply || replySize < sizeof(WlEchoReply) + size)
+        return 0;
+    WlEchoReply *r = (WlEchoReply *)reply;
+    memset(r, 0, sizeof *r);
+    r->address = to;
+    r->status = 0; // IP_SUCCESS
+    r->roundTrip = 1;
+    r->dataSize = size;
+    r->data = r + 1;
+    if (data && size)
+        memcpy(r + 1, data, size);
+    static int logged;
+    if (logged++ < 4)
+        wl_log("amauthd: ping %lu.%lu.%lu.%lu answered", to & 0xFF, to >> 8 & 0xFF, to >> 16 & 0xFF, to >> 24);
+    return 1;
+}
+
+static int amauthd_start(const char **name, const char **title)
+{
+    *name = "mkdx"; // the game's settings: one AUTH_SERVER for both
+    *title = "AMAuthd (Mario Kart Arcade GP DX's ALL.Net authentication)";
+    wl_log("game: %s", *title);
+    wl_game_set_options(g_amauthdOptions, (int)(sizeof g_amauthdOptions / sizeof g_amauthdOptions[0]));
+    HMODULE exe = GetModuleHandleW(NULL);
+    void *was;
+    if (!wl_patch_iat(exe, "WS2_32.dll", "getaddrinfo", (void *)amauth_getaddrinfo, (void **)&oamauth_getaddrinfo))
+        wl_log("amauthd: getaddrinfo not in the import table: naominet.jp left to the PC's DNS");
+    if (!wl_patch_iat(exe, "IPHLPAPI.DLL", "GetRTTAndHopCount", (void *)amauth_GetRTTAndHopCount, &was))
+        wl_log("amauthd: GetRTTAndHopCount not in the import table");
+    wl_patch_iat(exe, "IPHLPAPI.DLL", "IcmpSendEcho", (void *)amauth_IcmpSendEcho, &was);
+    return 1;
+}
 
 // v1.05 and v1.06: the same, and their test menu's camera and wheel's force turned on
 static const WlGameOption g_mkdx105Options[] = {
@@ -2178,6 +2296,8 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
     base = base ? base + 1 : exePath;
     wchar_t dir[MAX_PATH];
     wcsncpy_s(dir, MAX_PATH, exePath, base - exePath);
+    if (!_wcsicmp(base, L"AMAuthd.exe"))
+        return amauthd_start(name, title);
     int wmmt5 = !_wcsicmp(base, L"wmn5r.exe"), wmmt6 = !_wcsicmp(base, L"wmn6r.exe");
     if (!wmmt5 && !wmmt6 && _wcsicmp(base, L"MK_AGP3_FINAL.exe"))
         return 0;

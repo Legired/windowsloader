@@ -159,6 +159,8 @@ int wl_netenv_fake_ip(unsigned *ip); // that card's address (network order), 0 w
 // The game's broadcasts (x.x.x.255) sent to 127.0.0.1 instead, the same port: a game whose cabinets
 // elect a host by broadcast hears itself and becomes the host, nothing leaves the PC
 void wl_system_loopback_broadcast(int on);
+// An address of the local network the game may connect to (a server the user named), network order
+void wl_system_allow_address(unsigned long ip, const char *why);
 // A UDP socket's connect that only asks for its card (Wangan Midnight's to 8.8.8.8:0), made by the
 // link's connect (link.cpp): 1 when taken so, its getsockname then the cabinet's card's address
 int wl_system_udp_probe(UINT_PTR s, const struct sockaddr *a, int len);
