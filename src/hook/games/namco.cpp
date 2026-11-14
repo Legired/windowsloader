@@ -2610,6 +2610,13 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         InitializeCriticalSection(&g_authLock);
         auth_build_vtbl();
         wl_patch_iat((HMODULE)exe, "ole32.dll", "CoCreateInstance", (void *)mkdx_CoCreateInstance, (void **)&omkdx_CoCreateInstance);
+        // Online, the boot check's UPDATE CHECK stayed on CHECKING: its sub-steps wait on AMAuthd's
+        // updater, whose Mucha downloads never come, timed out after 2 minutes and started again.
+        // Offline, its first step leaves the update check at once: the auth object's test
+        // (+0x15c0, true without the object) answers true at that one place (call +0x15c0 made
+        // mov al, 1; add esp, 4: the function cleans its argument), as without the object
+        static const unsigned char call15c0[5] = {0xE8, 0x3C, 0xB9, 0xF9, 0xFF}, skip[5] = {0xB0, 0x01, 0x83, 0xC4, 0x04};
+        wl_patch_code(exe + 0x65C7F, call15c0, skip, 5, "the update check left (no updates on this server)");
     }
     // The boot check's link step looks for the other cabinets by broadcast on UDP 20199: alone, the
     // cabinet hears itself (nothing leaves the PC); linked, its packets go to the other cabinets
