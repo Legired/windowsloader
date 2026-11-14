@@ -162,6 +162,8 @@ int wl_netenv_fake_ip(unsigned *ip); // that card's address (network order), 0 w
 void wl_system_loopback_broadcast(int on);
 // An address of the local network the game may connect to (a server the user named), network order
 void wl_system_allow_address(unsigned long ip, const char *why);
+// A test of the addresses the game may reach besides those, asked when one is first refused
+void wl_system_allow_check(int (*check)(unsigned long ip));
 // The game's WinHTTP connections let out (the game online on a server the user named)
 void wl_system_allow_winhttp(const char *why);
 // A UDP socket's connect that only asks for its card (Wangan Midnight's to 8.8.8.8:0), made by the

@@ -29,6 +29,7 @@ int wl_game_unis(const wchar_t *exePath, const char **name, const char **title);
 int wl_game_alls(const wchar_t *exePath, const char **name, const char **title);     // Sega ALLS (SWDC, x64: amdaemon and the game)
 void wl_allnet_start(unsigned gateway); // allnet.cpp, in amdaemon: ALL.Net and the title server on this PC (gateway 0xC0A8AC01: 192.168.172.1)
 void wl_allnet_game(void);              // allnet.cpp, in the game: local ABaaS, or Artemis when TITLE_SERVER=ARTEMIS
+void wl_allnet_allow_artemis(void);     // allnet.cpp: Artemis (TITLE_SERVER=ARTEMIS) reachable on the local network
 int wl_game_stormracer(const wchar_t *exePath, const char **name, const char **title); // Storm Racer G (usb_io.dll)
 int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title);     // Initial D 7 and 8's card unit (picodaemon.exe)
 int wl_game_wahlap(const wchar_t *exePath, const char **name, const char **title);     // Storm Rider (motobikeio.dll)

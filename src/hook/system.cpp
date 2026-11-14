@@ -1617,6 +1617,15 @@ void wl_system_allow_address(unsigned long ip, const char *why)
     wl_log("network: %lu.%lu.%lu.%lu reachable by the game (%s)", ip & 0xFF, ip >> 8 & 0xFF, ip >> 16 & 0xFF, ip >> 24, why);
 }
 
+// A module's own test of an address the game may reach (allnet.cpp: Artemis, TITLE_SERVER=ARTEMIS), asked
+// when the address is first refused: the settings are read by then
+static int (*g_allowCheck)(unsigned long ip);
+
+void wl_system_allow_check(int (*check)(unsigned long ip))
+{
+    g_allowCheck = check;
+}
+
 // The game only talks to this PC (127.0.0.0/8): its links with the other cabinets would reach
 // the user's own network. Each address refused is logged once.
 static int lan_refused(const struct sockaddr *a, int len, const char *what, const void *caller)
@@ -1630,6 +1639,11 @@ static int lan_refused(const struct sockaddr *a, int len, const char *what, cons
     for (LONG i = 0; i < g_allowedCount && i < 8; i++)
         if (g_allowed[i] == ip)
             return 0;
+    if (g_allowCheck && g_allowCheck(ip))
+    {
+        wl_system_allow_address(ip, "the server TITLE_HOST names");
+        return 0;
+    }
     static unsigned g_seen[32];
     static volatile LONG g_seenCount;
     unsigned key = ((unsigned)b[4] << 24 | (unsigned)b[5] << 16 | (unsigned)b[6] << 8 | b[7]) ^ ((unsigned)b[2] << 8 | b[3]);

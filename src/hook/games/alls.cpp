@@ -895,6 +895,42 @@ static void aime_answer(const unsigned char *req, int status, const void *payloa
 
 // One request (unescaped, its checksum checked): length, address, sequence, command, payload
 // length, payload
+
+// The firmware version amdaemon expects: the newest of its firmware files in the game's folder
+// (update_<board>_<sum>_<version>.bin; Initial D Zero Ver.2 has both _92 and _93, and amdaemon takes 93:
+// answered 92, it put the reader in its update mode and the game stayed on "Aime Firm Updating"),
+// else the game's own value
+static unsigned char aime_firmware(void)
+{
+    static int found = -1;
+    if (found >= 0)
+        return (unsigned char)found;
+    found = g_game->aimeFirmware;
+    wchar_t pattern[MAX_PATH];
+    swprintf(pattern, MAX_PATH, L"%s\\update_*.bin", g_root);
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW(pattern, &f);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        int best = -1;
+        do
+        {
+            const wchar_t *dot = wcsrchr(f.cFileName, L'.'), *us = wcsrchr(f.cFileName, L'_');
+            if (dot && us && dot - us == 3)
+            {
+                int v = (int)wcstol(us + 1, NULL, 16);
+                if (v > best)
+                    best = v;
+            }
+        } while (FindNextFileW(h, &f));
+        FindClose(h);
+        if (best > 0 && best < 256)
+            found = best;
+    }
+    wl_log("aime: reader firmware version %02x", found);
+    return (unsigned char)found;
+}
+
 static void aime_request(const unsigned char *r, int length)
 {
     int addr = r[1], cmd = r[3], n = length > 4 ? r[4] : 0;
@@ -924,7 +960,10 @@ static void aime_request(const unsigned char *r, int length)
         break;
     case 0x30: // firmware version, as amdaemon's firmware file (SWDC's update_15396_6728_94.bin, Initial D
                // Zero's update_15286exp_6731_92.bin)
-        aime_answer(r, 0, &g_game->aimeFirmware, 1);
+    {
+        unsigned char firmware = aime_firmware();
+        aime_answer(r, 0, &firmware, 1);
+    }
         break;
     case 0x32: // hardware version
         aime_answer(r, 0, g_game->aimeHardware, (int)strlen(g_game->aimeHardware));
@@ -1606,6 +1645,60 @@ static void amdaemon_settings(void)
         CloseHandle(f);
 }
 
+// Initial D Zero Ver.2's own traces ("%sUserDB::updateResult Start", "InitNetwork : ..."): its log
+// function (exe+0xa25250: two numbers, a printf format and its arguments) writes nowhere on a cabinet;
+// copied to windowsloader's log. Its prologue is checked first: another build has its own address
+static void idz_trace(unsigned a, unsigned b, const char *format, ...)
+{
+    if (!format)
+        return;
+    char text[1024];
+    va_list ap;
+    va_start(ap, format);
+    int n = _vsnprintf_s(text, sizeof text, _TRUNCATE, format, ap);
+    va_end(ap);
+    if (n < 0)
+        n = (int)strlen(text);
+    while (n > 0 && (text[n - 1] == 10 || text[n - 1] == 13))
+        text[--n] = 0;
+    if (n > 0)
+        wl_log("idz log: %s", text);
+}
+
+// Its network traces ("InitNetwork : ...") are printed only with a debug flag on: bit 0x2000 at +0x10
+// of the settings the game points to from exe+0x18b54e0, set once they exist
+static DWORD WINAPI idz_trace_flags(LPVOID exe)
+{
+    // Kept on: the game sets its settings again after its start
+    void *last = NULL;
+    for (;; Sleep(50))
+    {
+        DWORD **settings = (DWORD **)((unsigned char *)exe + 0x18B54E0);
+        if (!IsBadReadPtr(settings, 8) && *settings && !IsBadWritePtr(*settings + 4, 4))
+        {
+            if (!((*settings)[4] & 0x2000))
+            {
+                (*settings)[4] |= 0x2000;
+                if (last != *settings)
+                    wl_log("idz: the game's network traces on (settings at %p)", (void *)*settings);
+                last = *settings;
+            }
+        }
+    }
+}
+
+static void idz_trace_hook(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    static const unsigned char prologue[] = {0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x43, 0x18, 0x4D, 0x89, 0x4B, 0x20};
+    void *original;
+    if (!memcmp(exe + 0xA25250, prologue, sizeof prologue))
+    {
+        wl_hook_code(exe + 0xA25250, (void *)idz_trace, &original, "the game's traces (copied to windowsloader's log)");
+        CloseHandle(CreateThread(NULL, 0, idz_trace_flags, exe, 0, NULL));
+    }
+}
+
 // Sega Nu's Initial D Arcade Stage Zero: amdaemon with the JVS board, the game with its controls,
 // the shop's server box (ServerBoxD8_Nu_x64.exe, the cabinets' link to the game's online server)
 static void nu_setup(int daemon, int box)
@@ -1627,6 +1720,7 @@ static void nu_setup(int daemon, int box)
     g_table = g_idzInputs;
     g_tableCount = IDZ_COUNT;
     wl_inputs_set_table(g_idzInputs, IDZ_COUNT);
+    wl_allnet_allow_artemis(); // the UserDB, which the game and its server box join
     if (daemon)
     {
         wl_allnet_start(0xC0A8AC01);
@@ -1658,6 +1752,7 @@ static void nu_setup(int daemon, int box)
         wl_display_hidden(); // its window, a view of the shop's server, is not the cabinet's
         return;
     }
+    idz_trace_hook();
     CloseHandle(CreateThread(NULL, 0, inputs_writer, NULL, 0, NULL));
     // A board of the 837-15070 family on COM11 (the game opens \\.\COM11 at its start): the same
     // frames as SWDC's LED board, its address 11

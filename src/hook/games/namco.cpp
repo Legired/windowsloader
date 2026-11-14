@@ -1776,6 +1776,7 @@ static HRESULT WINAPI mkdx_CoCreateInstance(REFCLSID cls, LPUNKNOWN outer, DWORD
     return hr;
 }
 
+#ifndef _WIN64 // the two hooks below are 32-bit (Mario Kart's exe)
 // v1.18's own log (its debug traces, "----- PlayerAMIDInfo -----" and the rest): every line goes through
 // one writer (exe+0x468d60: cdecl level, text, length; esi its channel), copied to windowsloader's log
 static void *omkdx_log_write;
@@ -1840,6 +1841,7 @@ static __declspec(naked) void mkdx_netcheck(void)
         ret
     }
 }
+#endif
 
 static int amauthd_start(const char **name, const char **title)
 {
@@ -2848,8 +2850,10 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         InitializeCriticalSection(&g_authLock);
         auth_build_vtbl();
         wl_patch_iat((HMODULE)exe, "ole32.dll", "CoCreateInstance", (void *)mkdx_CoCreateInstance, (void **)&omkdx_CoCreateInstance);
+#ifndef _WIN64
         wl_hook_code(exe + 0x468D60, (void *)mkdx_log_write, &omkdx_log_write, "the game's log (copied to windowsloader's)");
         wl_hook_code(exe + 0x61EE0, (void *)mkdx_netcheck, &omkdx_netcheck, "the ALL.Net check's state (logged)");
+#endif
         // Online, the boot check's UPDATE CHECK stayed on CHECKING: its sub-steps wait on AMAuthd's
         // updater, whose Mucha downloads never come, timed out after 2 minutes and started again.
         // Offline, its first step leaves the update check at once: the auth object's test

@@ -381,6 +381,12 @@ static const char *address_of(const char *name)
     for (int i = 0; name && i < (int)(sizeof local / sizeof local[0]); i++)
         if (!_stricmp(name, local[i]) || !_stricmp(decoded, local[i]))
             return ALLNET_ADDRESS;
+    // amdaemon's play log (<game>.amlog.sys-all.net:80, ALL.Net accounting): answered here too. A game
+    // Sega no longer runs has no such name (SDDF: Initial D Zero), and its ALL.Net icon stayed yellow
+    size_t len = name ? strlen(name) : 0;
+    static const char amlog[] = ".amlog.sys-all.net";
+    if (len > sizeof amlog - 1 && !_stricmp(name + len - (sizeof amlog - 1), amlog))
+        return ALLNET_ADDRESS;
     for (int i = 0; name && i < (int)(sizeof routers / sizeof routers[0]); i++)
         if (!_stricmp(name, routers[i]))
             return g_router;
@@ -640,9 +646,10 @@ static void allnet_servlet(SOCKET c, const char *what, const char *body, int n, 
         return;
     }
     form[len] = 0;
-    char serial[32], token[32];
+    char serial[32], token[32], gameId[16];
     form_field((char *)form, "serial", serial, sizeof serial);
     form_field((char *)form, "token", token, sizeof token);
+    form_field((char *)form, "game_id", gameId, sizeof gameId);
     wl_log("allnet: %s: %s", what, (char *)form);
     LeaveCriticalSection(&g_inflateLock);
 
@@ -657,11 +664,24 @@ static void allnet_servlet(SOCKET c, const char *what, const char *body, int n, 
         long bias = -(tz.Bias + (dst == TIME_ZONE_ID_DAYLIGHT ? tz.DaylightBias : 0));
         SYSTEMTIME t;
         GetSystemTime(&t);
+        // Initial D Zero (SDDF): no uri, the host is its UserDB's host:port (Artemis's titles/idz,
+        // USERDB_PORT, 10000 by default), which the game and its server box join
+        char uri[64], host[80];
+        snprintf(uri, sizeof uri, "%s", g_titleUri);
+        snprintf(host, sizeof host, "%s", g_titleUri);
+        if (!strcmp(gameId, "SDDF") && title_artemis())
+        {
+            char portStr[WL_OPTION_VALUE_SIZE];
+            wl_game_option("USERDB_PORT", portStr, sizeof portStr);
+            int port = atoi(portStr);
+            uri[0] = 0;
+            snprintf(host, sizeof host, "%s:%d", g_titleUri, port > 0 && port < 65536 ? port : 10000);
+        }
         tn = snprintf(text, sizeof text,
-                      "stat=1&uri=%s&host=%s&place_id=123&name=windowsloader&nickname=windowsloader&region0=1&region_name0=W&"
+                      "stat=1&uri=%s&host=%s&place_id=0123&name=windowsloader&nickname=windowsloader&region0=1&region_name0=W&"
                       "region_name1=&region_name2=&region_name3=&country=JPN&allnet_id=456&client_timezone=%c%02ld%02ld&"
-                      "utc_time=%04u-%02u-%02uT%02u:%02u:%02uZ&setting=0&res_ver=3&token=%s\n",
-                      g_titleUri, g_titleUri, bias < 0 ? '-' : '+', labs(bias) / 60, labs(bias) % 60, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+                      "utc_time=%04u-%02u-%02uT%02u:%02u:%02uZ&setting=1&res_ver=3&token=%s\n",
+                      uri, host, bias < 0 ? '-' : '+', labs(bias) / 60, labs(bias) % 60, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
                       t.wSecond, token);
     }
     else
@@ -792,12 +812,12 @@ static unsigned crc32(const unsigned char *p, int n)
 
 // An answer: its header, 01 01, the status (0), the JSON's CRC-32 and its length, big-endian (the
 // library checks both, +0x264478a: -8 otherwise), 4 bytes more, then the JSON, if any, packed
-static int title_encode(const unsigned char *request, const char *json, unsigned char *out, int room)
+static int title_encode_v(const unsigned char *request, const char *json, unsigned char *out, int room, unsigned char v0, unsigned char v1)
 {
     unsigned char *head = out;
     int n = json ? (int)strlen(json) : 0;
     unsigned crc = crc32((const unsigned char *)json, n);
-    head[0] = 1, head[1] = 1, head[2] = 0, head[3] = 0;
+    head[0] = v0, head[1] = v1, head[2] = 0, head[3] = 0;
     for (int i = 0; i < 4; i++)
     {
         head[4 + i] = (unsigned char)(crc >> (24 - 8 * i));
@@ -818,6 +838,12 @@ static int title_encode(const unsigned char *request, const char *json, unsigned
     }
     free(packed);
     return total;
+}
+
+// The game title server's answers: format 01 01
+static int title_encode(const unsigned char *request, const char *json, unsigned char *out, int room)
+{
+    return title_encode_v(request, json, out, room, 1, 1);
 }
 
 static int json_int_field(const char *json, const char *key)
@@ -1363,7 +1389,39 @@ static DWORD WINAPI connection_thread(void *arg)
         const char *body = buf + headerEnd;
         int n = len - headerEnd;
         int dfi = !_stricmp(header_value(headers, "Pragma", value, sizeof value), "DFI");
-        if (!_stricmp(path, "/sys/servlet/PowerOn"))
+        if (strstr(header_value(headers, "Host", value, sizeof value), "amlog"))
+        {
+            // The play log: logged in full, acknowledged
+            static volatile LONG logged;
+            if (InterlockedIncrement(&logged) <= 40)
+            {
+                // amdaemon's ABaaS: the title server's format (16 bytes of header, AES-256-CBC(zlib(JSON))),
+                // its key taken from amdaemon's BCryptGenerateSymmetricKey
+                static char json[16384];
+                int jn = title_decode((const unsigned char *)body, n, json, sizeof json);
+                char hex[100];
+                int hn = 0;
+                for (int i = 0; i < 16 && i < n; i++)
+                    hn += snprintf(hex + hn, sizeof hex - hn, "%02x", (unsigned char)body[i]);
+                if (jn >= 0)
+                    wl_log("allnet: amlog %s %s (%d bytes, header %s): %.*s", method, path, n, hex, jn < 3000 ? jn : 3000, json);
+                else
+                    wl_log("allnet: amlog %s %s (%d bytes, header %s): not decoded (key %s)", method, path, n, hex,
+                           g_aesKeyKnown ? "known" : "not seen");
+            }
+            // The answer in the same format (am::abaas::HttpResponseDataSuite: the header, the AES, zlib, the
+            // JSON's CRC; ResponseJson::analyze reads "upload", "delete", "next_segment"): nothing to send up
+            static unsigned char answer[1024];
+            // amdaemon's version of the format in the header (02 01; the game's is 01 01)
+            int an = n >= 16 ? title_encode_v((const unsigned char *)body, "{\"upload\":[],\"delete\":[]}", answer, sizeof answer,
+                                              (unsigned char)body[0], (unsigned char)body[1])
+                             : -1;
+            if (an > 0)
+                respond(c, 200, "Content-Type: application/octet-stream\r\n", (const char *)answer, an);
+            else
+                respond(c, 200, "Content-Type: text/plain\r\n", "OK", 2);
+        }
+        else if (!_stricmp(path, "/sys/servlet/PowerOn"))
             allnet_servlet(c, "PowerOn", body, n, dfi);
         else if (!_stricmp(path, "/sys/servlet/DownloadOrder"))
             allnet_servlet(c, "DownloadOrder", body, n, dfi);
@@ -1587,6 +1645,18 @@ static HWND WINAPI hGetForegroundWindow(void)
     return w ? w : oGetForegroundWindow();
 }
 
+// Artemis (TITLE_SERVER=ARTEMIS) reachable from every process of the game: Initial D Zero's game and
+// server box join its UserDB, on the local network
+static int artemis_address(unsigned long ip)
+{
+    return title_artemis() && ip && aime_artemis_ip() == ip;
+}
+
+void wl_allnet_allow_artemis(void)
+{
+    wl_system_allow_check(artemis_address);
+}
+
 // In the game: its title server here (LOCAL), or Artemis (TITLE_SERVER=ARTEMIS); connections to :80
 void wl_allnet_game(void)
 {
@@ -1621,8 +1691,11 @@ void wl_allnet_start(unsigned gateway)
     int con = wl_patch_iat(exe, "WS2_32.dll", (const char *)(ULONG_PTR)4, (void *)allnet_connect, (void **)&oconnect) || // by its number
               wl_patch_iat(exe, "WS2_32.dll", "connect", (void *)allnet_connect, (void **)&oconnect);
     int wsaCon = wl_patch_iat(exe, "WS2_32.dll", "WSAConnect", (void *)allnet_WSAConnect, (void **)&oWSAConnect);
-    wl_log("allnet: amdaemon's imports taken: DnsQuery_A %d, DnsQueryEx %d, getaddrinfo %d, connect %d, WSAConnect %d; the shop's router at %s", dnsA,
-           dnsEx, gai, con, wsaCon, g_router);
+    // amdaemon's ABaaS key (its amlog requests, decoded in the server's log)
+    int key = wl_patch_iat(exe, "bcrypt.dll", "BCryptGenerateSymmetricKey", (void *)title_BCryptGenerateSymmetricKey, (void **)&oBCryptGenerateSymmetricKey);
+    wl_log("allnet: amdaemon's imports taken: DnsQuery_A %d, DnsQueryEx %d, getaddrinfo %d, connect %d, WSAConnect %d, BCryptGenerateSymmetricKey %d; the "
+           "shop's router at %s",
+           dnsA, dnsEx, gai, con, wsaCon, key, g_router);
     HANDLE t = CreateThread(NULL, 0, server_thread, NULL, 0, NULL);
     if (t)
         CloseHandle(t);
