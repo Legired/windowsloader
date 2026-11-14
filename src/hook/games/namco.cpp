@@ -1727,6 +1727,32 @@ static HRESULT WINAPI mkdx_CoCreateInstance(REFCLSID cls, LPUNKNOWN outer, DWORD
     return hr;
 }
 
+// v1.18's own log (its debug traces, "----- PlayerAMIDInfo -----" and the rest): every line goes through
+// one writer (exe+0x468d60: cdecl level, text, length; esi its channel), copied to windowsloader's log
+static void *omkdx_log_write;
+static void __cdecl mkdx_log_line(int level, const char *text, int len)
+{
+    if (!text || len <= 0)
+        return;
+    while (len > 0 && (text[len - 1] == '\n' || text[len - 1] == '\r'))
+        len--;
+    if (len > 0)
+        wl_log("mkdx log %d: %.*s", level, len, text);
+}
+static __declspec(naked) void mkdx_log_write(void)
+{
+    __asm {
+        pushad
+        push dword ptr [esp + 32 + 12]
+        push dword ptr [esp + 36 + 8]
+        push dword ptr [esp + 40 + 4]
+        call mkdx_log_line
+        add esp, 12
+        popad
+        jmp dword ptr [omkdx_log_write]
+    }
+}
+
 static int amauthd_start(const char **name, const char **title)
 {
     *name = "mkdx"; // the game's settings: one AUTH_SERVER for both
@@ -2734,6 +2760,7 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         InitializeCriticalSection(&g_authLock);
         auth_build_vtbl();
         wl_patch_iat((HMODULE)exe, "ole32.dll", "CoCreateInstance", (void *)mkdx_CoCreateInstance, (void **)&omkdx_CoCreateInstance);
+        wl_hook_code(exe + 0x468D60, (void *)mkdx_log_write, &omkdx_log_write, "the game's log (copied to windowsloader's)");
         // Online, the boot check's UPDATE CHECK stayed on CHECKING: its sub-steps wait on AMAuthd's
         // updater, whose Mucha downloads never come, timed out after 2 minutes and started again.
         // Offline, its first step leaves the update check at once: the auth object's test
