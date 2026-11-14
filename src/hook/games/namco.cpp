@@ -1653,7 +1653,7 @@ static const GUID g_iidAuth = {0x045A5150, 0xD2B3, 0x4590, {0xA3, 0x8B, 0xC1, 0x
 // IAuth's proxy (AMCUS\iauthdll.dll, its CLSID the interface's IID) registered in the game itself: the
 // game no longer depends on HKCU's Interface key being seen (from Explorer, its CoCreateInstance came
 // back E_NOINTERFACE while the same launch from a shell worked)
-static void auth_register_proxy(void)
+static void auth_register_proxy(const wchar_t *relative)
 {
     static LONG done;
     if (InterlockedExchange(&done, 1))
@@ -1664,9 +1664,9 @@ static void auth_register_proxy(void)
     wchar_t path[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
     wchar_t *slash = wcsrchr(path, L'\\');
-    if (!n || n >= MAX_PATH || !slash || (size_t)(slash - path) + 24 >= MAX_PATH)
+    if (!n || n >= MAX_PATH || !slash || (size_t)(slash - path) + wcslen(relative) + 2 >= MAX_PATH)
         return;
-    wcscpy(slash + 1, L"AMCUS\\iauthdll.dll");
+    wcscpy(slash + 1, relative);
     HMODULE dll = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!dll)
     {
@@ -1682,14 +1682,24 @@ static void auth_register_proxy(void)
         hr = CoRegisterClassObject(g_iidAuth, factory, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &cookie);
     if (SUCCEEDED(hr))
         hr = CoRegisterPSClsid(g_iidAuth, g_iidAuth);
-    wl_log("namco: IAuth's proxy registered in the game from %ls -> 0x%08lx", path, (unsigned long)hr);
+    wl_log("namco: IAuth's proxy registered in this process from %ls -> 0x%08lx", path, (unsigned long)hr);
+}
+
+// AMAuthd's side: launched from Explorer, its object answered IUnknown but not IAuth (its stub not
+// found), the game then offline. The stub registered the same way before AMAuthd serves its class.
+static HRESULT(WINAPI *oamauth_CoRegisterClassObject)(REFCLSID, LPUNKNOWN, DWORD, DWORD, LPDWORD);
+static HRESULT WINAPI amauth_CoRegisterClassObject(REFCLSID cls, LPUNKNOWN unk, DWORD ctx, DWORD flags, LPDWORD cookie)
+{
+    if (IsEqualCLSID(cls, g_clsidAuth))
+        auth_register_proxy(L"iauthdll.dll");
+    return oamauth_CoRegisterClassObject(cls, unk, ctx, flags, cookie);
 }
 
 static HRESULT(WINAPI *omkdx_CoCreateInstance)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
 static HRESULT WINAPI mkdx_CoCreateInstance(REFCLSID cls, LPUNKNOWN outer, DWORD ctx, REFIID iid, LPVOID *out)
 {
     if (IsEqualCLSID(cls, g_clsidAuth))
-        auth_register_proxy();
+        auth_register_proxy(L"AMCUS\\iauthdll.dll");
     HRESULT hr = omkdx_CoCreateInstance(cls, outer, ctx, iid, out);
     if (IsEqualCLSID(cls, g_clsidAuth))
     {
@@ -1731,6 +1741,8 @@ static int amauthd_start(const char **name, const char **title)
         wl_log("amauthd: GetRTTAndHopCount not in the import table");
     wl_patch_iat(exe, "IPHLPAPI.DLL", "IcmpSendEcho", (void *)amauth_IcmpSendEcho, &was);
     wl_patch_iat(exe, "KERNEL32.dll", "SetSystemTime", (void *)amauth_SetSystemTime, &was);
+    if (!wl_patch_iat(exe, "ole32.dll", "CoRegisterClassObject", (void *)amauth_CoRegisterClassObject, (void **)&oamauth_CoRegisterClassObject))
+        wl_log("amauthd: CoRegisterClassObject not in the import table");
     wl_system_set_process_handler(amauthd_process);
     return 1;
 }
