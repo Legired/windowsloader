@@ -29,6 +29,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <unknwn.h>
+#include <intrin.h>
 #undef small // rpcndr.h's
 #include <stdio.h>
 #include <stdlib.h>
@@ -1565,9 +1566,36 @@ static void auth_logged(int n, HRESULT hr, const void *out)
         wl_log("namco: IAuth method %d (+0x%x) -> 0x%08lx", n, n * 4, (unsigned long)hr);
 }
 
+// Each (method, caller in the game) logged once with its count so far: which code polls AMAuthd
+static void auth_caller(int n, void *ret, HRESULT hr)
+{
+    static struct
+    {
+        int n;
+        void *ret;
+    } seen[64];
+    static LONG count;
+    EnterCriticalSection(&g_authLock);
+    int i, k = (int)count;
+    for (i = 0; i < k; i++)
+        if (seen[i].n == n && seen[i].ret == ret)
+            break;
+    if (i == k && k < 64)
+    {
+        seen[k].n = n;
+        seen[k].ret = ret;
+        count = k + 1;
+        unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+        wl_log("namco: IAuth method %d first asked from MK_AGP3_FINAL.exe+0x%lx -> 0x%08lx", n, (unsigned long)((unsigned char *)ret - exe),
+               (unsigned long)hr);
+    }
+    LeaveCriticalSection(&g_authLock);
+}
+
 template <int N> static HRESULT __stdcall auth_m0(AuthProxy *p)
 {
     HRESULT hr = forward0(p, N);
+    auth_caller(N, _ReturnAddress(), hr);
     auth_logged(N, hr, NULL);
     return hr;
 }
@@ -1598,6 +1626,24 @@ static void mucha_info(unsigned char *b)
 template <int N> static HRESULT __stdcall auth_m1(AuthProxy *p, void *a)
 {
     HRESULT hr = forward1(p, N, a);
+    auth_caller(N, _ReturnAddress(), hr);
+    // AMAuthd's state (+0x24, 200 bytes): its Mucha part (+0x20 the board authentication's state, 2
+    // done; +0x24 > 0) stays 1 and 0, its daemon never authenticating: the boot check's UPDATE CHECK
+    // (exe+0x203f58, its test exe+0x12f0) then waited its 7200 frames (2 minutes) and showed NG.
+    // Shown done, as the Mucha information windowsloader answers (method 18)
+    if (N == 9 && SUCCEEDED(hr) && a)
+    {
+        int *mucha = (int *)((unsigned char *)a + 0x20);
+        if (mucha[0] != 2)
+        {
+            static LONG logged;
+            if (!InterlockedExchange(&logged, 1))
+                wl_log("namco: AMAuthd's Mucha state %d/%d shown as authenticated (the boot check's UPDATE CHECK passes)", mucha[0], mucha[1]);
+            mucha[0] = 2;
+            if (mucha[1] <= 0)
+                mucha[1] = 1;
+        }
+    }
     if (N == 18 && FAILED(hr) && a)
     {
         static LONG logged;
@@ -1753,6 +1799,45 @@ static __declspec(naked) void mkdx_log_write(void)
         add esp, 12
         popad
         jmp dword ptr [omkdx_log_write]
+    }
+}
+
+// v1.18's ALL.Net check (exe+0x461ee0, this in esi): its state, as each caller sees it, logged when it changes
+static void *omkdx_netcheck;
+static void __cdecl mkdx_netcheck_seen(int state, void *ret)
+{
+    static struct
+    {
+        void *ret;
+        int state;
+    } last[8];
+    for (int i = 0; i < 8; i++)
+        if (last[i].ret == ret || !last[i].ret)
+        {
+            if (!last[i].ret || last[i].state != state)
+            {
+                last[i].ret = ret;
+                last[i].state = state;
+                wl_log("namco: ALL.Net check state %d (asked from MK_AGP3_FINAL.exe+0x%lx)", state,
+                       (unsigned long)((unsigned char *)ret - (unsigned char *)GetModuleHandleW(NULL)));
+            }
+            return;
+        }
+}
+static __declspec(naked) void mkdx_netcheck(void)
+{
+    __asm {
+        push ebp
+        mov ebp, esp
+        call dword ptr [omkdx_netcheck]
+        push eax
+        push dword ptr [ebp + 4]
+        push eax
+        call mkdx_netcheck_seen
+        add esp, 8
+        pop eax
+        pop ebp
+        ret
     }
 }
 
@@ -2764,6 +2849,7 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         auth_build_vtbl();
         wl_patch_iat((HMODULE)exe, "ole32.dll", "CoCreateInstance", (void *)mkdx_CoCreateInstance, (void **)&omkdx_CoCreateInstance);
         wl_hook_code(exe + 0x468D60, (void *)mkdx_log_write, &omkdx_log_write, "the game's log (copied to windowsloader's)");
+        wl_hook_code(exe + 0x61EE0, (void *)mkdx_netcheck, &omkdx_netcheck, "the ALL.Net check's state (logged)");
         // Online, the boot check's UPDATE CHECK stayed on CHECKING: its sub-steps wait on AMAuthd's
         // updater, whose Mucha downloads never come, timed out after 2 minutes and started again.
         // Offline, its first step leaves the update check at once: the auth object's test
@@ -2798,6 +2884,8 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
     wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "DeleteIpForwardEntry", (void *)cabinet_route, &was);
     wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "SetIpForwardEntry", (void *)cabinet_route, &was);
     wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "IcmpSendEcho", (void *)cabinet_IcmpSendEcho, &was);
+    if (v118) // its ALL.Net check's traceroute to 10.69.69.254 (45 s of time-outs): one hop, at once
+        wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "GetRTTAndHopCount", (void *)amauth_GetRTTAndHopCount, &was);
     if (v118)
     {
         wl_hook_code(exe + 0x4B17B0, (void *)cabinet_key, &was, "the cabinet's security key (MK_AGP3_FINAL.exe+0x4b17b0)");
