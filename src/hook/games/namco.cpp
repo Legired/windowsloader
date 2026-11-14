@@ -1654,6 +1654,15 @@ static HRESULT WINAPI mkdx_CoCreateInstance(REFCLSID cls, LPUNKNOWN outer, DWORD
     HRESULT hr = omkdx_CoCreateInstance(cls, outer, ctx, iid, out);
     if (IsEqualCLSID(cls, g_clsidAuth))
     {
+        // The game asks once, at boot: AMAuthd, started a few seconds before, may not serve its class
+        // yet (E_NOINTERFACE seen, the game then offline for good). Asked again for up to 30 seconds.
+        for (int i = 0; FAILED(hr) && i < 60; i++)
+        {
+            if (i == 0)
+                wl_log("namco: AMAuthd's IAuth -> 0x%08lx, asked again until AMAuthd answers (30 s at most)", (unsigned long)hr);
+            Sleep(500);
+            hr = omkdx_CoCreateInstance(cls, outer, ctx, iid, out);
+        }
         wl_log("namco: AMAuthd's IAuth -> 0x%08lx%s", (unsigned long)hr, SUCCEEDED(hr) ? ": the game online, its calls logged" : " (offline)");
         if (SUCCEEDED(hr) && out && *out)
         {
