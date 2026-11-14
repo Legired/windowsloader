@@ -1595,6 +1595,8 @@ static HRESULT WINAPI mkdx_CoCreateInstance(REFCLSID cls, LPUNKNOWN outer, DWORD
         wl_log("namco: AMAuthd's IAuth -> 0x%08lx%s", (unsigned long)hr, SUCCEEDED(hr) ? ": the game online, its calls logged" : " (offline)");
         if (SUCCEEDED(hr) && out && *out)
         {
+            // Online: its title server (ALL.Net's uri, WinHTTP) may be reached
+            wl_system_allow_winhttp("Mario Kart DX online through AMAuthd");
             AuthProxy *p = new AuthProxy;
             p->vtbl = g_authVtbl;
             p->inner = (IUnknown *)*out;

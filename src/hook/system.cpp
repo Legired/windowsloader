@@ -1829,9 +1829,29 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
 // WinHTTP's connections go through Windows' own modules, out of lan_refused's reach: the game's
 // own WinHttpConnect is refused anything but this PC (Mario Kart Arcade GP DX's server at
 // amk3-cn01.nbgi-amnet.jp, its ALL.Net at 127.0.0.1)
+// unless the game module lets them out: the game online on a server the user named
+static volatile LONG g_winhttpAllowed;
+
+void wl_system_allow_winhttp(const char *why)
+{
+    if (!InterlockedExchange(&g_winhttpAllowed, 1))
+        wl_log("network: the game's WinHTTP connections let out (%s)", why);
+}
+
 static void *(WINAPI *oWinHttpConnect)(void *, LPCWSTR, WORD, DWORD);
 static void *WINAPI hWinHttpConnect(void *session, LPCWSTR server, WORD port, DWORD reserved)
 {
+    if (g_winhttpAllowed && !wl_busy() && !wl_is_system_caller(WL_CALLER) && server)
+    {
+        void *h = oWinHttpConnect(session, server, port, reserved);
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 20)
+        {
+            char where[128], s[256];
+            wl_log("WinHttpConnect %s:%u -> %p [%s]", wl_u8(server, s, sizeof s), port, h, where_of(WL_CALLER, where, sizeof where));
+        }
+        return h;
+    }
     if (!wl_busy() && !wl_is_system_caller(WL_CALLER) && server && _wcsicmp(server, L"localhost") && wcsncmp(server, L"127.", 4))
     {
         static volatile LONG logged;
