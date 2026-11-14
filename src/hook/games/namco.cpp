@@ -63,6 +63,7 @@ enum
     IN_UP,
     IN_DOWN,
     IN_ENTER,
+    IN_CARD,
     IN_COUNT
 };
 
@@ -79,6 +80,7 @@ static WlInput g_inputs[IN_COUNT] = {
     {"MenuUp", "SelectUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"MenuDown", "SelectDown", WL_INPUT_SWITCH, 0, 1, 0},
     {"Enter", "SelectEnter", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static void fill_wheel(unsigned short axes[WL_VDINPUT_AXES], unsigned char *buttons)
@@ -767,9 +769,66 @@ static int WINAPI bng_is_cmd_exec(UINT number)
     return 0;
 }
 
+// A Banapass card held to the reader: Insert / P1_Card ([Game.mkdx] BANAPASS_ACCESS_CODE and
+// BANAPASS_CHIP_ID). The game asks again and again (BngRwReqWaitTouch, -1: no card); a press of the
+// key answers once: 1, and the library's callback(number, 0, card, context) from its thread with the
+// card's 168 bytes. Their layout and the template's constant bytes are OpenParrot's OpenBanapass
+// (banapass.cpp, GPL v3): the chip ID as hex text at 0x2c, the access code as 20 digits at 0x50
+typedef void(__cdecl *BngTouchCallback)(int number, int result, void *card, void *context);
+
+static const unsigned char g_bngCardTemplate[168] = { // OpenParrot OpenBanapass (GPL v3)
+    0x01, 0x01, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x92, 0x2E, 0x58, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0x5C, 0x97, 0x44, 0xF0, 0x88, 0x04, 0x00, 0x43, 0x26, 0x2C, 0x33, 0x00, 0x04,
+    0x06, 0x10, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+    0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x00, 0x00, 0x00, 0x00, 0x30, 0x30,
+    0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+    0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x4E, 0x42, 0x47, 0x49, 0x43, 0x36, 0x00, 0x00, 0xFA, 0xE9, 0x69, 0x00, 0xF6, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static unsigned char g_bngCard[169];
+
+struct BngTouch
+{
+    BngTouchCallback callback;
+    int number;
+    void *context;
+};
+
+static DWORD WINAPI bng_touch_thread(LPVOID p)
+{
+    BngTouch t = *(BngTouch *)p;
+    delete (BngTouch *)p;
+    t.callback(t.number, 0, g_bngCard, t.context);
+    return 0;
+}
+
 static int WINAPI bng_wait_touch(UINT number, int a, UINT b, void *callback, void *context)
 {
-    return -1; // no card
+    static int held;
+    int now = g_inputs[IN_CARD].name && wl_input_get(&g_inputs[IN_CARD]) != 0;
+    int press = now && !held;
+    held = now;
+    if (!press || !callback)
+        return -1; // no card
+    char access[64] = "", chip[64] = "";
+    wl_game_option("BANAPASS_ACCESS_CODE", access, sizeof access);
+    wl_game_option("BANAPASS_CHIP_ID", chip, sizeof chip);
+    if (strlen(access) != 20 || strspn(access, "0123456789") != 20)
+        snprintf(access, sizeof access, "%s", ""); // OpenBanapass's
+    if (strlen(chip) != 32 || strspn(chip, "0123456789abcdefABCDEF") != 32)
+        snprintf(chip, sizeof chip, "%s", "");
+    memcpy(g_bngCard, g_bngCardTemplate, sizeof g_bngCardTemplate);
+    memcpy(g_bngCard + 0x2C, chip, 33);
+    memcpy(g_bngCard + 0x50, access, 21);
+    wl_log("namco: Banapass card touched (access code %s, chip %s)", access, chip);
+    BngTouch *t = new BngTouch{(BngTouchCallback)callback, (int)number, context};
+    HANDLE h = CreateThread(NULL, 0, bng_touch_thread, t, 0, NULL);
+    if (h)
+        CloseHandle(h);
+    else
+        bng_touch_thread(t);
+    return 1;
 }
 
 static int WINAPI bng_cancel(UINT number)
@@ -1329,9 +1388,12 @@ static void mkdx_settings(void)
           "Vide : le jeu reste hors ligne. Pris au prochain lancement."),                                                               \
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL}
 
+#define MKDX_CARD_OPTIONS                                                                                                                   {"BANAPASS_ACCESS_CODE", WL_N("Numéro de carte Banapass"),                                                                               WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),       WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},                                                                          {"BANAPASS_CHIP_ID", WL_N("Identifiant de puce Banapass"),                                                                               WL_N("32 chiffres hexadécimaux, l'identifiant de la puce de la carte."), WL_OPTION_TEXT, NULL, 0, 0,                                    "", 0, NULL}
+
 static const WlGameOption g_mkdxOptions[] = {
     MKDX_CABINET_OPTION,
     MKDX_AUTH_OPTION,
+    MKDX_CARD_OPTIONS,
     WL_CAMERA_OPTIONS,
 };
 
