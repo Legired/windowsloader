@@ -28,6 +28,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <unknwn.h>
+#undef small // rpcndr.h's
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1444,6 +1446,165 @@ static BOOL WINAPI amauth_SetSystemTime(const SYSTEMTIME *t)
     return TRUE;
 }
 
+// ------------------------------------------------------------------------------
+// The game's side of IAuth (v1.18): its CoCreateInstance of AMAuthd's class gives the game a proxy
+// that forwards each method to AMAuthd's object and logs what it answers. The interface (from
+// iauthdll.dll's MIDL tables): 32 methods, IUnknown's 3 then 29, each taking nothing or one pointer
+// to a fixed-size structure (+0x24: 200 bytes, the daemon's state, the game's 40 places asking it)
+// ------------------------------------------------------------------------------
+
+static const GUID g_clsidAuth = {0x4603BB03, 0x058D, 0x43D9, {0xB9, 0x6F, 0x63, 0x9B, 0xE9, 0x08, 0xC1, 0xED}};
+
+struct AuthProxy
+{
+    void **vtbl;
+    IUnknown *inner;
+    volatile LONG ref;
+};
+
+static void **g_authVtbl;
+static CRITICAL_SECTION g_authLock;
+
+static HRESULT forward0(AuthProxy *p, int n)
+{
+    typedef HRESULT(__stdcall * F)(void *);
+    return ((F)(*(void ***)p->inner)[n])(p->inner);
+}
+
+static HRESULT forward1(AuthProxy *p, int n, void *a)
+{
+    typedef HRESULT(__stdcall * F)(void *, void *);
+    return ((F)(*(void ***)p->inner)[n])(p->inner, a);
+}
+
+static void auth_logged(int n, HRESULT hr, const void *out)
+{
+    static LONG calls[32];
+    static unsigned char last200[200];
+    if (n == 9 && out && SUCCEEDED(hr))
+    {
+        EnterCriticalSection(&g_authLock);
+        if (memcmp(last200, out, 200))
+        {
+            const unsigned char *b = (const unsigned char *)out;
+            wl_log("namco: IAuth state (+0x24): +0x00 %d +0x04 %d +0x18 %d +0x1c %d +0xa0 %d +0xa8 %d +0xb0 %I64d +0xb8 %d +0xbc %d +0xc0 %d +0xc4 %d",
+                   *(int *)b, *(int *)(b + 4), *(int *)(b + 0x18), *(int *)(b + 0x1c), *(int *)(b + 0xa0), *(int *)(b + 0xa8),
+                   *(__int64 *)(b + 0xb0), *(int *)(b + 0xb8), *(int *)(b + 0xbc), *(int *)(b + 0xc0), *(int *)(b + 0xc4));
+            wl_log_hex("namco: IAuth state +0x00", b, 0x40);
+            memcpy(last200, out, 200);
+        }
+        LeaveCriticalSection(&g_authLock);
+        return;
+    }
+    if (InterlockedIncrement(&calls[n]) <= 3)
+        wl_log("namco: IAuth method %d (+0x%x) -> 0x%08lx", n, n * 4, (unsigned long)hr);
+}
+
+template <int N> static HRESULT __stdcall auth_m0(AuthProxy *p)
+{
+    HRESULT hr = forward0(p, N);
+    auth_logged(N, hr, NULL);
+    return hr;
+}
+
+// Mucha's board authentication (+0x48, 3808 bytes), which AMAuthd answers 0x80070005 until its daemon
+// has authenticated (it never asks, with ALL.Net as the cabinet's authentication): answered as Mucha's
+// response would fill it (AMAuthd's copy of its fields, +0x40e060): the five URLs, the country and
+// the place, the shop's name and nickname, its areas. The values ArcServer's boardauth.do gives
+static void mucha_info(unsigned char *b)
+{
+    memset(b, 0, 0xEE0);
+    char host[96];
+    snprintf(host, sizeof host, "%s", "srv.idac.legitech.ovh");
+    static const struct
+    {
+        int at, size;
+        const char *fmt;
+    } f[] = {{0x000, 256, "https://%s/charge/"}, {0x100, 256, "https://%s/file/"}, {0x200, 256, "https://%s/url1/"},
+             {0x300, 256, "https://%s/url2/"},   {0x400, 256, "https://%s/url3/"}, {0x500, 16, "JPN"},
+             {0x510, 16, "JPN0128C"},            {0x520, 256, "ArcServer"},        {0x620, 128, "ArcServer"},
+             {0x6A0, 64, "008"},                 {0x6E0, 64, "009"},               {0x720, 64, "010"},
+             {0x760, 64, "011"},                 {0xBA0, 64, "1"},                 {0xC80, 128, "ArcServer"},
+             {0xD00, 128, "ArcServer"}};
+    for (int i = 0; i < (int)(sizeof f / sizeof f[0]); i++)
+        snprintf((char *)b + f[i].at, f[i].size, f[i].fmt, host);
+}
+
+template <int N> static HRESULT __stdcall auth_m1(AuthProxy *p, void *a)
+{
+    HRESULT hr = forward1(p, N, a);
+    if (N == 18 && FAILED(hr) && a)
+    {
+        static LONG logged;
+        if (!InterlockedExchange(&logged, 1))
+            wl_log("namco: IAuth Mucha info (+0x48) -> 0x%08lx from AMAuthd: answered by windowsloader (the updates taken as checked)", (unsigned long)hr);
+        mucha_info((unsigned char *)a);
+        return S_OK;
+    }
+    auth_logged(N, hr, a);
+    return hr;
+}
+
+static HRESULT __stdcall auth_qi(AuthProxy *p, REFIID iid, void **out)
+{
+    HRESULT hr = p->inner->QueryInterface(iid, out);
+    if (SUCCEEDED(hr) && out && *out == (void *)p->inner)
+    {
+        p->inner->Release();
+        InterlockedIncrement(&p->ref);
+        *out = p;
+    }
+    return hr;
+}
+
+static ULONG __stdcall auth_addref(AuthProxy *p)
+{
+    return (ULONG)InterlockedIncrement(&p->ref);
+}
+
+static ULONG __stdcall auth_release(AuthProxy *p)
+{
+    LONG r = InterlockedDecrement(&p->ref);
+    if (!r)
+    {
+        p->inner->Release();
+        delete p;
+    }
+    return (ULONG)r;
+}
+
+static void auth_build_vtbl(void)
+{
+    // The methods taking a pointer (MIDL stack 12): 9 10 11 14 18 19, and 3 5 23 (a long)
+    static void *v[32] = {(void *)auth_qi, (void *)auth_addref, (void *)auth_release, (void *)auth_m1<3>, (void *)auth_m0<4>,
+                          (void *)auth_m1<5>, (void *)auth_m0<6>, (void *)auth_m0<7>, (void *)auth_m0<8>, (void *)auth_m1<9>,
+                          (void *)auth_m1<10>, (void *)auth_m1<11>, (void *)auth_m0<12>, (void *)auth_m0<13>, (void *)auth_m1<14>,
+                          (void *)auth_m0<15>, (void *)auth_m0<16>, (void *)auth_m0<17>, (void *)auth_m1<18>, (void *)auth_m1<19>,
+                          (void *)auth_m0<20>, (void *)auth_m0<21>, (void *)auth_m0<22>, (void *)auth_m1<23>, (void *)auth_m0<24>,
+                          (void *)auth_m0<25>, (void *)auth_m0<26>, (void *)auth_m0<27>, (void *)auth_m0<28>, (void *)auth_m0<29>,
+                          (void *)auth_m0<30>, (void *)auth_m0<31>};
+    g_authVtbl = v;
+}
+
+static HRESULT(WINAPI *omkdx_CoCreateInstance)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
+static HRESULT WINAPI mkdx_CoCreateInstance(REFCLSID cls, LPUNKNOWN outer, DWORD ctx, REFIID iid, LPVOID *out)
+{
+    HRESULT hr = omkdx_CoCreateInstance(cls, outer, ctx, iid, out);
+    if (IsEqualCLSID(cls, g_clsidAuth))
+    {
+        wl_log("namco: AMAuthd's IAuth -> 0x%08lx%s", (unsigned long)hr, SUCCEEDED(hr) ? ": the game online, its calls logged" : " (offline)");
+        if (SUCCEEDED(hr) && out && *out)
+        {
+            AuthProxy *p = new AuthProxy;
+            p->vtbl = g_authVtbl;
+            p->inner = (IUnknown *)*out;
+            p->ref = 1;
+            *out = p;
+        }
+    }
+    return hr;
+}
+
 static int amauthd_start(const char **name, const char **title)
 {
     *name = "mkdx"; // the game's settings: one AUTH_SERVER for both
@@ -2446,6 +2607,9 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
     {
         wl_patch_code(exe + 0x7E80D, je, jmp, 2, "ShareK's client not started (its COM class is not registered)");
         bngrw_patch();
+        InitializeCriticalSection(&g_authLock);
+        auth_build_vtbl();
+        wl_patch_iat((HMODULE)exe, "ole32.dll", "CoCreateInstance", (void *)mkdx_CoCreateInstance, (void **)&omkdx_CoCreateInstance);
     }
     // The boot check's link step looks for the other cabinets by broadcast on UDP 20199: alone, the
     // cabinet hears itself (nothing leaves the PC); linked, its packets go to the other cabinets
