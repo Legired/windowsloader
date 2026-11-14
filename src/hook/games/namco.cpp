@@ -1428,6 +1428,22 @@ static DWORD WINAPI amauth_IcmpSendEcho(HANDLE icmp, ULONG to, void *data, WORD 
     return 1;
 }
 
+// Its Mucha daemon (MuchaBin\muchacd.exe, listening on 8765: board auth and update check against
+// cacfg-auth_server_url) is started as it is: without it the game waits on its update check
+static int amauthd_process(const char *app, const char *cmd)
+{
+    return strstr(cmd, "muchacd.exe") || strstr(app, "muchacd.exe") ? 2 : 0;
+}
+
+// The ALL.Net server's time: AMAuthd sets the PC's clock to it (SetSystemTime). The PC keeps its own
+static BOOL WINAPI amauth_SetSystemTime(const SYSTEMTIME *t)
+{
+    if (t)
+        wl_log("amauthd: SetSystemTime %04u-%02u-%02u %02u:%02u:%02u UTC: the PC's clock left as it is", t->wYear, t->wMonth, t->wDay, t->wHour,
+               t->wMinute, t->wSecond);
+    return TRUE;
+}
+
 static int amauthd_start(const char **name, const char **title)
 {
     *name = "mkdx"; // the game's settings: one AUTH_SERVER for both
@@ -1441,6 +1457,8 @@ static int amauthd_start(const char **name, const char **title)
     if (!wl_patch_iat(exe, "IPHLPAPI.DLL", "GetRTTAndHopCount", (void *)amauth_GetRTTAndHopCount, &was))
         wl_log("amauthd: GetRTTAndHopCount not in the import table");
     wl_patch_iat(exe, "IPHLPAPI.DLL", "IcmpSendEcho", (void *)amauth_IcmpSendEcho, &was);
+    wl_patch_iat(exe, "KERNEL32.dll", "SetSystemTime", (void *)amauth_SetSystemTime, &was);
+    wl_system_set_process_handler(amauthd_process);
     return 1;
 }
 

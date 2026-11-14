@@ -394,10 +394,20 @@ static void process_refused(const char *app, const char *cmd, const char *dir, c
 
 static BOOL(WINAPI *oCreateProcessA)(LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID, LPCSTR, LPSTARTUPINFOA,
                                      LPPROCESS_INFORMATION);
+// A program the game module lets start as it is (its handler answers 2): a cabinet daemon of the
+// game's own folder (AMAuthd's muchacd)
+static int process_let_start(const char *app, const char *cmd)
+{
+    if (!g_processHandler || g_processHandler(app ? app : "", cmd ? cmd : "") != 2)
+        return 0;
+    wl_log("CreateProcess \"%s\" \"%s\": started (the game module's daemon)", app ? app : "", cmd ? cmd : "");
+    return 1;
+}
+
 static BOOL WINAPI hCreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags, LPVOID env,
                                    LPCSTR dir, LPSTARTUPINFOA si, LPPROCESS_INFORMATION pi)
 {
-    if (wl_busy() || wl_is_system_caller(WL_CALLER))
+    if (wl_busy() || wl_is_system_caller(WL_CALLER) || process_let_start(app, cmd))
         return oCreateProcessA(app, cmd, pa, ta, inherit, flags, env, dir, si, pi);
     process_refused(app, cmd, dir, WL_CALLER);
     return FALSE;
@@ -411,6 +421,8 @@ static BOOL WINAPI hCreateProcessW(LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRIBUTE
     if (wl_busy() || wl_is_system_caller(WL_CALLER))
         return oCreateProcessW(app, cmd, pa, ta, inherit, flags, env, dir, si, pi);
     char a[MAX_PATH * 2], c[1024], d[MAX_PATH * 2];
+    if (process_let_start(app ? wl_u8(app, a, sizeof a) : NULL, cmd ? wl_u8(cmd, c, sizeof c) : NULL))
+        return oCreateProcessW(app, cmd, pa, ta, inherit, flags, env, dir, si, pi);
     process_refused(app ? wl_u8(app, a, sizeof a) : NULL, cmd ? wl_u8(cmd, c, sizeof c) : NULL, dir ? wl_u8(dir, d, sizeof d) : NULL, WL_CALLER);
     return FALSE;
 }

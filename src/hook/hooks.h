@@ -132,6 +132,7 @@ const wchar_t *wl_files_write_path(const wchar_t *path, wchar_t *buf, size_t siz
 // A program the game starts that windowsloader plays itself (Daytona's InpWrapper.exe, its
 // parallel port helper): returns 1 when the module took it over. The game is still told the
 // program did not start; nothing reaches Windows.
+// 1: played by the module, not started; 2: started as it is (a daemon of the game's folder)
 typedef int (*WlProcessHandler)(const char *app, const char *cmd);
 void wl_system_set_process_handler(WlProcessHandler fn);
 
