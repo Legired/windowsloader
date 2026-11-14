@@ -1687,8 +1687,207 @@ static DWORD WINAPI idz_trace_flags(LPVOID exe)
     }
 }
 
+// Its other traces ("%s::setSubMode (%2d -> %2d)", "setUserDBServerAddr : %s"...): a printf whose body the
+// release build emptied (exe+0xfbf40, the format first); copied to the log, a line repeated only once
+static void idz_trace2(const char *format, ...)
+{
+    if (!format || IsBadReadPtr(format, 1))
+        return;
+    char text[1024];
+    text[0] = 0;
+    va_list ap;
+    va_start(ap, format);
+    int n = -1;
+    __try
+    {
+        n = _vsnprintf_s(text, sizeof text, _TRUNCATE, format, ap);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        snprintf(text, sizeof text, "(not formatted) %.200s", format);
+    }
+    va_end(ap);
+    if (n < 0)
+        n = (int)strlen(text);
+    while (n > 0 && (text[n - 1] == 10 || text[n - 1] == 13))
+        text[--n] = 0;
+    static char last[1024];
+    static volatile LONG lines;
+    if (n <= 0 || !strcmp(text, last) || InterlockedIncrement(&lines) > 50000)
+        return;
+    memcpy(last, text, n + 1);
+    wl_log("idz log2: %s", text);
+}
+
+// Which fields of the server's config (load_config, 0x5e0 bytes) the game reads: the request's
+// destination (exe+0x2b3fb0, r8) watched with PAGE_GUARD once filled, each read logged once with its
+// offset and the game's code (a study aid: IDZ_WATCH_CONFIG=1)
+typedef char(__fastcall *IdzConfigRequest)(void *, void *, void *, char);
+static IdzConfigRequest oidz_config_request;
+static unsigned char *volatile g_cfgWatch;
+static DWORD g_cfgSize = 0x5e0;
+static DWORD g_cfgPages, g_cfgPageCount;
+static unsigned g_cfgSeen[512];
+static volatile LONG g_cfgSeenCount;
+
+static LONG CALLBACK idz_config_guard(EXCEPTION_POINTERS *ep)
+{
+    static __declspec(thread) int rearm;
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    unsigned char *base = g_cfgWatch;
+    if (!base)
+        return EXCEPTION_CONTINUE_SEARCH;
+    unsigned char *page = (unsigned char *)((ULONG_PTR)base & ~(ULONG_PTR)0xFFF);
+    if (code == STATUS_GUARD_PAGE_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2)
+    {
+        unsigned char *a = (unsigned char *)ep->ExceptionRecord->ExceptionInformation[1];
+        if (a >= page && a < page + g_cfgPageCount * 0x1000)
+        {
+            if (a >= base && a < base + g_cfgSize)
+            {
+                unsigned rip = (unsigned)((unsigned char *)ep->ContextRecord->Rip - (unsigned char *)GetModuleHandleW(NULL));
+                // a copy (msvcr110's memcpy, outside the exe) or a write: once per instruction; the game's
+                // reads: once per field and instruction
+                int inExe = rip < 0x3200000;
+                unsigned key = ep->ExceptionRecord->ExceptionInformation[0] || !inExe ? (rip | 0x80000000u) : ((unsigned)(a - base) << 20 ^ rip);
+                int known = 0;
+                for (LONG i = 0; i < g_cfgSeenCount && i < 512; i++)
+                    known |= g_cfgSeen[i] == key;
+                if (!known && g_cfgSeenCount < 512)
+                {
+                    g_cfgSeen[InterlockedIncrement(&g_cfgSeenCount) - 1] = key;
+                    char where[128];
+                    CONTEXT *c = ep->ContextRecord;
+                    wl_log("idz: config +0x%03x %s at %s (rcx %llx rdx %llx rdi %llx rsi %llx)", (unsigned)(a - base),
+                           ep->ExceptionRecord->ExceptionInformation[0] ? "written" : "read",
+                           wl_where((void *)c->Rip, where, sizeof where), c->Rcx, c->Rdx, c->Rdi, c->Rsi);
+                    (void)rip;
+                }
+            }
+            rearm = 1;
+            ep->ContextRecord->EFlags |= 0x100; // one instruction, then the guard again
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
+    if (code == EXCEPTION_SINGLE_STEP && rearm)
+    {
+        rearm = 0;
+        DWORD old;
+        VirtualProtect(page, g_cfgPageCount * 0x1000, PAGE_READWRITE | PAGE_GUARD, &old);
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static DWORD WINAPI idz_config_watch(LPVOID dest)
+{
+    // watched at once: its filling, then its reads (and the copy elsewhere)
+    unsigned char *base = (unsigned char *)dest;
+    unsigned char *page = (unsigned char *)((ULONG_PTR)base & ~(ULONG_PTR)0xFFF);
+    g_cfgPageCount = (DWORD)(((ULONG_PTR)(base + g_cfgSize - page) + 0xFFF) / 0x1000);
+    char hex[200];
+    int hn = 0;
+    for (int i = 0; i < 0x40; i++)
+        hn += snprintf(hex + hn, sizeof hex - hn, "%02x", base[i]);
+    wl_log("idz: config at %p (first bytes %s), watched", (void *)base, hex);
+    AddVectoredExceptionHandler(1, idz_config_guard);
+    g_cfgWatch = base;
+    DWORD old;
+    VirtualProtect(page, g_cfgPageCount * 0x1000, PAGE_READWRITE | PAGE_GUARD, &old);
+    Sleep(120000); // two minutes of reads, then off
+    g_cfgWatch = NULL;
+    VirtualProtect(page, g_cfgPageCount * 0x1000, PAGE_READWRITE, &old);
+    wl_log("idz: config watch over (%ld reads logged)", g_cfgSeenCount);
+    return 0;
+}
+
+static IdzConfigRequest oidz_config2_request;
+static char __fastcall idz_config2_request(void *self, void *desc, void *dest, char flag)
+{
+    static volatile LONG once;
+    char watch[WL_OPTION_VALUE_SIZE];
+    wl_game_option("IDZ_WATCH_CONFIG", watch, sizeof watch);
+    if (dest && atoi(watch) == 2 && !InterlockedExchange(&once, 1))
+    {
+        g_cfgSize = 0x240; // config 2 (load_config_b)
+        CloseHandle(CreateThread(NULL, 0, idz_config_watch, dest, 0, NULL));
+    }
+    return oidz_config2_request(self, desc, dest, flag);
+}
+
+static char __fastcall idz_config_request(void *self, void *desc, void *dest, char flag)
+{
+    static volatile LONG once;
+    char watch[WL_OPTION_VALUE_SIZE];
+    wl_game_option("IDZ_WATCH_CONFIG", watch, sizeof watch); // read here: the settings are loaded by now
+    if (dest && atoi(watch) == 1 && !InterlockedExchange(&once, 1))
+        CloseHandle(CreateThread(NULL, 0, idz_config_watch, dest, 0, NULL));
+    return oidz_config_request(self, desc, dest, flag);
+}
+
+// The game's network status (IDZ_WATCH_CONFIG=3): its object at [exe+0x18b58c0] (byte flags), and
+// what its tests answer, logged every 15 s: 0x4b7530 (online play allowed, dl = 0 or 1), 0x4b7600,
+// 0x94cfc0 on the settings ([exe+0x18b95d8]), 0x18a900 on [exe+0x18b2ac8]
+typedef char(__fastcall *IdzTest1)(void *, char);
+typedef char(__fastcall *IdzTest0)(void *);
+static DWORD WINAPI idz_status_watch(LPVOID exeArg)
+{
+    unsigned char *exe = (unsigned char *)exeArg;
+    for (int round = 0; round < 40; round++)
+    {
+        Sleep(15000);
+        char watch[WL_OPTION_VALUE_SIZE];
+        wl_game_option("IDZ_WATCH_CONFIG", watch, sizeof watch);
+        if (atoi(watch) != 3)
+            continue;
+        unsigned char *net = *(unsigned char **)(exe + 0x18B58C0);
+        unsigned char *settings = *(unsigned char **)(exe + 0x18B95D8);
+        unsigned char *wrap = *(unsigned char **)(exe + 0x18B2AC8);
+        if (!net || IsBadReadPtr(net, 0x40))
+            continue;
+        char hex[160];
+        int hn = 0;
+        for (int i = 0; i < 0x20; i++)
+            hn += snprintf(hex + hn, sizeof hex - hn, "%02x", net[i]);
+        int a = -1, b = -1, c = -1, d = -1, e = -1, f = -1, g = -1;
+        char wx[120] = "";
+        __try
+        {
+            f = ((IdzTest0)(exe + 0x18A920))(net); // online fully up
+            g = ((IdzTest0)(exe + 0x4B75C0))(net); // [exe+0x18b2a20]->vtbl[0x68/8]
+            if (wrap && *(unsigned char **)wrap)
+            {
+                unsigned char *w = *(unsigned char **)wrap;
+                snprintf(wx, sizeof wx, "wrap +2 %d +4 %d +5 %d +1c %d +98 %d +358 %d", w[2], w[4], w[5], w[0x1c], w[0x98], w[0x358]);
+            }
+            a = ((IdzTest1)(exe + 0x4B7530))(net, 0);
+            b = ((IdzTest1)(exe + 0x4B7530))(net, 1);
+            c = ((IdzTest0)(exe + 0x4B7600))(net);
+            if (settings)
+                d = ((IdzTest0)(exe + 0x94CFC0))(settings);
+            if (wrap)
+                e = ((IdzTest0)(exe + 0x18A900))(wrap);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+        }
+        wl_log("idz: net status %s; online(0) %d online(1) %d 4b7600 %d 94cfc0 %d 18a900 %d full %d 4b75c0 %d; %s", hex, a, b, c, d, e, f, g, wx);
+    }
+    return 0;
+}
+
 static void idz_trace_hook(void)
 {
+    CloseHandle(CreateThread(NULL, 0, idz_status_watch, GetModuleHandleW(NULL), 0, NULL));
+    // ALL.Net's accounting (amdaemon's AllnetAccountingCtrl, reported to Sega's <game>.amlog.sys-all.net,
+    // which no longer exists for SDDF) is what keeps the game's "online" flag at 0 ([exe+0x18b58c0]+0x10,
+    // set by the ALL.Net wrapper at exe+0x18a290), hence its yellow ALL.Net icon: taken as up
+    // (xor cl, cl made mov cl, 1)
+    {
+        unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+        static const unsigned char clear[2] = {0x32, 0xC9}, set[2] = {0xB1, 0x01};
+        wl_patch_code(exe + 0x18A312, clear, set, 2, "ALL.Net accounting taken as up (Sega's amlog for SDDF is gone)");
+    }
     unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
     static const unsigned char prologue[] = {0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x43, 0x18, 0x4D, 0x89, 0x4B, 0x20};
     void *original;
@@ -1697,6 +1896,15 @@ static void idz_trace_hook(void)
         wl_hook_code(exe + 0xA25250, (void *)idz_trace, &original, "the game's traces (copied to windowsloader's log)");
         CloseHandle(CreateThread(NULL, 0, idz_trace_flags, exe, 0, NULL));
     }
+    static const unsigned char stub[] = {0x48, 0x89, 0x54, 0x24, 0x10, 0x4C, 0x89, 0x44, 0x24, 0x18, 0x4C, 0x89, 0x4C, 0x24, 0x20, 0xC3};
+    void *original2;
+    static const unsigned char request[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20};
+    if (!memcmp(exe + 0x2B3FB0, request, sizeof request))
+        wl_hook_code(exe + 0x2B3FB0, (void *)idz_config_request, (void **)&oidz_config_request, "the config request (its answer's reads watched)");
+    if (!memcmp(exe + 0x2B3F20, request, sizeof request))
+        wl_hook_code(exe + 0x2B3F20, (void *)idz_config2_request, (void **)&oidz_config2_request, "the config 2 request (its answer's reads watched)");
+    if (!memcmp(exe + 0xFBF40, stub, sizeof stub))
+        wl_hook_code(exe + 0xFBF40, (void *)idz_trace2, &original2, "the game's emptied printf (copied to windowsloader's log)");
 }
 
 // Sega Nu's Initial D Arcade Stage Zero: amdaemon with the JVS board, the game with its controls,
