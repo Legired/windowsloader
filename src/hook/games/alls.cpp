@@ -1876,8 +1876,89 @@ static DWORD WINAPI idz_status_watch(LPVOID exeArg)
     return 0;
 }
 
+// The game's text, as on a Japanese Windows: its conversions take the system's code page (1252 on a
+// French one) where it wants Shift-JIS (932). Its half-width text made full-width (LCMapString, the
+// fonts having only full-width letters: the player's name "LEGI", the shop's, the version) came out
+// as white squares
+#define IDZ_CP 932
+#define IDZ_LCID 0x0411 // ja-JP
+static int(WINAPI *oidz_MultiByteToWideChar)(UINT, DWORD, LPCCH, int, LPWSTR, int);
+static int(WINAPI *oidz_WideCharToMultiByte)(UINT, DWORD, LPCWCH, int, LPSTR, int, LPCCH, LPBOOL);
+static int(WINAPI *oidz_LCMapStringA)(LCID, DWORD, LPCSTR, int, LPSTR, int);
+static int(WINAPI *oidz_LCMapStringW)(LCID, DWORD, LPCWSTR, int, LPWSTR, int);
+
+static UINT idz_cp(UINT cp)
+{
+    return cp == CP_ACP || cp == CP_OEMCP || cp == CP_THREAD_ACP ? IDZ_CP : cp;
+}
+
+static int WINAPI idz_MultiByteToWideChar(UINT cp, DWORD flags, LPCCH s, int n, LPWSTR w, int wn)
+{
+    return oidz_MultiByteToWideChar(idz_cp(cp), flags, s, n, w, wn);
+}
+
+static int WINAPI idz_WideCharToMultiByte(UINT cp, DWORD flags, LPCWCH w, int wn, LPSTR s, int n, LPCCH def, LPBOOL used)
+{
+    return oidz_WideCharToMultiByte(idz_cp(cp), flags, w, wn, s, n, def, used);
+}
+
+static int WINAPI idz_LCMapStringW(LCID lcid, DWORD flags, LPCWSTR s, int n, LPWSTR d, int dn)
+{
+    return oidz_LCMapStringW(IDZ_LCID, flags, s, n, d, dn);
+}
+
+// The A version through the W one, in Shift-JIS
+static int WINAPI idz_LCMapStringA(LCID lcid, DWORD flags, LPCSTR s, int n, LPSTR d, int dn)
+{
+    if (flags & LCMAP_SORTKEY)
+        return oidz_LCMapStringA(IDZ_LCID, flags, s, n, d, dn);
+    WCHAR in[1024], out[1024];
+    int wn = oidz_MultiByteToWideChar(IDZ_CP, 0, s, n, in, 1024);
+    if (wn <= 0)
+        return oidz_LCMapStringA(IDZ_LCID, flags, s, n, d, dn);
+    int on = oidz_LCMapStringW(IDZ_LCID, flags, in, wn, out, 1024);
+    if (on <= 0)
+        return 0;
+    return oidz_WideCharToMultiByte(IDZ_CP, 0, out, on, d, dn, NULL, NULL);
+}
+
+static void idz_japanese_text(void)
+{
+    HMODULE exe = GetModuleHandleW(NULL);
+    int a = wl_patch_iat(exe, "kernel32.dll", "MultiByteToWideChar", (void *)idz_MultiByteToWideChar, (void **)&oidz_MultiByteToWideChar);
+    int b = wl_patch_iat(exe, "kernel32.dll", "WideCharToMultiByte", (void *)idz_WideCharToMultiByte, (void **)&oidz_WideCharToMultiByte);
+    int c = wl_patch_iat(exe, "kernel32.dll", "LCMapStringA", (void *)idz_LCMapStringA, (void **)&oidz_LCMapStringA);
+    int d = wl_patch_iat(exe, "kernel32.dll", "LCMapStringW", (void *)idz_LCMapStringW, (void **)&oidz_LCMapStringW);
+    if (!oidz_MultiByteToWideChar)
+        oidz_MultiByteToWideChar = MultiByteToWideChar;
+    if (!oidz_WideCharToMultiByte)
+        oidz_WideCharToMultiByte = WideCharToMultiByte;
+    if (!oidz_LCMapStringW)
+        oidz_LCMapStringW = LCMapStringW;
+    if (!oidz_LCMapStringA)
+        oidz_LCMapStringA = LCMapStringA;
+    // msvcr110's locale (mbstowcs, _ismbblead): Japanese
+    int crt = 0;
+    HMODULE msvcr = GetModuleHandleW(L"msvcr110.dll");
+    if (msvcr)
+    {
+        typedef char *(__cdecl * SetLocale)(int, const char *);
+        typedef int(__cdecl * SetMbcp)(int);
+        SetLocale setlocale_ = (SetLocale)GetProcAddress(msvcr, "setlocale");
+        SetMbcp setmbcp = (SetMbcp)GetProcAddress(msvcr, "_setmbcp");
+        if (setlocale_)
+            crt = setlocale_(0 /* LC_ALL */, "Japanese_Japan.932") != NULL;
+        if (setmbcp)
+            setmbcp(IDZ_CP);
+    }
+    wl_log("idz: the game's text in Shift-JIS (code page 932): MultiByteToWideChar %d, WideCharToMultiByte %d, LCMapStringA %d, "
+           "LCMapStringW %d, msvcr110 locale %d",
+           a, b, c, d, crt);
+}
+
 static void idz_trace_hook(void)
 {
+    idz_japanese_text();
     CloseHandle(CreateThread(NULL, 0, idz_status_watch, GetModuleHandleW(NULL), 0, NULL));
     // ALL.Net's accounting (amdaemon's AllnetAccountingCtrl, reported to Sega's <game>.amlog.sys-all.net,
     // which no longer exists for SDDF) is what keeps the game's "online" flag at 0 ([exe+0x18b58c0]+0x10,
