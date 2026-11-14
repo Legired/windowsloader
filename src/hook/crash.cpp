@@ -31,6 +31,38 @@ static DWORD g_watchThread; // the freeze watch's: its stack walks' faults are n
 static LONG CALLBACK on_exception(EXCEPTION_POINTERS *ep)
 {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
+#ifndef _WIN64
+    // C++ exceptions (the game's own, normal) are not errors: the first ones logged with their
+    // message (MSVC's std::exception: its what() at +4) and the game's calls on the stack, an
+    // uncaught one ending the game (abort, ExitProcess(3))
+    static volatile LONG cppLogged;
+    if (code == 0xE06D7363 && ep->ExceptionRecord->NumberParameters >= 3 && GetCurrentThreadId() != g_watchThread &&
+        InterlockedIncrement(&cppLogged) <= 4)
+    {
+        const char *what = NULL;
+        unsigned char *obj = (unsigned char *)ep->ExceptionRecord->ExceptionInformation[1];
+        if (obj && !IsBadReadPtr(obj, 8))
+        {
+            const char *s = *(const char **)(obj + 4);
+            if (s && !IsBadReadPtr(s, 1))
+                what = s;
+        }
+        HMODULE exe = GetModuleHandleW(NULL);
+        unsigned char *lo = (unsigned char *)exe;
+        unsigned char *hi = lo + ((IMAGE_NT_HEADERS *)(lo + ((IMAGE_DOS_HEADER *)lo)->e_lfanew))->OptionalHeader.SizeOfImage;
+        char calls[512];
+        int len = 0;
+        const DWORD *sp = (const DWORD *)ep->ContextRecord->Esp;
+        for (int i = 0, n = 0; i < 256 && n < 16 && !IsBadReadPtr(sp + i, 4); i++)
+            if ((unsigned char *)sp[i] > lo + 0x1000 && (unsigned char *)sp[i] < hi)
+            {
+                len += snprintf(calls + len, sizeof calls - len, " +0x%lx", (unsigned long)((unsigned char *)sp[i] - lo));
+                n++;
+            }
+        calls[len] = 0;
+        wl_log("C++ exception \"%.200s\"; the game's calls on its stack:%s", what ? what : "?", calls);
+    }
+#endif
     // Only errors; C++ exceptions (0xE06D7363), debug strings and thread names are normal
     if (code < 0xC0000000 || GetCurrentThreadId() == g_watchThread || InterlockedIncrement(&g_reported) > 32)
         return EXCEPTION_CONTINUE_SEARCH;
