@@ -1648,9 +1648,48 @@ static void auth_build_vtbl(void)
     g_authVtbl = v;
 }
 
+static const GUID g_iidAuth = {0x045A5150, 0xD2B3, 0x4590, {0xA3, 0x8B, 0xC1, 0x15, 0x86, 0x78, 0xE1, 0xAC}};
+
+// IAuth's proxy (AMCUS\iauthdll.dll, its CLSID the interface's IID) registered in the game itself: the
+// game no longer depends on HKCU's Interface key being seen (from Explorer, its CoCreateInstance came
+// back E_NOINTERFACE while the same launch from a shell worked)
+static void auth_register_proxy(void)
+{
+    static LONG done;
+    if (InterlockedExchange(&done, 1))
+        return;
+    CLSID ps;
+    HRESULT have = CoGetPSClsid(g_iidAuth, &ps);
+    wl_log("namco: IAuth's proxy in the registry: 0x%08lx", (unsigned long)have);
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+    wchar_t *slash = wcsrchr(path, L'\\');
+    if (!n || n >= MAX_PATH || !slash || (size_t)(slash - path) + 24 >= MAX_PATH)
+        return;
+    wcscpy(slash + 1, L"AMCUS\\iauthdll.dll");
+    HMODULE dll = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!dll)
+    {
+        wl_log("namco: IAuth's proxy %ls not loaded (error %lu)", path, GetLastError());
+        return;
+    }
+    typedef HRESULT(STDAPICALLTYPE * GetClassObject)(REFCLSID, REFIID, LPVOID *);
+    GetClassObject get = (GetClassObject)(void *)GetProcAddress(dll, "DllGetClassObject");
+    IUnknown *factory = NULL;
+    HRESULT hr = get ? get(g_iidAuth, IID_IUnknown, (void **)&factory) : E_NOINTERFACE;
+    DWORD cookie = 0;
+    if (SUCCEEDED(hr))
+        hr = CoRegisterClassObject(g_iidAuth, factory, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &cookie);
+    if (SUCCEEDED(hr))
+        hr = CoRegisterPSClsid(g_iidAuth, g_iidAuth);
+    wl_log("namco: IAuth's proxy registered in the game from %ls -> 0x%08lx", path, (unsigned long)hr);
+}
+
 static HRESULT(WINAPI *omkdx_CoCreateInstance)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
 static HRESULT WINAPI mkdx_CoCreateInstance(REFCLSID cls, LPUNKNOWN outer, DWORD ctx, REFIID iid, LPVOID *out)
 {
+    if (IsEqualCLSID(cls, g_clsidAuth))
+        auth_register_proxy();
     HRESULT hr = omkdx_CoCreateInstance(cls, outer, ctx, iid, out);
     if (IsEqualCLSID(cls, g_clsidAuth))
     {
