@@ -1962,13 +1962,10 @@ static void idz_trace_hook(void)
     CloseHandle(CreateThread(NULL, 0, idz_status_watch, GetModuleHandleW(NULL), 0, NULL));
     // ALL.Net's accounting (amdaemon's AllnetAccountingCtrl, reported to Sega's <game>.amlog.sys-all.net,
     // which no longer exists for SDDF) is what keeps the game's "online" flag at 0 ([exe+0x18b58c0]+0x10,
-    // set by the ALL.Net wrapper at exe+0x18a290), hence its yellow ALL.Net icon: taken as up
-    // (xor cl, cl made mov cl, 1)
-    {
-        unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
-        static const unsigned char clear[2] = {0x32, 0xC9}, set[2] = {0xB1, 0x01};
-        wl_patch_code(exe + 0x18A312, clear, set, 2, "ALL.Net accounting taken as up (Sega's amlog for SDDF is gone)");
-    }
+    // set by the ALL.Net wrapper at exe+0x18a290), hence its yellow ALL.Net icon. Left so: taken as up (xor
+    // cl, cl made mov cl, 1 at exe+0x18a312), the game bills its plays (a time attack's continue:
+    // AllnetAccountingCtrl::beginPlay) through amdaemon, whose accounting is off (no player: Accounting::
+    // getPlayer's logic exception, ERROR 4105 at the end of the race)
     unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
     static const unsigned char prologue[] = {0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x43, 0x18, 0x4D, 0x89, 0x4B, 0x20};
     void *original;
