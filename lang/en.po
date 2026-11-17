@@ -1076,23 +1076,23 @@ msgstr "ALL.Net's HTTP port on this server, usually 80. Taken at the next launch
 msgid "Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."
 msgstr "The 20 digits of your virtual card. Insert (or P1_Card) puts it on the reader. Another number = another profile."
 
-#: src/hook/games/alls.cpp:2065 src/hook/games/alls.cpp:2150
+#: src/hook/games/alls.cpp:2073 src/hook/games/alls.cpp:2158
 msgid "Lecteur de cartes Aime"
 msgstr "Aime card reader"
 
-#: src/hook/games/alls.cpp:2082 src/hook/games/alls.cpp:2159
+#: src/hook/games/alls.cpp:2090 src/hook/games/alls.cpp:2167
 msgid "Carte des lampes (837-15070)"
 msgstr "Lamp board (837-15070)"
 
-#: src/hook/games/alls.cpp:2147
+#: src/hook/games/alls.cpp:2155
 msgid "Afficheur du lecteur de paiement (VFD)"
 msgstr "Payment reader's display (VFD)"
 
-#: src/hook/games/alls.cpp:2162
+#: src/hook/games/alls.cpp:2170
 msgid "Tableau de bord (838-15415)"
 msgstr "Dashboard (838-15415)"
 
-#: src/hook/games/alls.cpp:2174
+#: src/hook/games/alls.cpp:2182
 msgid "la carte d'E/S IO4 837-15257, via amdaemon"
 msgstr "the IO4 I/O board 837-15257, through amdaemon"
 
@@ -1167,19 +1167,19 @@ msgstr "Hold the gear"
 msgid "Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."
 msgstr "The gear stays engaged when the H-shifter is let go, for a shifter whose positions do not hold."
 
-#: src/hook/games/namco.cpp:1869
+#: src/hook/games/namco.cpp:1877
 msgid "Caméra et retour de force activés"
 msgstr "Camera and force feedback on"
 
-#: src/hook/games/namco.cpp:1870
+#: src/hook/games/namco.cpp:1878
 msgid "Coché : NAMCAM et STEERING WHEEL REACTION (GAME OPTIONS du menu de test) mis à ON à chaque démarrage, sans changer le fichier des réglages du jeu. Décoché : les réglages du jeu tels qu'ils sont."
 msgstr "Checked: NAMCAM and STEERING WHEEL REACTION (GAME OPTIONS of the test menu) set ON at each start, without changing the game's settings file. Unchecked: the game's settings as they are."
 
-#: src/hook/games/namco.cpp:2755 src/hook/games/namco.cpp:2841
+#: src/hook/games/namco.cpp:2763 src/hook/games/namco.cpp:2849
 msgid "Carte du moteur du volant"
 msgstr "Wheel's motor board"
 
-#: src/hook/games/namco.cpp:2921 src/hook/games/namco.cpp:2946 src/hook/games/namco.cpp:2957
+#: src/hook/games/namco.cpp:2929 src/hook/games/namco.cpp:2954 src/hook/games/namco.cpp:2965
 msgid "Lecteur de cartes"
 msgstr "Card reader"
 

@@ -1394,8 +1394,16 @@ static void mkdx_settings(void)
 
 #define MKDX_CARD_OPTIONS                                                                                                                   {"BANAPASS_ACCESS_CODE", WL_N("Numéro de carte Banapass"),                                                                               WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),       WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},                                                                          {"BANAPASS_CHIP_ID", WL_N("Identifiant de puce Banapass"),                                                                               WL_N("32 chiffres hexadécimaux, l'identifiant de la puce de la carte."), WL_OPTION_TEXT, NULL, 0, 0,                                    "", 0, NULL}
 
+// The link's cabinets (read by mkdx_settings), as SWDC's: the same line on each PC
+#define MKDX_LINK_OPTION                                                                                                                \
+    {"LINK", WL_N("Link en LAN (adresses des PC)"),                                                                                     \
+     WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "     \
+          "Vide : la borne reste seule. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),                         \
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL}
+
 static const WlGameOption g_mkdxOptions[] = {
     MKDX_CABINET_OPTION,
+    MKDX_LINK_OPTION,
     MKDX_AUTH_OPTION,
     MKDX_CARD_OPTIONS,
     WL_CAMERA_OPTIONS,
