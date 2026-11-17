@@ -845,7 +845,7 @@ msgstr ""
 msgid "Affichage"
 msgstr ""
 
-#: src/hook/menu.cpp:1740 src/hook/games/daytona.cpp:507 src/launcher/picker.cpp:684
+#: src/hook/menu.cpp:1740 src/hook/games/daytona.cpp:508 src/launcher/picker.cpp:684
 msgid "Retour de force"
 msgstr ""
 
@@ -912,159 +912,227 @@ msgstr ""
 msgid "Carte série"
 msgstr ""
 
-#: src/hook/games/alls.cpp:340
+#: src/hook/games/alls.cpp:343
 msgid "Start (semble-t-il)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1001 src/hook/games/namco.cpp:177 src/hook/games/unis.cpp:435
+#: src/hook/games/alls.cpp:1120 src/hook/games/namco.cpp:182 src/hook/games/unis.cpp:435
 msgid "rouge"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1001 src/hook/games/namco.cpp:177 src/hook/games/unis.cpp:435
+#: src/hook/games/alls.cpp:1120 src/hook/games/namco.cpp:182 src/hook/games/unis.cpp:435
 msgid "vert"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1001 src/hook/games/namco.cpp:177 src/hook/games/unis.cpp:435
+#: src/hook/games/alls.cpp:1120 src/hook/games/namco.cpp:182 src/hook/games/unis.cpp:435
 msgid "bleu"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1007
+#: src/hook/games/alls.cpp:1126
 #, c-format
 msgid "Carte LED 837-15070 (mode Cabinet) : LED %d, %s, 0 éteinte à 255"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1008 src/hook/games/alls.cpp:1017 src/hook/games/stormracer.cpp:660
+#: src/hook/games/alls.cpp:1127 src/hook/games/alls.cpp:1136 src/hook/games/stormracer.cpp:660
 msgid "intensité (0-255)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1016
+#: src/hook/games/alls.cpp:1135
 #, c-format
 msgid "Carte LED 837-15070 (mode Cabinet) : sortie de puissance %d (commande 39), 0 à 255"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1173
+#: src/hook/games/alls.cpp:1292
 msgid "nombre (0-999)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1173
+#: src/hook/games/alls.cpp:1292
 msgid "Tableau de bord (mode Cabinet) : la vitesse affichée, km/h"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1174 src/hook/games/alls.cpp:1175 src/hook/games/uniana.cpp:276 src/hook/games/unis.cpp:449
+#: src/hook/games/alls.cpp:1293 src/hook/games/alls.cpp:1294 src/hook/games/uniana.cpp:276 src/hook/games/unis.cpp:449
 msgid "nombre"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1174
+#: src/hook/games/alls.cpp:1293
 msgid "Tableau de bord (mode Cabinet) : le rapport affiché"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1175
+#: src/hook/games/alls.cpp:1294
 msgid "Tableau de bord (mode Cabinet) : le régime affiché (vide en course : 0)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1181
+#: src/hook/games/alls.cpp:1300
 #, c-format
 msgid "Tableau de bord (mode Cabinet) : lampe %d de la barre (allumée de gauche à droite avec le régime, semble-t-il)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1442
+#: src/hook/games/alls.cpp:1561
 msgid "English"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1443
+#: src/hook/games/alls.cpp:1562
 msgid "Japanese"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1444
+#: src/hook/games/alls.cpp:1563
 msgid "Chinese"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1450
+#: src/hook/games/alls.cpp:1569
 msgid "Cabinet"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1451
+#: src/hook/games/alls.cpp:1570
 msgid "MiniCabinet"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1456
+#: src/hook/games/alls.cpp:1575
+msgid "Local (windowsloader)"
+msgstr ""
+
+#: src/hook/games/alls.cpp:1576
+msgid "Artemis"
+msgstr ""
+
+#: src/hook/games/alls.cpp:1581
 msgid "Type de borne"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1457
+#: src/hook/games/alls.cpp:1582
 msgid "Cabinet : la borne complète, avec son tableau de bord (les boutons du volant, la vitesse) et sa carte LED, et leurs sorties réseau. MiniCabinet : la petite borne, comme sous TeknoParrot, sans eux. Pris au prochain lancement du jeu."
 msgstr ""
 
-#: src/hook/games/alls.cpp:1460 src/hook/games/alls.cpp:1467
+#: src/hook/games/alls.cpp:1585 src/hook/games/alls.cpp:1610
 msgid "Langue des messages d'amdaemon"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1461
+#: src/hook/games/alls.cpp:1586
 msgid "Les écrans d'erreur et d'avertissement de la plateforme (Error 4103...). Les textes du jeu restent en japonais."
 msgstr ""
 
-#: src/hook/games/alls.cpp:1467
+#: src/hook/games/alls.cpp:1588
+msgid "Serveur titre"
+msgstr ""
+
+#: src/hook/games/alls.cpp:1589
+msgid "LOCAL : ABaaS dans windowsloader. ARTEMIS : le jeu et Aime parlent à ton serveur (hôte et port ci-dessous, Aimedb :22345). ALL.Net d'amdaemon reste local. Pris au prochain lancement."
+msgstr ""
+
+#: src/hook/games/alls.cpp:1592 src/hook/games/alls.cpp:1616
+msgid "Hôte du serveur"
+msgstr ""
+
+#: src/hook/games/alls.cpp:1593
+msgid "IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."
+msgstr ""
+
+#: src/hook/games/alls.cpp:1595 src/hook/games/alls.cpp:1619
+msgid "Port du serveur"
+msgstr ""
+
+#: src/hook/games/alls.cpp:1596
+msgid "Port HTTP du titre ABaaS, 80 en général. Pris au prochain lancement."
+msgstr ""
+
+#: src/hook/games/alls.cpp:1598 src/hook/games/alls.cpp:1621
+msgid "Numéro de carte Aime"
+msgstr ""
+
+#: src/hook/games/alls.cpp:1599
+msgid "Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."
+msgstr ""
+
+#: src/hook/games/alls.cpp:1601
+msgid "Link en LAN (adresses des PC)"
+msgstr ""
+
+#: src/hook/games/alls.cpp:1602
+msgid "Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. Vide : la borne reste seule. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."
+msgstr ""
+
+#: src/hook/games/alls.cpp:1610
 msgid "Les écrans d'erreur et d'avertissement de la plateforme."
 msgstr ""
 
-#: src/hook/games/alls.cpp:1548 src/hook/games/alls.cpp:1632
+#: src/hook/games/alls.cpp:1612
+msgid "Serveur"
+msgstr ""
+
+#: src/hook/games/alls.cpp:1613
+msgid "ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : ALL.Net, Aime :22345 et la UserDB :10000 sur l'hôte ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."
+msgstr ""
+
+#: src/hook/games/alls.cpp:1617
+msgid "IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."
+msgstr ""
+
+#: src/hook/games/alls.cpp:1619
+msgid "Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."
+msgstr ""
+
+#: src/hook/games/alls.cpp:1622
+msgid "Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."
+msgstr ""
+
+#: src/hook/games/alls.cpp:2065 src/hook/games/alls.cpp:2150
 msgid "Lecteur de cartes Aime"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1564 src/hook/games/alls.cpp:1641
+#: src/hook/games/alls.cpp:2082 src/hook/games/alls.cpp:2159
 msgid "Carte des lampes (837-15070)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1629
+#: src/hook/games/alls.cpp:2147
 msgid "Afficheur du lecteur de paiement (VFD)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1644
+#: src/hook/games/alls.cpp:2162
 msgid "Tableau de bord (838-15415)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1656
+#: src/hook/games/alls.cpp:2174
 msgid "la carte d'E/S IO4 837-15257, via amdaemon"
 msgstr ""
 
-#: src/hook/games/codemasters.cpp:172 src/hook/games/codemasters.cpp:185 src/hook/games/daytona.cpp:518 src/hook/games/fordracing.cpp:233 src/hook/games/konami.cpp:281 src/hook/games/namco.cpp:388 src/hook/games/ringedge.cpp:1189 src/hook/games/ringedge.cpp:1215 src/hook/games/ringedge.cpp:1292 src/hook/games/segarally3.cpp:180 src/hook/games/stormracer.cpp:628 src/hook/games/unis.cpp:492 src/hook/games/wahlap.cpp:347
+#: src/hook/games/codemasters.cpp:172 src/hook/games/codemasters.cpp:185 src/hook/games/daytona.cpp:519 src/hook/games/fordracing.cpp:233 src/hook/games/konami.cpp:281 src/hook/games/namco.cpp:393 src/hook/games/ringedge.cpp:1190 src/hook/games/ringedge.cpp:1216 src/hook/games/ringedge.cpp:1293 src/hook/games/segarally3.cpp:180 src/hook/games/stormracer.cpp:628 src/hook/games/unis.cpp:492 src/hook/games/wahlap.cpp:347
 msgid "Numéro de la borne (link)"
 msgstr ""
 
-#: src/hook/games/codemasters.cpp:173 src/hook/games/codemasters.cpp:186 src/hook/games/daytona.cpp:519 src/hook/games/fordracing.cpp:234 src/hook/games/konami.cpp:282 src/hook/games/namco.cpp:389 src/hook/games/segarally3.cpp:181 src/hook/games/stormracer.cpp:629 src/hook/games/unis.cpp:493 src/hook/games/wahlap.cpp:348
+#: src/hook/games/codemasters.cpp:173 src/hook/games/codemasters.cpp:186 src/hook/games/daytona.cpp:520 src/hook/games/fordracing.cpp:234 src/hook/games/konami.cpp:282 src/hook/games/namco.cpp:394 src/hook/games/segarally3.cpp:181 src/hook/games/stormracer.cpp:629 src/hook/games/unis.cpp:493 src/hook/games/wahlap.cpp:348
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier)."
 msgstr ""
 
-#: src/hook/games/daytona.cpp:501
+#: src/hook/games/daytona.cpp:502
 msgid "Carte moteur de la borne"
 msgstr ""
 
-#: src/hook/games/daytona.cpp:502
+#: src/hook/games/daytona.cpp:503
 msgid "Octet du port parallèle"
 msgstr ""
 
-#: src/hook/games/daytona.cpp:508
+#: src/hook/games/daytona.cpp:509
 msgid "Carte moteur de la borne : la carte de Daytona USA jouée d'après les commandes du jeu et la position du volant, avec le ressort du panneau (comme sm2-emu). Octet du port parallèle : la force que le jeu envoie au moteur, son centrage fait de forces constantes d'une image à l'autre, qui peut faire osciller un volant puissant."
 msgstr ""
 
-#: src/hook/games/daytona.cpp:512 src/hook/games/ringedge.cpp:1208
+#: src/hook/games/daytona.cpp:513 src/hook/games/ringedge.cpp:1209
 msgid "Puissance de la carte (interrupteurs)"
 msgstr ""
 
-#: src/hook/games/daytona.cpp:513
+#: src/hook/games/daytona.cpp:514
 msgid "Les interrupteurs de la carte moteur : chaque cran ajoute 4 à la puissance des effets."
 msgstr ""
 
-#: src/hook/games/daytona.cpp:515 src/hook/games/ringedge.cpp:1212
+#: src/hook/games/daytona.cpp:516 src/hook/games/ringedge.cpp:1213
 #, c-format
 msgid "Ressort du panneau (%)"
 msgstr ""
 
-#: src/hook/games/daytona.cpp:516 src/hook/games/ringedge.cpp:1213
+#: src/hook/games/daytona.cpp:517 src/hook/games/ringedge.cpp:1214
 msgid "Le ressort mécanique du volant de la borne, qui le ramène au centre sans le moteur."
 msgstr ""
 
-#: src/hook/games/daytona.cpp:555
+#: src/hook/games/daytona.cpp:556
 msgid "la borne Model 2 (lampes)"
 msgstr ""
 
@@ -1081,60 +1149,60 @@ msgstr ""
 msgid "intensité (0-31)"
 msgstr ""
 
-#: src/hook/games/namco.cpp:183
+#: src/hook/games/namco.cpp:188
 #, c-format
 msgid "LED %d (commande JVS %02X, la %de), %s (ordre supposé), 0 éteint à 15"
 msgstr ""
 
-#: src/hook/games/namco.cpp:185
+#: src/hook/games/namco.cpp:190
 msgid "intensité (0-15)"
 msgstr ""
 
-#: src/hook/games/namco.cpp:386
+#: src/hook/games/namco.cpp:391
 msgid "Garder le rapport"
 msgstr ""
 
-#: src/hook/games/namco.cpp:387 src/hook/games/taito.cpp:595
+#: src/hook/games/namco.cpp:392 src/hook/games/taito.cpp:593
 msgid "Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."
 msgstr ""
 
-#: src/hook/games/namco.cpp:1330
+#: src/hook/games/namco.cpp:1869
 msgid "Caméra et retour de force activés"
 msgstr ""
 
-#: src/hook/games/namco.cpp:1331
+#: src/hook/games/namco.cpp:1870
 msgid "Coché : NAMCAM et STEERING WHEEL REACTION (GAME OPTIONS du menu de test) mis à ON à chaque démarrage, sans changer le fichier des réglages du jeu. Décoché : les réglages du jeu tels qu'ils sont."
 msgstr ""
 
-#: src/hook/games/namco.cpp:2214 src/hook/games/namco.cpp:2300
+#: src/hook/games/namco.cpp:2755 src/hook/games/namco.cpp:2841
 msgid "Carte du moteur du volant"
 msgstr ""
 
-#: src/hook/games/namco.cpp:2364 src/hook/games/namco.cpp:2389 src/hook/games/namco.cpp:2400
+#: src/hook/games/namco.cpp:2921 src/hook/games/namco.cpp:2946 src/hook/games/namco.cpp:2957
 msgid "Lecteur de cartes"
 msgstr ""
 
-#: src/hook/games/ringedge.cpp:1175 src/hook/games/ringedge.cpp:1186
+#: src/hook/games/ringedge.cpp:1176 src/hook/games/ringedge.cpp:1187
 msgid "Jeu gratuit"
 msgstr ""
 
-#: src/hook/games/ringedge.cpp:1176 src/hook/games/ringedge.cpp:1187
+#: src/hook/games/ringedge.cpp:1177 src/hook/games/ringedge.cpp:1188
 msgid "Décoché : une partie par pièce. Le menu de test du jeu n'a pas ce réglage (c'est celui du système de la borne qui l'a)."
 msgstr ""
 
-#: src/hook/games/ringedge.cpp:1190
+#: src/hook/games/ringedge.cpp:1191
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). Le CABINET ID du menu de test du jeu doit être le même."
 msgstr ""
 
-#: src/hook/games/ringedge.cpp:1209
+#: src/hook/games/ringedge.cpp:1210
 msgid "Les interrupteurs 1 à 3 de la carte moteur (celle de Sega Rally) : chaque cran ajoute 1 à la puissance de chaque couple (32 le maximum du volant)."
 msgstr ""
 
-#: src/hook/games/ringedge.cpp:1216
+#: src/hook/games/ringedge.cpp:1217
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). Menu de test du jeu, GAME ASSIGNMENTS : la borne 1 en MAIN (TOTAL NODES : le nombre de bornes), la borne k en SUB, CAR NUMBER k."
 msgstr ""
 
-#: src/hook/games/ringedge.cpp:1293
+#: src/hook/games/ringedge.cpp:1294
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). La borne 1 mène la course."
 msgstr ""
 
@@ -1147,27 +1215,27 @@ msgstr ""
 msgid "Lumière PWM %d de la carte USB d'E/S, UsbIO_SetPWMLightStatu (usb_io.dll), 0 éteinte à 255"
 msgstr ""
 
-#: src/hook/games/taito.cpp:584
+#: src/hook/games/taito.cpp:582
 msgid "Standard"
 msgstr ""
 
-#: src/hook/games/taito.cpp:585
+#: src/hook/games/taito.cpp:583
 msgid "Pro"
 msgstr ""
 
-#: src/hook/games/taito.cpp:590
+#: src/hook/games/taito.cpp:588
 msgid "Borne"
 msgstr ""
 
-#: src/hook/games/taito.cpp:591
+#: src/hook/games/taito.cpp:589
 msgid "Standard : 4:3, boîte AT ou MT séquentielle. Pro : écran large, embrayage et levier en H (une seconde carte d'E/S). Le jeu change ses propres réglages au lancement suivant et se ferme une fois : le relancer."
 msgstr ""
 
-#: src/hook/games/taito.cpp:594
+#: src/hook/games/taito.cpp:592
 msgid "Garder le rapport (borne Pro)"
 msgstr ""
 
-#: src/hook/games/taito.cpp:1045 src/hook/games/taito.cpp:1073
+#: src/hook/games/taito.cpp:1043 src/hook/games/taito.cpp:1071
 msgid "Carte du volant"
 msgstr ""
 

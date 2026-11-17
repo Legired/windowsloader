@@ -1604,10 +1604,23 @@ static const WlGameOption g_swdcOptions[] = {
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
 
-// Initial D Zero's: the same language of amdaemon's messages
+// Initial D Zero's: amdaemon's language, its server (ALL.Net, Aime and the UserDB, all on the same host) and
+// its Aime card, as SWDC's
 static const WlGameOption g_idzOptions[] = {
     {"LANGUAGE", WL_N("Langue des messages d'amdaemon"), WL_N("Les écrans d'erreur et d'avertissement de la plateforme."), WL_OPTION_CHOICE,
      g_languages, 0, 0, "ENGLISH", 1, NULL},
+    {"TITLE_SERVER", WL_N("Serveur"),
+     WL_N("ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : ALL.Net, Aime :22345 et la UserDB :10000 sur l'hôte "
+          "ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
+    {"TITLE_HOST", WL_N("Hôte du serveur"),
+     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+    {"TITLE_PORT", WL_N("Port du serveur"), WL_N("Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 0, aime_access_apply},
 };
 
 static void amdaemon_settings(void)
