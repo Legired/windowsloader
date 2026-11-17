@@ -1743,6 +1743,14 @@ static DWORD g_cfgPages, g_cfgPageCount;
 static unsigned g_cfgSeen[512];
 static volatile LONG g_cfgSeenCount;
 
+#ifdef _WIN64
+#define CTX_IP(c) ((c)->Rip)
+#define CTX_REGS(c) (unsigned long long)(c)->Rcx, (unsigned long long)(c)->Rdx, (unsigned long long)(c)->Rdi, (unsigned long long)(c)->Rsi
+#else
+#define CTX_IP(c) ((c)->Eip)
+#define CTX_REGS(c) (unsigned long long)(c)->Ecx, (unsigned long long)(c)->Edx, (unsigned long long)(c)->Edi, (unsigned long long)(c)->Esi
+#endif
+
 static LONG CALLBACK idz_config_guard(EXCEPTION_POINTERS *ep)
 {
     static __declspec(thread) int rearm;
@@ -1758,7 +1766,7 @@ static LONG CALLBACK idz_config_guard(EXCEPTION_POINTERS *ep)
         {
             if (a >= base && a < base + g_cfgSize)
             {
-                unsigned rip = (unsigned)((unsigned char *)ep->ContextRecord->Rip - (unsigned char *)GetModuleHandleW(NULL));
+                unsigned rip = (unsigned)((unsigned char *)CTX_IP(ep->ContextRecord) - (unsigned char *)GetModuleHandleW(NULL));
                 // a copy (msvcr110's memcpy, outside the exe) or a write: once per instruction; the game's
                 // reads: once per field and instruction
                 int inExe = rip < 0x3200000;
@@ -1773,7 +1781,7 @@ static LONG CALLBACK idz_config_guard(EXCEPTION_POINTERS *ep)
                     CONTEXT *c = ep->ContextRecord;
                     wl_log("idz: config +0x%03x %s at %s (rcx %llx rdx %llx rdi %llx rsi %llx)", (unsigned)(a - base),
                            ep->ExceptionRecord->ExceptionInformation[0] ? "written" : "read",
-                           wl_where((void *)c->Rip, where, sizeof where), c->Rcx, c->Rdx, c->Rdi, c->Rsi);
+                           wl_where((void *)CTX_IP(c), where, sizeof where), CTX_REGS(c));
                     (void)rip;
                 }
             }
