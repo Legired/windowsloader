@@ -65,12 +65,21 @@ static int g_gdiSetting;           // [Display] PRESENT: GDI (1) or DIRECT (0, t
 static int g_gdi;                  // windowsloader copies the picture itself, by GDI
 static RECT g_childRect;
 static int g_appliedMode = -1;
+// Full screen and borderless: the window's place, size and style windowsloader gave it, kept
+// against the game's own changes (display_wndproc)
+static volatile LONG g_keepWindow;
+static RECT g_keptRect;
+// The game window's menu bar ("File", Sega Racing Classic's as a user saw it), taken off in full
+// screen and borderless, given back in a window
+static HMENU g_menu;
 static RECT g_dest, g_client;      // what shows the picture in the client area, and that area
 static RECT g_pic;                 // the whole picture's place (beyond g_dest when it is cropped)
 static RECT g_src;                 // the back buffer's part shown (Direct3D 9's Present, cropped)
 static int g_full = 1;             // the picture is the whole client area
 static int g_glPicture;            // an OpenGL game whose picture windowsloader copies into its window (glhook.cpp)
 static int g_hidden;               // a program of the cabinet's that shows nothing (wl_display_hidden)
+static volatile LONG g_showFrame;  // [Display] SHOW_FRAME: the frame's number in the window's title
+static volatile LONG g_keepActive = 1; // [Display] KEEP_ACTIVE: the game never told it lost the activation
 
 static const char *g_aspectNames[WL_ASPECT_COUNT] = {"ORIGINAL", "4:3", "16:9", "4:3_LETTERBOX", "4:3_STRETCH", "16:9_STRETCH", "4:3_CROP", "16:9_CROP"};
 static const char *g_modeNames[WL_MODE_COUNT] = {"WINDOW", "WINDOW_STRETCH", "FULLSCREEN", "FULLSCREEN_STRETCH", "BORDERLESS", "BORDERLESS_STRETCH"};
@@ -128,6 +137,15 @@ static const char *g_defaults =
     "# that shows nothing of DIRECT (a laptop whose screen is on another graphics chip than the game's).\r\n"
     "# Default: DIRECT\r\n"
     "PRESENT = DIRECT\r\n"
+    "\r\n"
+    "# Set to true to show the number of the frame presented in the window's title, beside the frames per\r\n"
+    "# second (4 times a second): a game that stops presenting keeps its last number. Default: false\r\n"
+    "SHOW_FRAME = false\r\n"
+    "\r\n"
+    "# true: the game is never told its window lost the activation (another program's window in front), and\r\n"
+    "# runs on as on a cabinet; the games that pause then (Sega Rally 3, Battle Gear 4) froze until their\r\n"
+    "# window was clicked. false: the game told, as Windows does. Default: true\r\n"
+    "KEEP_ACTIVE = true\r\n"
     "\r\n"
     "[Input]\r\n"
     "# The settings menu's controls page numbers a joystick's buttons from 1, as Windows and vJoy do (true),\r\n"
@@ -201,6 +219,11 @@ static const char *g_defaults =
     "FFB_GAIN_SINE = 100\r\n"
     "\r\n"
     "[Launcher]\r\n"
+    "# Set to true to find why a game stops while it starts: it is started under the launcher as its debugger,\r\n"
+    "# which writes the DLLs it loads, its errors and a crash's place in <log>.debug.log beside the log, and a\r\n"
+    "# minidump in <log>.crash.dmp (or --debug). A game that checks for a debugger may run otherwise. Default: false\r\n"
+    "DEBUG = false\r\n"
+    "\r\n"
     "# Folder the game picker lists when windowsloader starts without a game (empty: a games folder next to\r\n"
     "# the program, or one or two levels up). Default: empty\r\n"
     "GAMES_DIR =\r\n"
@@ -273,6 +296,8 @@ void wl_display_load(void)
     // frame read back and drawn by the processor); GDI for the PCs that show nothing of DIRECT
     wl_settings_get("Display", "PRESENT", "DIRECT", v, sizeof v);
     g_gdiSetting = !_stricmp(v, "GDI");
+    g_showFrame = wl_settings_get_bool("Display", "SHOW_FRAME", 0);
+    g_keepActive = wl_settings_get_bool("Display", "KEEP_ACTIVE", 1);
     g_width = wl_settings_get_int("Display", "WIDTH", 0);
     g_height = wl_settings_get_int("Display", "HEIGHT", 0);
     if (g_width <= 0 || g_height <= 0)
@@ -283,9 +308,11 @@ void wl_display_load(void)
     if (g_width)
         snprintf(res, sizeof res, "%dx%d", g_width, g_height);
     wl_log("display: ASPECT_RATIO %s (CROP_POSITION %ld, CROP_BARREL %s, BARREL_CENTER %ld, BARREL_RADIUS %ld), DISPLAY_MODE %s, resolution %s, "
-           "picture %s",
+           "picture %s%s",
            g_aspectNames[g_aspect], g_cropPosition, g_cropBarrel ? "true" : "false", g_barrelCenter, g_barrelRadius, g_modeNames[g_mode], res,
-           g_gdiSetting ? "copied by GDI (PRESENT = GDI)" : "presented by the game (PRESENT = DIRECT)");
+           g_gdiSetting ? "copied by GDI (PRESENT = GDI)" : "presented by the game (PRESENT = DIRECT)",
+           g_showFrame ? ", the frame's number in the title (SHOW_FRAME)" : "");
+    wl_log("display: KEEP_ACTIVE %s", g_keepActive ? "true (the game never told its window lost the activation)" : "false");
 }
 
 int wl_display_save(const wchar_t *file)
@@ -300,6 +327,8 @@ int wl_display_save(const wchar_t *file)
     snprintf(n, sizeof n, "%ld", g_barrelRadius);
     ok &= wl_settings_write(file, "Display", "BARREL_RADIUS", n);
     ok &= wl_settings_write(file, "Display", "DISPLAY_MODE", g_modeNames[g_modeChosen]);
+    ok &= wl_settings_write(file, "Display", "SHOW_FRAME", g_showFrame ? "true" : "false");
+    ok &= wl_settings_write(file, "Display", "KEEP_ACTIVE", g_keepActive ? "true" : "false");
     snprintf(n, sizeof n, "%d", g_nextW);
     ok &= wl_settings_write(file, "Display", "WIDTH", g_nextW > 0 ? n : "AUTO");
     snprintf(n, sizeof n, "%d", g_nextH);
@@ -366,7 +395,27 @@ void wl_display_set_crop(int position, int barrel, int center, int radius)
     InterlockedExchange(&g_repaint, 1);
 }
 
+int wl_display_show_frame(void)
+{
+    return g_showFrame != 0;
+}
+
+void wl_display_set_show_frame(int on)
+{
+    InterlockedExchange(&g_showFrame, on != 0);
+}
+
 static int g_internalSupported;
+
+int wl_display_keep_active(void)
+{
+    return g_keepActive != 0;
+}
+
+void wl_display_set_keep_active(int on)
+{
+    InterlockedExchange(&g_keepActive, on != 0);
+}
 
 void wl_display_set_internal_supported(int supported)
 {
@@ -632,8 +681,25 @@ static void apply_mode(void)
         ex &= ~WS_EX_TOPMOST;
     int x, y, w, h;
     DWORD style;
+    int full = mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH || mode == WL_MODE_BORDERLESS || mode == WL_MODE_BORDERLESS_STRETCH;
+    HMENU menu = GetMenu(g_wnd);
+    if (full && menu)
+    {
+        g_menu = menu;
+        wl_busy_enter();
+        SetMenu(g_wnd, NULL);
+        wl_busy_leave();
+        wl_log("display: the game window's menu bar taken off (%s)", g_modeNames[mode]);
+    }
+    else if (!full && !menu && g_menu)
+    {
+        wl_busy_enter();
+        SetMenu(g_wnd, g_menu);
+        wl_busy_leave();
+        wl_log("display: the game window's menu bar given back (%s)", g_modeNames[mode]);
+    }
 
-    if (mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH || mode == WL_MODE_BORDERLESS || mode == WL_MODE_BORDERLESS_STRETCH)
+    if (full)
     {
         style = WS_POPUP | WS_VISIBLE | (g_child ? WS_CLIPCHILDREN : 0);
         x = mi.rcMonitor.left;
@@ -646,7 +712,7 @@ static void apply_mode(void)
         style = mode == WL_MODE_WINDOW_STRETCH ? WS_OVERLAPPEDWINDOW | WS_VISIBLE : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE;
         style |= g_child ? WS_CLIPCHILDREN : 0;
         RECT frame = {0, 0, 0, 0};
-        AdjustWindowRectEx(&frame, style, FALSE, ex);
+        AdjustWindowRectEx(&frame, style, GetMenu(g_wnd) != NULL, ex);
         int frameW = frame.right - frame.left, frameH = frame.bottom - frame.top;
         const RECT &work = mi.rcWork;
 
@@ -687,6 +753,8 @@ static void apply_mode(void)
         y = work.top + (work.bottom - work.top - h) / 2;
     }
 
+    SetRect(&g_keptRect, x, y, x + w, y + h);
+    InterlockedExchange(&g_keepWindow, full);
     RECT wr;
     GetWindowRect(g_wnd, &wr);
     DWORD curStyle = (DWORD)GetWindowLongW(g_wnd, GWL_STYLE);
@@ -823,6 +891,68 @@ static void focus_step(void)
 // The window procedure: the settings menu's input, Alt+Enter, repainting the bars
 // ------------------------------------------------------------------------------
 
+// The window in front, for the log: its program and class
+static void front_window(char *out, size_t n)
+{
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    char cls[64] = "";
+    if (fg)
+        GetClassNameA(fg, cls, sizeof cls);
+    char exe[MAX_PATH] = "?";
+    HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+    if (p)
+    {
+        DWORD len = sizeof exe;
+        if (QueryFullProcessImageNameA(p, 0, exe, &len))
+        {
+            const char *slash = strrchr(exe, '\\');
+            if (slash)
+                memmove(exe, slash + 1, strlen(slash + 1) + 1);
+        }
+        CloseHandle(p);
+    }
+    _snprintf_s(out, n, _TRUNCATE, "%p, %s, class '%s'%s", (void *)fg, exe, cls, pid == GetCurrentProcessId() ? ", the game's" : "");
+}
+
+// What ends or puts aside the game's window, logged (Battle Gear 4 Pro and Tuned on racecab1, one
+// start in three: the game saved its settings, hid its window and quit by itself 3.5 s after its
+// start, a DXUT game that closes on WM_CLOSE or Escape)
+static void log_window_event(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    const char *what = NULL;
+    char extra[48] = "";
+    switch (msg)
+    {
+    case WM_CLOSE: what = "WM_CLOSE"; break;
+    case WM_DESTROY: what = "WM_DESTROY"; break;
+    case WM_ENDSESSION: what = "WM_ENDSESSION"; break;
+    case WM_ACTIVATEAPP: what = wp ? "WM_ACTIVATEAPP (active)" : "WM_ACTIVATEAPP (inactive)"; break;
+    case WM_SHOWWINDOW: what = wp ? NULL : "WM_SHOWWINDOW (hidden)"; break;
+    case WM_SYSCOMMAND:
+        if ((wp & 0xFFF0) == SC_CLOSE || (wp & 0xFFF0) == SC_MINIMIZE)
+            what = (wp & 0xFFF0) == SC_CLOSE ? "WM_SYSCOMMAND SC_CLOSE" : "WM_SYSCOMMAND SC_MINIMIZE";
+        break;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (wp == VK_ESCAPE || wp == VK_F4)
+        {
+            what = msg == WM_KEYDOWN ? "WM_KEYDOWN" : "WM_SYSKEYDOWN";
+            _snprintf_s(extra, sizeof extra, _TRUNCATE, " %s%s", wp == VK_ESCAPE ? "Escape" : "F4", (lp & (1 << 30)) ? " (repeat)" : "");
+        }
+        break;
+    }
+    if (!what)
+        return;
+    static volatile LONG logged;
+    if (InterlockedIncrement(&logged) > 40)
+        return;
+    char front[MAX_PATH + 96];
+    front_window(front, sizeof front);
+    wl_log("display: window %p: %s%s, in front %s", (void *)h, what, extra, front);
+}
+
 static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     // Alt+F4 quits. Any other close asked of the window (WM_CLOSE, the window menu's Close,
@@ -843,6 +973,17 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     LRESULT result;
+    log_window_event(h, msg, wp, lp);
+    // A game that pauses when its window loses the activation (Sega Rally 3: its threads stopped, a
+    // race's loading or the race itself frozen while another program's window is in front, until the
+    // game's is clicked; Battle Gear 4 too): a cabinet's game runs on, the loss not passed on (KEEP_ACTIVE)
+    if (msg == WM_ACTIVATEAPP && !wp && g_keepActive)
+    {
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 5)
+            wl_log("display: WM_ACTIVATEAPP (inactive) not passed on: the game runs on");
+        return 0;
+    }
     if (msg == g_focusMsg && g_focusMsg)
     {
         take_focus(h);
@@ -905,6 +1046,44 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (msg == WM_PAINT || msg == WM_SIZE || msg == WM_ERASEBKGND)
         InterlockedExchange(&g_repaint, 1);
+    // Full screen and borderless: the window stays where windowsloader put it, the whole screen,
+    // whatever the game does to it after (seen at 1024x768 on the cabinets: D1GP shrunk to the work
+    // area above the taskbar, SWDC back to its 853x640, Crazy Ride its framed window, Initial D
+    // Zero 1040x754, larger than the screen). Minimized or hidden, it is left alone
+    if (g_keepWindow && h == g_wnd && msg == WM_WINDOWPOSCHANGING && lp && !IsIconic(h))
+    {
+        WINDOWPOS *p = (WINDOWPOS *)lp;
+        int changed = 0;
+        if (!(p->flags & SWP_NOMOVE) && (p->x != g_keptRect.left || p->y != g_keptRect.top))
+        {
+            p->x = g_keptRect.left;
+            p->y = g_keptRect.top;
+            changed = 1;
+        }
+        int w = g_keptRect.right - g_keptRect.left, hh = g_keptRect.bottom - g_keptRect.top;
+        if (!(p->flags & SWP_NOSIZE) && (p->cx != w || p->cy != hh))
+        {
+            p->cx = w;
+            p->cy = hh;
+            changed = 1;
+        }
+        static volatile LONG told;
+        if (changed && InterlockedIncrement(&told) <= 5)
+            wl_log("display: the game moved or sized its window: kept at %ldx%ld at %ld,%ld (%s)", (long)w, (long)hh, g_keptRect.left, g_keptRect.top,
+                   g_modeNames[g_appliedMode]);
+    }
+    if (g_keepWindow && h == g_wnd && msg == WM_STYLECHANGING && lp)
+    {
+        STYLESTRUCT *s = (STYLESTRUCT *)lp;
+        const DWORD frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CHILD;
+        const DWORD exFrame = WS_EX_TOPMOST | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE;
+        DWORD want = wp == (WPARAM)GWL_STYLE ? (s->styleNew & ~frame) | WS_POPUP : s->styleNew & ~exFrame;
+        static volatile LONG told;
+        if (want != s->styleNew && InterlockedIncrement(&told) <= 5)
+            wl_log("display: the game changed its window's %s (0x%08lx): its frame left out (%s)", wp == (WPARAM)GWL_STYLE ? "style" : "extended style",
+                   s->styleNew, g_modeNames[g_appliedMode]);
+        s->styleNew = want;
+    }
     // The window's size is windowsloader's: a game that limits it (Frenzy Express: 640x480 at most,
     // its cabinet's screen) gets Windows' own limits back
     if (msg == WM_GETMINMAXINFO && lp)
@@ -1057,13 +1236,16 @@ void wl_display_gl_window(HWND wnd, int width, int height)
 // The game's name between brackets, the frames per second and the build in the window's title, once
 // a second: "<the game's title> [segarally3] - 59.9 fps - windowsloader 0.1.0-20261025-njz3 FFB
 // Edition" (the brackets let BackForceFeeder find the game). Timed by the performance counter (ours,
-// not the game's that the pause stops): GetTickCount's 16 ms steps would make the tenth a guess
+// not the game's that the pause stops): GetTickCount's 16 ms steps would make the tenth a guess.
+// [Display] SHOW_FRAME: the number of the frame presented too ("frame 1234", the agent's count, from
+// the start), the title then written 4 times a second: a game that stops presenting keeps its last one
 static void title_fps(HWND wnd)
 {
     static wchar_t title[128];
     static int got;
     static unsigned frames;
-    static LONGLONG since, freq;
+    static double fps = -1;
+    static LONGLONG since, written, freq;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     if (!freq)
@@ -1074,10 +1256,18 @@ static void title_fps(HWND wnd)
     }
     frames++;
     if (!since)
-        since = now.QuadPart;
+        since = written = now.QuadPart;
     double seconds = (double)(now.QuadPart - since) / (double)freq;
-    if (seconds < 1)
+    int showFrame = g_showFrame != 0;
+    if (seconds >= 1)
+    {
+        fps = frames / seconds;
+        frames = 0;
+        since = now.QuadPart;
+    }
+    else if (!showFrame || fps < 0 || (double)(now.QuadPart - written) / (double)freq < 0.25)
         return;
+    written = now.QuadPart;
     if (!got)
     {
         got = 1;
@@ -1087,12 +1277,12 @@ static void title_fps(HWND wnd)
     int n = swprintf(text, 320, L"%s", title);
     if (strcmp(wl_game_name(), "unknown"))
         n += swprintf(text + n, 320 - n, L"%s[%S]", n ? L" " : L"", wl_game_name());
-    swprintf(text + n, 320 - n, L"%s%.1f fps - windowsloader %S %S", n ? L" - " : L"", frames / seconds, WL_BUILD_VERSION, WL_EDITION);
+    if (showFrame)
+        n += swprintf(text + n, 320 - n, L"%sframe %u", n ? L" - " : L"", wl_d3d9_frames());
+    swprintf(text + n, 320 - n, L"%s%.1f fps - windowsloader %S %S", n ? L" - " : L"", fps, WL_BUILD_VERSION, WL_EDITION);
     // The window's own thread may be another one: never wait long for it
     DWORD_PTR result;
     SendMessageTimeoutW(wnd, WM_SETTEXT, 0, (LPARAM)text, SMTO_ABORTIFHUNG, 50, &result);
-    frames = 0;
-    since = now.QuadPart;
 }
 
 void wl_display_title(HWND wnd)

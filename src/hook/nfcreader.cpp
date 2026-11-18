@@ -41,23 +41,6 @@
 #include "log.h"
 #include "settings.h"
 
-const char g_wlNfcLabel[] = WL_N("Lecteur de cartes");
-const char g_wlNfcHelp[] =
-    WL_N("Émulé : la carte des options du jeu, posée par Insert (ou P1_Card). Les autres : une vraie carte (Aime, Banapass, FeliCa) "
-         "posée sur un vrai lecteur du PC : PC/SC (ACR122U, Sony RC-S300 ou RC-S380...), une carte PN532 sur un port série, ou un "
-         "lecteur Aime de Sega (ou Arduino) sur un port série. Pris au prochain lancement.");
-const char g_wlNfcDeviceLabel[] = WL_N("Nom du lecteur ou port série");
-const char g_wlNfcDeviceHelp[] =
-    WL_N("PC/SC : une partie du nom du lecteur (ACR122), vide pour le premier trouvé. PN532 et lecteur Sega : son port, COM5 (COM5:38400 "
-         "pour une autre vitesse que 115200). Pris au prochain lancement.");
-const WlOptionChoice g_wlNfcChoices[] = {
-    {"EMULATED", WL_N("Carte émulée (Insert)")},
-    {"PCSC", WL_N("Vrai lecteur PC/SC")},
-    {"PN532", WL_N("Vrai lecteur PN532 (port série)")},
-    {"SEGA", WL_N("Vrai lecteur Aime de Sega (port série)")},
-    {NULL, NULL},
-};
-
 static const unsigned char g_aimeKey[6] = {0x57, 0x43, 0x43, 0x46, 0x76, 0x32};
 static const unsigned char g_banaKey[6] = {0x60, 0x90, 0xD0, 0x06, 0x32, 0xF5};
 

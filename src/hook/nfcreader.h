@@ -61,16 +61,6 @@ struct WlNfcCard
     unsigned serial;              // changes each time a card is put on the reader
 };
 
-// The options' texts, in nfcreader.cpp (where the catalogues find them)
-extern const char g_wlNfcLabel[], g_wlNfcHelp[], g_wlNfcDeviceLabel[], g_wlNfcDeviceHelp[];
-extern const WlOptionChoice g_wlNfcChoices[];
-
-#define WL_CARD_READER_OPTIONS                                                                                          \
-    {"CARD_READER", g_wlNfcLabel, g_wlNfcHelp, WL_OPTION_CHOICE, g_wlNfcChoices, 0, 0, "EMULATED", 1, NULL, NULL},      \
-    {                                                                                                                   \
-        "CARD_READER_DEVICE", g_wlNfcDeviceLabel, g_wlNfcDeviceHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL, NULL      \
-    }
-
 // The settings' section the options are read from, for a module whose process is not the game's
 // (picodaemon's: "Game.initiald8"); the game's own section otherwise
 void wl_nfc_set_section(const char *section);

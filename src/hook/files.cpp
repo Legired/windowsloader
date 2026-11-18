@@ -216,8 +216,10 @@ static struct
     int prefix; // the text replaced as it is, no separator added (wl_files_redirect_prefix)
     wchar_t keep[MAX_PATH]; // the game's folder, not redirected
     volatile LONG told;
-} g_redirs[8];
+} g_redirs[48]; // Sega Rally 3's Revo tracks: one each (segarally3.cpp)
 static int g_redirCount;
+
+static void own_dir(void);
 
 static void add_redirect(const char *from, const char *to, int prefix)
 {
@@ -240,19 +242,72 @@ static void add_redirect(const char *from, const char *to, int prefix)
     wchar_t *slash = wcsrchr(keep, L'\\');
     if (slash && slash - keep > 2)
         *slash = 0;
+    own_dir();
     wl_log("files: %s redirected to %s%s", g_redirs[g_redirCount].from, g_redirs[g_redirCount].to, prefix ? " (as a prefix)" : "");
     g_redirCount++;
 }
 
-// The path in redirection r's kept folder (the game's)
+// The path in folder (its first len characters, no case, '/' as '\'); a drive's root never
+static int under(const wchar_t *path, const wchar_t *folder, size_t len)
+{
+    size_t i = 0;
+    while (len > 3 && (folder[len - 1] == L'\\' || folder[len - 1] == L'/'))
+        len--;
+    if (len <= 3)
+        return 0;
+    while (i < len && path[i] && towlower(path[i] == L'/' ? L'\\' : path[i]) == towlower(folder[i]))
+        i++;
+    return i == len && (!path[i] || path[i] == L'\\' || path[i] == L'/');
+}
+
+// windowsloader's own folders on a redirected drive (a user's E:\windowsloader beside the game's
+// E:\windowsloader\games\D1GP, 15/11/2026: its controls.ini looked for in the game's folder, not
+// found nor made, no control bound): the one of its DLL, the one of its settings file, the write
+// folder, left in their places; a drive's root cannot be (the game's drive would not be redirected)
+static wchar_t g_ownDir[MAX_PATH];
+static volatile LONG g_ownTold;
+static const wchar_t *write_root(void);
+
+static void own_dir(void)
+{
+    HMODULE self = NULL;
+    if (g_ownDir[0] || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                           (LPCWSTR)(void *)own_dir, &self) ||
+        !GetModuleFileNameW(self, g_ownDir, MAX_PATH))
+        return;
+    wchar_t *slash = wcsrchr(g_ownDir, L'\\');
+    if (slash)
+        *slash = 0;
+    if (wcslen(g_ownDir) <= 3)
+        wl_log("files: windowsloader is in the root of %ls: on a drive the game's folders are redirected from, its own files are "
+               "looked for in the game's folder; put it in a folder of its own",
+               g_ownDir);
+}
+
+static int own(int r, const wchar_t *path)
+{
+    const wchar_t *settings = wl_settings_file();
+    const wchar_t *slash = settings ? wcsrchr(settings, L'\\') : NULL;
+    const wchar_t *folder = NULL;
+    if (under(path, g_ownDir, wcslen(g_ownDir)))
+        folder = g_ownDir;
+    else if (slash && under(path, settings, (size_t)(slash - settings)))
+        folder = settings;
+    else if (under(path, write_root(), wcslen(write_root())))
+        folder = write_root();
+    if (!folder)
+        return 0;
+    if (!InterlockedExchange(&g_ownTold, 1))
+        wl_log("files: %ls left in its place (windowsloader's own files, on the drive %s redirects)", path, g_redirs[r].from);
+    return 1;
+}
+
+// The path in redirection r's kept folder (the game's), or in windowsloader's own
 static int kept(int r, const wchar_t *path)
 {
     const wchar_t *keep = g_redirs[r].keep;
-    size_t i = 0;
-    while (keep[i] && path[i] && towlower(path[i] == L'/' ? L'\\' : path[i]) == towlower(keep[i]))
-        i++;
-    if (!keep[0] || keep[i] || (path[i] && path[i] != L'\\' && path[i] != L'/'))
-        return 0;
+    if (!under(path, keep, wcslen(keep)))
+        return own(r, path);
     if (!InterlockedExchange(&g_redirs[r].told, 1))
         wl_log("files: %ls left in its place (the game's folder, on the drive %s redirects)", keep, g_redirs[r].from);
     return 1;
@@ -366,6 +421,11 @@ static __declspec(thread) int g_writeAllowed; // windowsloader's own file the ag
 static wchar_t g_tempGame[MAX_PATH];    // then: the working copies' folder, %TEMP%\windowsloader-nosave-<pid>
 static wchar_t g_tempNames[1024];       // the files written there: their names' wildcards, ';' between them
 static __declspec(thread) int g_tempForced; // wl_files_write_path: a board's memory windowsloader keeps
+
+static const wchar_t *write_root(void)
+{
+    return g_writeRoot;
+}
 
 // The system's folders, each in a folder of its own in WRITE_DIR\<game>: appdata, temp,
 // programdata, windows, so a disk under a write filter (UWF) but for the write folder keeps them;
@@ -1212,6 +1272,108 @@ static HANDLE WINAPI hCreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSEC
     return h;
 }
 
+// KERNELBASE's CreateFileW and CreateFileA, where kernel32's and Windows' own DLLs open their files:
+// a file Windows opens for the game past the hooks above (winmm's mmioOpen and PlaySound, OpenFile,
+// _lopen: Battle Gear 4 Tuned's music, "E:\data\Sound\Bgm\*.wav", E:\ being its folder) taken from
+// the redirected folder, as the game's own opens are. Only a redirected path is changed (and then
+// written in the write folder, as above); the game's own calls come here nested, untouched.
+static HANDLE(WINAPI *oBaseCreateFileW)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+static HANDLE(WINAPI *oBaseCreateFileA)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+
+static void log_base(const wchar_t *from, const wchar_t *to, HANDLE h, DWORD err, const void *caller)
+{
+    static volatile LONG logged;
+    if (InterlockedIncrement(&logged) > 50)
+        return;
+    char a[WL_PATH * 2], b[WL_PATH * 2], where[128];
+    wl_log("files: \"%s\" opened by Windows for the game, from \"%s\" -> %s (error %lu) [%s]", wl_u8(from, a, sizeof a), wl_u8(to, b, sizeof b),
+           h != INVALID_HANDLE_VALUE ? "ok" : "failed", h != INVALID_HANDLE_VALUE ? 0 : err, wl_where(caller, where, sizeof where));
+}
+
+static HANDLE base_open(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl,
+                        const void *caller)
+{
+    wchar_t rbuf[MAX_PATH * 2], obuf[WL_PATH];
+    const wchar_t *path = redirW(name, rbuf, MAX_PATH * 2);
+    if (path == name)
+        return NULL; // not redirected: the caller opens it as it is
+    if (g_writeGame[0])
+        path = ov_create(path, &access, &disp, obuf);
+    if (g_writeDenied && create_writes(path, access, disp) && refused(path, "CreateFile"))
+        return INVALID_HANDLE_VALUE;
+    HANDLE h = oBaseCreateFileW(path, access, share, sa, disp, flags, tmpl);
+    DWORD err = GetLastError();
+    log_base(name, path, h, err, caller);
+    SetLastError(err);
+    return h;
+}
+
+static HANDLE WINAPI hBaseCreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl)
+{
+    if (wl_busy() || !name || !g_redirCount)
+        return oBaseCreateFileW(name, access, share, sa, disp, flags, tmpl);
+    wl_busy_enter();
+    HANDLE h = base_open(name, access, share, sa, disp, flags, tmpl, WL_CALLER);
+    wl_busy_leave();
+    return h ? h : oBaseCreateFileW(name, access, share, sa, disp, flags, tmpl);
+}
+
+static HANDLE WINAPI hBaseCreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl)
+{
+    wchar_t w[WL_PATH];
+    if (wl_busy() || !name || !g_redirCount || !to_wide(name, w))
+        return oBaseCreateFileA(name, access, share, sa, disp, flags, tmpl);
+    wl_busy_enter();
+    HANDLE h = base_open(w, access, share, sa, disp, flags, tmpl, WL_CALLER);
+    wl_busy_leave();
+    return h ? h : oBaseCreateFileA(name, access, share, sa, disp, flags, tmpl);
+}
+
+// What winmm asks before it opens a file (mmioOpen: SearchPath, then the attributes): the same
+// redirected path, so it finds the file the open above then takes
+static DWORD(WINAPI *oBaseGetFileAttributesW)(LPCWSTR);
+static DWORD WINAPI hBaseGetFileAttributesW(LPCWSTR name)
+{
+    if (wl_busy() || !name || !g_redirCount)
+        return oBaseGetFileAttributesW(name);
+    wl_busy_enter();
+    wchar_t rbuf[MAX_PATH * 2], obuf[WL_PATH];
+    const wchar_t *path = redirW(name, rbuf, MAX_PATH * 2);
+    if (path != name)
+        path = ov_read(path, obuf);
+    DWORD attr = oBaseGetFileAttributesW(path);
+    wl_busy_leave();
+    return attr;
+}
+
+static DWORD(WINAPI *oBaseSearchPathW)(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPWSTR, LPWSTR *);
+static DWORD WINAPI hBaseSearchPathW(LPCWSTR folders, LPCWSTR name, LPCWSTR ext, DWORD size, LPWSTR out, LPWSTR *part)
+{
+    if (wl_busy() || !name || !g_redirCount)
+        return oBaseSearchPathW(folders, name, ext, size, out, part);
+    wl_busy_enter();
+    wchar_t rbuf[MAX_PATH * 2], obuf[WL_PATH];
+    const wchar_t *path = redirW(name, rbuf, MAX_PATH * 2);
+    if (path != name)
+        path = ov_read(path, obuf);
+    DWORD n = oBaseSearchPathW(folders, path, ext, size, out, part);
+    DWORD err = GetLastError();
+    if (path != name)
+    {
+        // mmioOpen then opens the path found, past the redirection: logged here
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 50)
+        {
+            char a[WL_PATH * 2], b[WL_PATH * 2], where[128];
+            wl_log("files: \"%s\" found by Windows for the game at \"%s\" -> %s [%s]", wl_u8(name, a, sizeof a), wl_u8(path, b, sizeof b),
+                   n ? "ok" : "missing", wl_where(WL_CALLER, where, sizeof where));
+        }
+    }
+    wl_busy_leave();
+    SetLastError(err);
+    return n;
+}
+
 static BOOL(WINAPI *oReadFile)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
 static BOOL WINAPI hReadFile(HANDLE h, LPVOID buf, DWORD size, LPDWORD read, LPOVERLAPPED ov)
 {
@@ -2019,6 +2181,10 @@ static WlHook g_hooks[] = {
     WL_HOOK(L"kernel32.dll", SetCurrentDirectoryA),
     WL_HOOK(L"kernel32.dll", CreateFileA),
     WL_HOOK(L"kernel32.dll", CreateFileW),
+    {L"kernelbase.dll", "CreateFileW", (void *)hBaseCreateFileW, (void **)&oBaseCreateFileW, 0},
+    {L"kernelbase.dll", "CreateFileA", (void *)hBaseCreateFileA, (void **)&oBaseCreateFileA, 0},
+    {L"kernelbase.dll", "GetFileAttributesW", (void *)hBaseGetFileAttributesW, (void **)&oBaseGetFileAttributesW, 0},
+    {L"kernelbase.dll", "SearchPathW", (void *)hBaseSearchPathW, (void **)&oBaseSearchPathW, 0},
     WL_HOOK(L"kernel32.dll", ReadFile),
     WL_HOOK(L"kernel32.dll", WriteFile),
     WL_HOOK(L"kernel32.dll", CloseHandle),

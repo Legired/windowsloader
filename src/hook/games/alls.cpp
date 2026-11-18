@@ -1747,126 +1747,10 @@ static int has_icf(const wchar_t *folder)
 // reads its settings. The game's own texts are Japanese whatever the language.
 
 // amdaemon's languages, those of its resources (am_resources\error.<language>.dll), by their English names
-static const WlOptionChoice g_languages[] = {
-    {"ENGLISH", WL_N("English")},
-    {"JAPANESE", WL_N("Japanese")},
-    {"CHINESE", WL_N("Chinese")},
-    {NULL, NULL},
-};
 
 // The cabinet the game plays: the launcher gives it -launch= (launcher.cpp, g_gameOptionArgs)
-static const WlOptionChoice g_cabinets[] = {
-    {"CABINET", WL_N("Cabinet")},
-    {"MINI", WL_N("MiniCabinet")},
-    {NULL, NULL},
-};
 
-static const WlOptionChoice g_titleServers[] = {
-    {"LOCAL", WL_N("Local (windowsloader)")},
-    {"ARTEMIS", WL_N("Artemis")},
-    {NULL, NULL},
-};
-
-static const WlGameOption g_swdcOptions[] = {
-    {"CABINET", WL_N("Type de borne"),
-     WL_N("Cabinet : la borne complète, avec son tableau de bord (les boutons du volant, la vitesse) et sa carte LED, et leurs sorties "
-          "réseau. MiniCabinet : la petite borne, comme sous TeknoParrot, sans eux. Pris au prochain lancement du jeu."),
-     WL_OPTION_CHOICE, g_cabinets, 0, 0, "CABINET", 1, NULL},
-    {"LANGUAGE", WL_N("Langue des messages d'amdaemon"),
-     WL_N("Les écrans d'erreur et d'avertissement de la plateforme (Error 4103...). Les textes du jeu restent en japonais."),
-     WL_OPTION_CHOICE, g_languages, 0, 0, "ENGLISH", 1, NULL},
-    {"TITLE_SERVER", WL_N("Serveur titre"),
-     WL_N("LOCAL : ABaaS dans windowsloader. ARTEMIS : le jeu et Aime parlent à ton serveur (hôte et port ci-dessous, Aimedb :22345). "
-          "ALL.Net d'amdaemon reste local. Pris au prochain lancement."),
-     WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
-    {"TITLE_HOST", WL_N("Hôte du serveur"),
-     WL_N("IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
-    {"TITLE_PORT", WL_N("Port du serveur"),
-     WL_N("Port HTTP du titre ABaaS, 80 en général. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
-    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
-     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."),
-     WL_OPTION_TEXT, NULL, 0, 0, "", 0, aime_access_apply},
-    WL_CARD_READER_OPTIONS,
-    {"LINK", WL_N("Link en LAN (adresses des PC)"),
-     WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "
-          "Vide : la borne reste seule. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
-};
-
-// Initial D Zero's: amdaemon's language, its server (ALL.Net, Aime and the UserDB, all on the same host) and
-// its Aime card, as SWDC's
-static const WlGameOption g_idzOptions[] = {
-    {"LANGUAGE", WL_N("Langue des messages d'amdaemon"), WL_N("Les écrans d'erreur et d'avertissement de la plateforme."), WL_OPTION_CHOICE,
-     g_languages, 0, 0, "ENGLISH", 1, NULL},
-    {"TITLE_SERVER", WL_N("Serveur"),
-     WL_N("ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : ALL.Net, Aime :22345 et la UserDB :10000 sur l'hôte "
-          "ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."),
-     WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
-    {"TITLE_HOST", WL_N("Hôte du serveur"),
-     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
-    {"TITLE_PORT", WL_N("Port du serveur"), WL_N("Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
-    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
-     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
-     WL_OPTION_TEXT, NULL, 0, 0, "", 0, aime_access_apply},
-    WL_CARD_READER_OPTIONS,
-};
-
-// Initial D THE ARCADE's: the game's language, its cabinet (the DIP switches), its server, its card,
-// its motor's effects and its IndRun.dll's patches
-static const WlOptionChoice g_idacCultures[] = {
-    {"JA", WL_N("Japonais")},
-    {"EN", WL_N("Anglais")},
-    {NULL, NULL},
-};
-
-static const WlOptionChoice g_idacCabinets[] = {
-    {"DZERO", WL_N("Borne Initial D Zero (lecteur Aime 837-15286)")},
-    {"SWDC", WL_N("Borne SWDC (lecteur Aime 837-15396)")},
-    {NULL, NULL},
-};
-
-static const WlGameOption g_idacOptions[] = {
-    {"CULTURE", WL_N("Langue du jeu"), WL_N("Les textes du jeu (-culture=ja ou en). Pris au prochain lancement."), WL_OPTION_CHOICE, g_idacCultures, 0,
-     0, "JA", 1, NULL},
-    {"LANGUAGE", WL_N("Langue des messages d'amdaemon"), WL_N("Les écrans d'erreur et d'avertissement de la plateforme."), WL_OPTION_CHOICE,
-     g_languages, 0, 0, "ENGLISH", 1, NULL},
-    {"CABINET_TYPE", WL_N("Type de borne (DIP 2)"),
-     WL_N("Le meuble que le jeu croit avoir, et son lecteur de cartes : celui d'Initial D Zero ou celui de SWDC. Pris au prochain lancement."),
-     WL_OPTION_CHOICE, g_idacCabinets, 0, 0, "DZERO", 1, NULL},
-    {"FREE_PLAY", WL_N("Jeu gratuit"), WL_N("Décoché : une partie par pièce. Écrit dans le sysfile.dat d'AMFS. Pris au prochain lancement."),
-     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
-    {"TITLE_SERVER", WL_N("Serveur"),
-     WL_N("ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : ALL.Net, Aime :22345, le titre et le matching sur "
-          "l'hôte ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."),
-     WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
-    {"TITLE_HOST", WL_N("Hôte du serveur"),
-     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
-    {"TITLE_PORT", WL_N("Port du serveur"), WL_N("Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
-    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
-     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
-     WL_OPTION_TEXT, NULL, 0, 0, "", 0, aime_access_apply},
-    WL_CARD_READER_OPTIONS,
-    {"FFB_CONSTANT", WL_N("Force du volant (couple)"),
-     WL_N("Le couple que la carte moteur demande, en % (100 : comme le jeu le demande). Pris au prochain lancement."), WL_OPTION_INT, NULL,
-     0, 200, "100", 1, NULL},
-    {"FFB_RUMBLE", WL_N("Vibrations"), WL_N("Les vibrations de la route et des chocs, en %. Pris au prochain lancement."), WL_OPTION_INT, NULL, 0,
-     200, "100", 1, NULL},
-    {"FFB_DAMPER", WL_N("Amortissement"), WL_N("La résistance du volant à sa rotation, en %. Pris au prochain lancement."), WL_OPTION_INT, NULL,
-     0, 200, "100", 1, NULL},
-    {"FFB_CENTERING", WL_N("Rappel au centre"),
-     WL_N("Avec l'amortissement, le volant ramené au centre comme sur une borne, en %. 0 : pas de rappel. Pris au prochain lancement."),
-     WL_OPTION_INT, NULL, 0, 200, "100", 1, NULL},
-    {"INDRUN_PATCH", WL_N("Patchs d'IndRun.dll (fichier spike)"),
-     WL_N("Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. "
-          "Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
-};
+// Initial D Zero's: the same language of amdaemon's messages
 
 static void amdaemon_settings(void)
 {
@@ -2655,7 +2539,8 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
     if (IS_IDAC)
     {
         wl_game_set_boards("Controls on USB I/O board, Sega 837-15257 \"IO4\", H shifter (amdaemon)", "Motor board: Sega 838-15069 (COM1, the game)");
-        wl_game_set_options(g_idacOptions, (int)(sizeof g_idacOptions / sizeof g_idacOptions[0]));
+        wl_game_use_options("idac");
+        wl_game_option_hooks("AIME_ACCESS_CODE", aime_access_apply, NULL);
         wl_game_on_settings(daemon ? idac_daemon_settings : idac_game_settings);
         idac_setup(daemon);
         return 1;
@@ -2663,7 +2548,8 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
     if (g_game->nu)
     {
         wl_game_set_boards("Controls on JVS board, Sega 837-14572, JVS 3.0 (mxjvs driver, amdaemon)", "Motor board: (the game)");
-        wl_game_set_options(g_idzOptions, (int)(sizeof g_idzOptions / sizeof g_idzOptions[0]));
+        wl_game_use_options("idz");
+        wl_game_option_hooks("AIME_ACCESS_CODE", aime_access_apply, NULL);
         if (daemon)
             wl_game_on_settings(amdaemon_settings);
         nu_setup(daemon, box);
@@ -2672,7 +2558,8 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
     g_table = g_inputs;
     g_tableCount = IN_COUNT;
     wl_game_set_boards("Controls on USB I/O board, Sega 837-15257 \"IO4\" (amdaemon)", "Motor board: (COM1, the game)");
-    wl_game_set_options(g_swdcOptions, (int)(sizeof g_swdcOptions / sizeof g_swdcOptions[0]));
+    wl_game_use_options("swdc");
+    wl_game_option_hooks("AIME_ACCESS_CODE", aime_access_apply, NULL);
     if (daemon)
         wl_game_on_settings(amdaemon_settings);
     drive("D:", L"D");

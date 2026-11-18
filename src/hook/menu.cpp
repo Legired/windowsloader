@@ -354,6 +354,7 @@ static const struct
     {"Nitro", WL_N("Nitro")},
     {"ShiftNitro", WL_N("Nitro (levier)")},
     {"Action", WL_N("Action")},
+    {"EntryKey", WL_N("Clé d'entrée NESYS (mettre / retirer)")},
     {"SelectUp", WL_N("Choix : haut")},
     {"SelectDown", WL_N("Choix : bas")},
     {"SelectLeft", WL_N("Choix : gauche")},
@@ -1222,6 +1223,19 @@ static void page_display(void)
     ImGui::TextDisabled("%s", wl_tr("Plein écran : l'écran passe à la taille de l'image du jeu. Plein écran fenêtré : une fenêtre sans "
                                     "bordure couvre l'écran, à la résolution du bureau. F11 ou Alt+Entrée : fenêtre / plein écran."));
     ImGui::PopTextWrapPos();
+    bool showFrame = wl_display_show_frame() != 0;
+    if (ImGui::Checkbox(wl_tr("Numéro de l'image dans la barre de titre"), &showFrame))
+        wl_display_set_show_frame(showFrame);
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", wl_tr("À côté des images par seconde : un jeu bloqué n'affiche plus d'images, son numéro ne change plus."));
+    ImGui::PopTextWrapPos();
+    bool keepActive = wl_display_keep_active() != 0;
+    if (ImGui::Checkbox(wl_tr("Le jeu continue quand une autre fenêtre passe devant"), &keepActive))
+        wl_display_set_keep_active(keepActive);
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", wl_tr("Le jeu n'apprend pas que sa fenêtre a perdu la main, comme sur une borne. Décoché : certains jeux "
+                                    "(Sega Rally 3, Battle Gear 4) se mettent en pause jusqu'à un clic sur leur fenêtre."));
+    ImGui::PopTextWrapPos();
     ImGui::Spacing();
 
     int w, h, sw, sh, current = -1;
@@ -1488,40 +1502,7 @@ static void page_game_options(void)
         char *value = wl_game_option_edit(i), was[WL_OPTION_VALUE_SIZE];
         memcpy(was, value, sizeof was);
         ImGui::PushID(i);
-        if (o->type == WL_OPTION_BOOL)
-        {
-            bool on = !_stricmp(value, "true");
-            if (ImGui::Checkbox(wl_tr(o->label), &on))
-                snprintf(value, WL_OPTION_VALUE_SIZE, "%s", on ? "true" : "false");
-        }
-        else if (o->type == WL_OPTION_TEXT)
-        {
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
-            ImGui::InputText(wl_tr(o->label), value, WL_OPTION_VALUE_SIZE);
-        }
-        else if (o->type == WL_OPTION_CHOICE)
-        {
-            const WlOptionChoice *choices = o->list ? o->list() : o->choices;
-            const char *shown = value;
-            for (const WlOptionChoice *c = choices; c && c->value; c++)
-                if (!_stricmp(c->value, value))
-                    shown = wl_tr(c->label);
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
-            if (ImGui::BeginCombo(wl_tr(o->label), shown))
-            {
-                for (const WlOptionChoice *c = choices; c && c->value; c++)
-                    if (ImGui::Selectable(wl_tr(c->label), !_stricmp(c->value, value)))
-                        snprintf(value, WL_OPTION_VALUE_SIZE, "%s", c->value);
-                ImGui::EndCombo();
-            }
-        }
-        else
-        {
-            int n = atoi(value);
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
-            if (ImGui::SliderInt(wl_tr(o->label), &n, o->min, o->max))
-                snprintf(value, WL_OPTION_VALUE_SIZE, "%d", n);
-        }
+        wl_game_option_widget(o, value, o->list ? o->list() : NULL); // gameoptions.cpp's, the picker's too
         if (o->nextStart)
         {
             ImGui::SameLine();
@@ -1571,7 +1552,7 @@ int wl_menu_outputs(int on, char *status, size_t size)
     return 1;
 }
 
-// "Sorties et réseau": what the game can send to BackForceFeeder or MAMEHooker ([Outputs]
+// "Sorties réseau": what the game can send to BackForceFeeder or MAMEHooker ([Outputs]
 // OUTPUTS_NETWORK, outputs.cpp), each value's type and its last one, in a list of its own that
 // scrolls. The box starts or stops the server at once, the game going on
 static void page_outputs(void)
@@ -1611,13 +1592,14 @@ static void page_outputs(void)
         height = ImGui::GetTextLineHeightWithSpacing() * 8;
     ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersV |
                             ImGuiTableFlags_Resizable;
+    // The name, the type and the value as wide as their texts, the description the rest, wrapped
+    // (fixed widths in font sizes left it a letter wide in a small window)
     if (ImGui::BeginTable("outputs", 4, flags, ImVec2(0, height)))
     {
-        float em = ImGui::GetFontSize();
         ImGui::TableSetupScrollFreeze(0, 1); // the titles stay
-        ImGui::TableSetupColumn(wl_tr("Nom"), ImGuiTableColumnFlags_WidthFixed, em * 7);
-        ImGui::TableSetupColumn(wl_tr("Type"), ImGuiTableColumnFlags_WidthFixed, em * 10);
-        ImGui::TableSetupColumn(wl_tr("Valeur"), ImGuiTableColumnFlags_WidthFixed, em * 6);
+        ImGui::TableSetupColumn(wl_tr("Nom"), ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn(wl_tr("Type"), ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn(wl_tr("Valeur"), ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn(wl_tr("Description"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (int i = 0; i < n; i++)
@@ -1713,7 +1695,12 @@ static void draw_menu(void)
 {
     ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.64f, io.DisplaySize.y * 0.74f), ImGuiCond_Always);
+    // Two thirds of the picture, but 56 font sizes wide at least (its tabs, the outputs' table), up
+    // to nearly the whole width: a small 4:3 picture (Battle Gear 4 Tuned's 800×600) gets it wider
+    float w = io.DisplaySize.x * 0.64f, least = ImGui::GetFontSize() * 56, most = io.DisplaySize.x * 0.96f;
+    if (w < least)
+        w = least < most ? least : most;
+    ImGui::SetNextWindowSize(ImVec2(w, io.DisplaySize.y * 0.74f), ImGuiCond_Always);
     char title[128];
     snprintf(title, sizeof title, "windowsloader — %s###menu", game_title());
     if (ImGui::Begin(title, NULL, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings))
@@ -1733,12 +1720,14 @@ static void draw_menu(void)
                 int tab;
                 void (*draw)(void);
             } pages[] = {
-                {WL_N("Jeu"), "###game", 0, page_game},
+                // hikaruloader's order (Display, Game, Controls, Sound, Emulation, Outputs, About):
+                // the game and its boards in Emulation's place, the force feedback in Sound's
+                {WL_N("Affichage"), "###display", 2, page_display},
                 {WL_N("Options du jeu"), "###options", 5, page_game_options},
                 {WL_N("Contrôles"), "###controls", 1, page_controls},
-                {WL_N("Affichage"), "###display", 2, page_display},
                 {WL_N("Retour de force"), "###ffb", 3, page_ffb},
-                {WL_N("Sorties et réseau"), "###outputs", 6, page_outputs},
+                {WL_N("Jeu"), "###game", 0, page_game},
+                {WL_N("Sorties réseau"), "###outputs", 6, page_outputs},
                 {WL_N("À propos"), "###about", 4, page_about},
             };
             for (int i = 0; i < (int)(sizeof pages / sizeof pages[0]); i++)

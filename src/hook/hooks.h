@@ -156,6 +156,8 @@ void wl_system_virtual_dll(const char *name, const WlVirtualDllFunction *functio
 // subnet, its gateway its DNS server, pings answered (an ALLS's amdaemon checks the network so)
 void wl_netenv_fake(unsigned ip, unsigned gateway, const unsigned char mac[6]);
 int wl_netenv_fake_ip(unsigned *ip); // that card's address (network order), 0 when it is the PC's
+// A host's IPv4 address (a name or a dotted address), host order: 0 when not found
+int wl_netenv_resolve(const char *host, unsigned *ip);
 
 // The game's broadcasts (x.x.x.255) sent to 127.0.0.1 instead, the same port: a game whose cabinets
 // elect a host by broadcast hears itself and becomes the host, nothing leaves the PC
@@ -176,6 +178,13 @@ void wl_system_allow_winhttp(const char *why);
 // A UDP socket's connect that only asks for its card (Wangan Midnight's to 8.8.8.8:0), made by the
 // link's connect (link.cpp): 1 when taken so, its getsockname then the cabinet's card's address
 int wl_system_udp_probe(UINT_PTR s, const struct sockaddr *a, int len);
+
+// A game's online server (Battle Gear 4 Tuned's NESYS): the connect calls returning to caller all
+// go to toIp:toPort (host order), whatever host they ask, past system.cpp's and the link's
+// refusals; name says whose they are in the log
+void wl_system_game_server(const void *caller, unsigned toIp, unsigned short toPort, const char *name);
+// For the link's connect (link.cpp): 1 when it is the game's server's, a then the address to reach
+int wl_system_game_server_route(const void *caller, struct sockaddr *a, int len);
 
 // The PC's cameras given to the game, as [Emulation] CAMERA = true does (a module whose link needs
 // them: Daytona Championship USA's)
@@ -208,6 +217,9 @@ void wl_netenv_hooks(void);
 void wl_window_hooks(void);
 void wl_d3d8_hooks(void);
 void wl_d3d9_hooks(void);
+// A game's pixel shader (its instructions, comments left out, the end token included) made from
+// the assembly given instead; before the device is made. The arguments are kept
+void wl_d3d9_replace_pixel_shader(const DWORD *tokens, int count, const char *source, const char *why);
 void wl_dinput_hooks(void);
 void wl_dinput_hide_controllers(void); // the PC's game controllers kept from the game's DirectInput
 void wl_dinput_legacy(void *directInputA); // DirectInput 7 (ANSI) made through COM: its devices handled the same way

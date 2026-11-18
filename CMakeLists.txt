@@ -81,10 +81,13 @@ endif()
 # Started alone, it shows the game picker (Dear ImGui on Direct3D 11)
 add_executable(wl_launcher
     src/launcher/launcher.cpp
+    src/launcher/debugstart.cpp
     src/launcher/gamelist.cpp
     src/launcher/picker.cpp
     src/launcher/writedir.cpp
+    src/launcher/launcher.rc
     src/common/lang.cpp
+    src/common/gameoptions.cpp
     src/imgui/imgui.cpp
     src/imgui/imgui_draw.cpp
     src/imgui/imgui_tables.cpp
@@ -110,6 +113,7 @@ add_library(wl_hook SHARED
     src/hook/dllmain.cpp
     src/hook/wlhook.def
     src/common/lang.cpp
+    src/common/gameoptions.cpp
     src/hook/log.cpp
     src/hook/hooks.cpp
     src/hook/crash.cpp

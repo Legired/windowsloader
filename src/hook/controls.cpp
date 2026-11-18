@@ -85,7 +85,14 @@ struct InputBinds
     Binding low;  // ACTION_Left of an axis, ACTION_Digital of a pedal
     Binding high; // ACTION_Right of an axis
     double deadzone;
+    double keyValue;           // where its keys and buttons have brought it (key_ramp)
+    unsigned long long keyLast; // when, QueryPerformanceCounter's
 };
+
+// [Config] Axis_Key_Ramp, Axis_Key_Return (hikaruloader's, as MAME's keys on an analog control): a
+// key or a button on an axis or a pedal takes it to its end in Axis_Key_Ramp ms, back to the
+// middle (or released) in Axis_Key_Return ms when let go or turned the other way; 0 at once
+static volatile LONG g_keyRampMs = 500, g_keyReturnMs = 250;
 
 #define MAX_INPUTS 64
 static InputBinds g_binds[MAX_INPUTS];
@@ -298,8 +305,9 @@ static SRWLOCK g_devicesLock = SRWLOCK_INIT;
 
 // ------------------------------------------------------------------------------
 // Force feedback: one constant effect, updated when the game's force changes (ffb.h), on one
-// device; with it a spring and a sine, made the first time a game gives them (wl_ffb_set_effects),
-// when the device has those effects. [Config] of controls.ini: FFB_Strength (percent, 100), FFB_Invert (0/1), FFB_Device
+// device; with it a spring, a damper and a sine, made the first time a game gives them
+// (wl_ffb_set_effects, wl_ffb_set_conditions), when the device has those effects (a damper: a
+// friction for a device without one). [Config] of controls.ini: FFB_Strength (percent, 100), FFB_Invert (0/1), FFB_Device
 // (AUTO, or empty: player 1's wheel; else a force feedback device's name as the system gives
 // it, compared whole without case or the spaces around; --set ForceFeedback.FFB_DEVICE=
 // overrides it, as Supermodel's, Flycast's, linuxloader's and sm2-emu's). The chosen device
@@ -440,16 +448,22 @@ static void constant_effect(SDL_HapticEffect *e, double level)
     e->constant.level = (Sint16)(level * 32767);
 }
 
-// ffb.h's spring: the wheel pulled to its centre, as hard on both sides (pushed away below 0)
-static void spring_effect(SDL_HapticEffect *e, double strength)
+// ffb.h's conditions, along the wheel's axis: a coefficient as hard on both sides (a spring pushing
+// away below 0), the most force, and the spring's point: ffb.h's > 0 to the left is the axis's
+// negative side (the wheel's position, not the motor's way: FFB_Invert leaves it). The
+// coefficient and the most force held within the device's range (FFB_Strength above 100 %)
+static void condition_effect(SDL_HapticEffect *e, Uint16 type, double coeff, double saturation, double centre)
 {
+    coeff = coeff > 1 ? 1 : coeff < -1 ? -1 : coeff;
+    saturation = saturation > 1 ? 1 : saturation < 0 ? 0 : saturation;
     memset(e, 0, sizeof *e);
-    e->type = SDL_HAPTIC_SPRING;
+    e->type = type;
     e->condition.direction.type = SDL_HAPTIC_CARTESIAN;
     e->condition.direction.dir[0] = 1;
     e->condition.length = SDL_HAPTIC_INFINITY;
-    e->condition.right_sat[0] = e->condition.left_sat[0] = (Uint16)((strength < 0 ? -strength : strength) * 65535);
-    e->condition.right_coeff[0] = e->condition.left_coeff[0] = (Sint16)(strength * 32767);
+    e->condition.right_sat[0] = e->condition.left_sat[0] = (Uint16)(saturation * 65535);
+    e->condition.right_coeff[0] = e->condition.left_coeff[0] = (Sint16)(coeff * 32767);
+    e->condition.center[0] = (Sint16)(-centre * 32767);
 }
 
 // ffb.h's damper: a resistance to the wheel's movement, as hard on both sides
@@ -467,6 +481,7 @@ static void damper_effect(SDL_HapticEffect *e, double strength)
 // ffb.h's vibration: a sine along the wheel's axis
 static void sine_effect(SDL_HapticEffect *e, double strength, int periodMs)
 {
+    strength = strength > 1 ? 1 : strength < 0 ? 0 : strength;
     memset(e, 0, sizeof *e);
     e->type = SDL_HAPTIC_SINE;
     e->periodic.direction.type = SDL_HAPTIC_CARTESIAN;
@@ -539,9 +554,8 @@ static void open_haptic(void)
     }
     wl_ffb_get(&g_ffbSerial);
     g_ffbSerial--; // the current force is sent at the next update
-    double sp, vib;
-    int period;
-    wl_ffb_get_effects(&sp, &vib, &period, &g_effectsSerial);
+    WlFfbEffects fx;
+    wl_ffb_get_effects(&fx, &g_effectsSerial);
     g_effectsSerial--; // and the current effects
     const char *name = SDL_GetHapticName(g_haptic);
     ffb_lock();
@@ -551,35 +565,38 @@ static void open_haptic(void)
            (int)(g_ffbStrength * 100), g_ffbInvert ? ", inverted" : "");
 }
 
-// ffb.h's spring and vibration, scaled by FFB_Strength, when they changed. Made the first time a
-// game asks for them: the other games' wheels get the constant force alone
+// ffb.h's spring, damper and vibration, scaled by FFB_Strength (0 to 200 %, as the constant
+// force; each held within the device's range), when they changed. Made the first time a game asks
+// for them: the other games' wheels get the constant force alone
 static void update_effects(void)
 {
-    double spring, vibration;
-    int period;
+    WlFfbEffects fx;
     unsigned serial;
-    wl_ffb_get_effects(&spring, &vibration, &period, &serial);
+    wl_ffb_get_effects(&fx, &serial);
     if (serial == g_effectsSerial)
         return;
     g_effectsSerial = serial;
-    double k = g_ffbStrength > 1 ? 1 : g_ffbStrength;
+    double k = g_ffbStrength;
     SDL_HapticEffect e;
-    spring_effect(&e, spring * k);
+    condition_effect(&e, SDL_HAPTIC_SPRING, fx.spring * k, fx.springSaturation * k, fx.springCentre);
     if (g_springEffect >= 0)
         SDL_UpdateHapticEffect(g_haptic, g_springEffect, &e);
-    else if (spring != 0 && !g_springTried++)
+    else if (fx.spring != 0 && !g_springTried++)
         g_springEffect = extra_effect(&e, SDL_HAPTIC_SPRING, "spring");
+    // A damper, or a friction where the device has none (both against the wheel's movement)
+    Uint16 damperType = g_haptic && (SDL_GetHapticFeatures(g_haptic) & SDL_HAPTIC_DAMPER) ? SDL_HAPTIC_DAMPER : SDL_HAPTIC_FRICTION;
+    condition_effect(&e, damperType, fx.damper * k, k, 0); // its coefficient alone limits it
+    if (g_damperEffect >= 0)
+        SDL_UpdateHapticEffect(g_haptic, g_damperEffect, &e);
+    else if (fx.damper > 0 && !g_damperTried++)
+        g_damperEffect = extra_effect(&e, damperType, damperType == SDL_HAPTIC_DAMPER ? "damper" : "friction (in place of a damper)");
+    double vibration = fx.vibration;
+    int period = fx.periodMs;
     sine_effect(&e, vibration * k, period);
     if (g_sineEffect >= 0)
         SDL_UpdateHapticEffect(g_haptic, g_sineEffect, &e);
     else if (vibration > 0 && !g_sineTried++)
         g_sineEffect = extra_effect(&e, SDL_HAPTIC_SINE, "sine");
-    double damper = wl_ffb_get_damper();
-    damper_effect(&e, damper * k);
-    if (g_damperEffect >= 0)
-        SDL_UpdateHapticEffect(g_haptic, g_damperEffect, &e);
-    else if (damper > 0 && !g_damperTried++)
-        g_damperEffect = extra_effect(&e, SDL_HAPTIC_DAMPER, "damper");
 }
 
 static void update_haptic(void)
@@ -772,39 +789,77 @@ static double apply_deadzone(double v, double dz)
     return (v > 0 ? 1 : -1) * (m - dz) / (1 - dz);
 }
 
+// Where the keys and buttons of an axis or a pedal bring it now, toward target (-1, 0 or 1): to the
+// end in Axis_Key_Ramp, back to 0 in Axis_Key_Return when let go or turned the other way
+static double key_ramp(InputBinds *b, double target)
+{
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    double dt = b->keyLast ? (double)(now.QuadPart - (LONGLONG)b->keyLast) / (double)freq.QuadPart : 0;
+    if (dt > 0.05) // a pause of the thread (the menu, a load): no jump
+        dt = 0.05;
+    b->keyLast = (unsigned long long)now.QuadPart;
+    double ramp = g_keyRampMs / 1000.0, back = g_keyReturnMs / 1000.0;
+    double from = b->keyValue, to, step;
+    if (target == 0 || (from != 0 && (from > 0) != (target > 0)))
+        to = 0, step = back > 0 ? dt / back : 2;
+    else
+        to = target, step = ramp > 0 ? dt / ramp : 2;
+    b->keyValue = from < to ? (from + step < to ? from + step : to) : (from - step > to ? from - step : to);
+    return b->keyValue;
+}
+
+// A key, a button or half an axis as a button: ramped (key_ramp), not read as an analog value
+static int is_button_like(const Source *s)
+{
+    return (s->kind != SRC_JOY_AXIS && s->kind != SRC_GC_AXIS) || s->part == PART_POSITIVE || s->part == PART_NEGATIVE;
+}
+
 // The input's value in the agent's units (axis -1..1 with +1 left, pedal 0..1, switch 0/1)
-static double input_value(const WlInput *in, const InputBinds *b)
+static double input_value(const WlInput *in, InputBinds *b)
 {
     if (in->type == WL_INPUT_SWITCH)
         return binding_pressed(&b->main);
 
     if (in->type == WL_INPUT_ANALOG)
     {
-        double v = binding_pressed(&b->low) ? 1 : 0;
+        int down = binding_pressed(&b->low);
+        double v = 0;
         for (int i = 0; i < b->main.count; i++)
         {
-            double p = apply_deadzone(pedal_of(&b->main.alt[i].parts[0]), b->deadzone);
+            const Source *s = &b->main.alt[i].parts[0];
+            if (is_button_like(s))
+            {
+                down |= pressed(s);
+                continue;
+            }
+            double p = apply_deadzone(pedal_of(s), b->deadzone);
             if (p > v)
                 v = p;
         }
-        return v;
+        double k = key_ramp(b, down ? 1 : 0);
+        return k > v ? k : v;
     }
 
     // Axis: the source turned furthest wins; SDL's left is negative, ours positive
     double v = 0;
+    int left = binding_pressed(&b->low), right = binding_pressed(&b->high);
     for (int i = 0; i < b->main.count; i++)
     {
         const Source *s = &b->main.alt[i].parts[0];
-        double a = (s->kind == SRC_JOY_AXIS || s->kind == SRC_GC_AXIS) && s->part == PART_FULL ? -apply_deadzone(axis_value(s), b->deadzone)
-                                                                                                : (pressed(s) ? 1 : 0);
+        if (!((s->kind == SRC_JOY_AXIS || s->kind == SRC_GC_AXIS) && s->part == PART_FULL))
+        {
+            if (pressed(s))
+                left = 1; // a key on the axis itself turns it left, as before
+            continue;
+        }
+        double a = -apply_deadzone(axis_value(s), b->deadzone);
         if (fabs(a) > fabs(v))
             v = a;
     }
-    if (binding_pressed(&b->low))
-        v = 1;
-    if (binding_pressed(&b->high))
-        v = -1;
-    return v;
+    double k = key_ramp(b, (left ? 1 : 0) - (right ? 1 : 0));
+    return fabs(k) > fabs(v) ? k : v;
 }
 
 static int focus_is_ours(void)
@@ -867,6 +922,13 @@ static const char *g_defaults =
     "# Dead zone of the brake pedal's axis, 0 to 32767. Default: 500\r\n"
     "Brake_DeadZone = 500\r\n"
     "\r\n"
+    "# A key or a button on an axis or a pedal (P1_Steer_Left, P1_Gas_Digital...): milliseconds to take it\r\n"
+    "# all the way, as MAME's keys on an analog control; 0 at once. Default: 500\r\n"
+    "Axis_Key_Ramp = 500\r\n"
+    "\r\n"
+    "# The same, back to the middle (or released) when let go or turned the other way. Default: 250\r\n"
+    "Axis_Key_Return = 250\r\n"
+    "\r\n"
     "# Force feedback strength, in percent of the game's force. Default: 100\r\n"
     "FFB_Strength = 100\r\n"
     "\r\n"
@@ -878,21 +940,33 @@ static const char *g_defaults =
     "FFB_Device = AUTO\r\n"
     "\r\n"
     "[Common]\r\n"
-    "# The cabinet's test button (the game's test menu). Default: KEY_T\r\n"
-    "Test = KEY_T\r\n"
+    "# The keys of the common actions are MAME's (F2 the test menu, 5 and 6 the coins, 1 and 2 the start\r\n"
+    "# buttons, 9 and 0 the service buttons).\r\n"
+    "#\r\n"
+    "# The cabinet's test button (the game's test menu). Default: KEY_F2\r\n"
+    "Test = KEY_F2\r\n"
     "\r\n"
     "# Player 1's coin. Default: KEY_5\r\n"
     "P1_Coin = KEY_5\r\n"
     "\r\n"
+    "# Player 2's coin. Default: KEY_6\r\n"
+    "P2_Coin = KEY_6\r\n"
+    "\r\n"
     "# Player 1's start button. Default: KEY_1, GC0_BUTTON_START\r\n"
     "P1_Start = KEY_1, GC0_BUTTON_START\r\n"
     "\r\n"
-    "# Player 1's service button. Default: KEY_S\r\n"
-    "P1_Service = KEY_S\r\n"
+    "# Player 2's start button. Default: KEY_2\r\n"
+    "P2_Start = KEY_2\r\n"
+    "\r\n"
+    "# Player 1's service button. Default: KEY_9\r\n"
+    "P1_Service = KEY_9\r\n"
+    "\r\n"
+    "# Player 2's service button. Default: KEY_0\r\n"
+    "P2_Service = KEY_0\r\n"
     "\r\n"
     "# Ends the game and the programs started with it, as the settings menu's quit button. Default:\r\n"
-    "# KEY_Escape, GC0_BUTTON_START + GC0_BUTTON_BACK, JOY0_BUTTON_11 + JOY0_BUTTON_10\r\n"
-    "ExitGame = KEY_Escape, GC0_BUTTON_START + GC0_BUTTON_BACK, JOY0_BUTTON_11 + JOY0_BUTTON_10\r\n"
+    "# KEY_Escape, GC0_BUTTON_START + GC0_BUTTON_BACK\r\n"
+    "ExitGame = KEY_Escape, GC0_BUTTON_START + GC0_BUTTON_BACK\r\n"
     "\r\n"
     "[Driving]\r\n"
     "# The steering wheel turned fully left, as a button. Default: KEY_Left\r\n"
@@ -901,11 +975,14 @@ static const char *g_defaults =
     "# The steering wheel turned fully right, as a button. Default: KEY_Right\r\n"
     "P1_Steer_Right = KEY_Right\r\n"
     "\r\n"
-    "# The accelerator pressed fully, as a button. Default: KEY_Up\r\n"
-    "P1_Gas_Digital = KEY_Up\r\n"
+    "# The accelerator pressed fully, as a button (left Ctrl: MAME's pedal 1). Default: KEY_Up, KEY_LCtrl\r\n"
+    "P1_Gas_Digital = KEY_Up, KEY_LCtrl\r\n"
     "\r\n"
     "# The brake pressed fully, as a button. Default: KEY_Down\r\n"
     "P1_Brake_Digital = KEY_Down\r\n"
+    "\r\n"
+    "# The clutch pressed fully, as a button. Default: KEY_X\r\n"
+    "P1_Clutch_Digital = KEY_X\r\n"
     "\r\n"
     "# Changes the view (Sega Rally 3, Daytona...). Default: KEY_V, GC0_BUTTON_Y\r\n"
     "ViewChange = KEY_V, GC0_BUTTON_Y\r\n"
@@ -936,6 +1013,13 @@ static const char *g_defaults =
     "\r\n"
     "# Aime card held on the reader (Sega ALLS games: SWDC...). Default: KEY_Insert\r\n"
     "P1_Card = KEY_Insert\r\n"
+    "\r\n"
+    "# Pauses the game, as its own pause button (the Codemasters games: GRID, DiRT Showdown). Default: KEY_P\r\n"
+    "Pause = KEY_P\r\n"
+    "\r\n"
+    "# Puts the player's NESYS entry key in the cabinet's reader, or takes it out (Battle Gear 4\r\n"
+    "# Tuned). Default: KEY_K\r\n"
+    "EntryKey = KEY_K\r\n"
     "\r\n"
     "# Selection up, in the menus of the games that have selection buttons. Default: KEY_PageUp\r\n"
     "SelectUp = KEY_PageUp\r\n"
@@ -982,9 +1066,6 @@ static const char *g_defaults =
     "# H shifter, 6th gear. Default: KEY_U\r\n"
     "Gear6 = KEY_U\r\n"
     "\r\n"
-    "# The clutch pressed fully, as a button. Default: KEY_X\r\n"
-    "P1_Clutch_Digital = KEY_X\r\n"
-    "\r\n"
     "# Left foot pedal of a motorbike (Frenzy Express). Default: KEY_Z, GC0_BUTTON_LEFTSHOULDER\r\n"
     "PedalLeft = KEY_Z, GC0_BUTTON_LEFTSHOULDER\r\n"
     "\r\n"
@@ -1016,6 +1097,11 @@ static const char *g_defaults =
     "# to its low end (pressed). Default: GC0_AXIS_LEFTTRIGGER, JOY0_AXIS_2_NEGATIVE_SIDE\r\n"
     "P1_Brake = GC0_AXIS_LEFTTRIGGER, JOY0_AXIS_2_NEGATIVE_SIDE\r\n"
     "\r\n"
+    "# The clutch pedal (Battle Gear 4 Tuned's Pro cabinet): an axis, as the brake's (JOY0_AXIS_3_NEGATIVE_SIDE:\r\n"
+    "# the first controller's fourth axis from its middle to its low end). Default: none, the clutch\r\n"
+    "# taken from P1_Clutch_Digital; bound with \"Lier\" on the controller's page\r\n"
+    "P1_Clutch =\r\n"
+    "\r\n"
     "[ControllerGUIDs]\r\n"
     "# P1_GUID, P2_GUID...: player <n>'s controller by its SDL GUID (the log gives each controller's), written\r\n"
     "# by hand. None: the controllers in the order Windows gives them.\r\n";
@@ -1035,6 +1121,10 @@ static void load_bindings(void)
     char s[96];
     read_binding("Common", "ExitGame", &g_exitGame);
     wl_log("controls: ExitGame = [Common] ExitGame (%d bindings)", g_exitGame.count);
+    int ramp = GetPrivateProfileIntW(L"Config", L"Axis_Key_Ramp", 500, g_ini), back = GetPrivateProfileIntW(L"Config", L"Axis_Key_Return", 250, g_ini);
+    InterlockedExchange(&g_keyRampMs, ramp < 0 ? 0 : ramp > 10000 ? 10000 : ramp);
+    InterlockedExchange(&g_keyReturnMs, back < 0 ? 0 : back > 10000 ? 10000 : back);
+    wl_log("controls: keys on an axis or a pedal: %ld ms to the end, %ld ms back (Axis_Key_Ramp, Axis_Key_Return)", g_keyRampMs, g_keyReturnMs);
     for (int i = 0; i < wl_inputs_count() && i < MAX_INPUTS; i++)
     {
         WlInput *in = wl_input_at(i);
@@ -1216,7 +1306,66 @@ static void trim_both(char *s)
     memmove(s, s + b, n - b + 1);
 }
 
+static int controls_rows_read(const char *section, WlControlRow *rows, int max);
+
+// A key's place in a new controls.ini's section (g_defaults), the keys it lacks after them all
+static int default_order(const char *section, const char *key)
+{
+    char line[256], current[64] = "";
+    int order = 0;
+    for (const char *d = g_defaults; *d;)
+    {
+        size_t n = strcspn(d, "\r\n");
+        snprintf(line, sizeof line, "%.*s", (int)n, d);
+        d += n;
+        while (*d == '\r' || *d == '\n')
+            d++;
+        if (line[0] == '[')
+        {
+            snprintf(current, sizeof current, "%s", line + 1);
+            char *end = strchr(current, ']');
+            if (end)
+                *end = 0;
+            continue;
+        }
+        char *eq = strchr(line, '=');
+        if (!eq || line[0] == '#' || _stricmp(current, section))
+            continue;
+        *eq = 0;
+        trim_both(line);
+        if (!_stricmp(line, key))
+            return order;
+        order++;
+    }
+    return 100000;
+}
+
 int wl_controls_rows(const char *section, WlControlRow *rows, int max)
+{
+    int n = controls_rows_read(section, rows, max);
+    // In a new file's order (the clutch after the brake...), whatever the order of the user's file,
+    // to which a new key is added at its section's end; the others after, in their own order
+    static int order[256];
+    for (int i = 0; i < n && i < 256; i++)
+        order[i] = default_order(section, rows[i].key);
+    static WlControlRow moving;
+    for (int i = 1; i < n && i < 256; i++)
+    {
+        int o = order[i], k = i;
+        moving = rows[i];
+        while (k > 0 && order[k - 1] > o)
+        {
+            rows[k] = rows[k - 1];
+            order[k] = order[k - 1];
+            k--;
+        }
+        rows[k] = moving;
+        order[k] = o;
+    }
+    return n;
+}
+
+static int controls_rows_read(const char *section, WlControlRow *rows, int max)
 {
     if (!g_ini[0])
         return 0;
@@ -1240,6 +1389,35 @@ int wl_controls_rows(const char *section, WlControlRow *rows, int max)
         trim_both(rows[n].value);
         if (rows[n].key[0])
             n++;
+    }
+    // The game's own actions the file lacks (no default line: Battle Gear 4's Item, Codemasters'
+    // Pause...), unbound, so that a device's page can bind them too
+    for (int i = 0; i < wl_inputs_count() && i < MAX_INPUTS && n < max; i++)
+    {
+        const WlInput *in = wl_input_at(i);
+        if (!in->action || _stricmp(section_of(in), section))
+            continue;
+        char keys[3][96];
+        int k = 0;
+        snprintf(keys[k++], sizeof keys[0], "%s", in->action);
+        if (in->type == WL_INPUT_AXIS)
+        {
+            snprintf(keys[k++], sizeof keys[0], "%s_Left", in->action);
+            snprintf(keys[k++], sizeof keys[0], "%s_Right", in->action);
+        }
+        else if (in->type == WL_INPUT_ANALOG)
+            snprintf(keys[k++], sizeof keys[0], "%s_Digital", in->action);
+        for (int j = 0; j < k && n < max; j++)
+        {
+            int there = 0;
+            for (int r = 0; r < n && !there; r++)
+                there = !_stricmp(rows[r].key, keys[j]);
+            if (there)
+                continue;
+            snprintf(rows[n].key, sizeof rows[n].key, "%s", keys[j]);
+            rows[n].value[0] = 0;
+            n++;
+        }
     }
     return n;
 }

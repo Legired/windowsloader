@@ -1,5 +1,7 @@
 # windowsloader
 
+<img src="res/windowsloader.png" width="96" alt="windowsloader's logo">
+
 Runs Windows arcade games (Sega Europa-R, RingEdge, RingWide, Nu, ALLS, Raw Thrills, Sega Racing
 Classic...) on a PC, with the cabinet hardware emulated: I/O boards (JVS, USB HID), drive board and
 force feedback, dongles and network. It is the Windows counterpart of
@@ -9,12 +11,54 @@ The game runs unchanged, from its own folder: `windowsloader.exe` starts it susp
 `windowsloader32.dll` (or `windowsloader64.dll`), which hooks the Windows APIs the game uses to reach
 its hardware ([MinHook](https://github.com/TsudaKageyu/minhook)).
 
-Status: early work. Games played so far:
+The games it plays, one line per version told apart (the picker's table, `src/launcher/gamelist.cpp`;
+`windowsloader.exe --list-games` prints it with each program's CRC-32; game by game:
+[BILAN.md](BILAN.md)). Version "—": the copies do not tell it, the one played is the Racecab
+cabinets'. CRC32: that of the program the Racecab cabinets launch, the one known to play (named
+when the game has several); "—": not on the cabinets. For information: windowsloader does not
+check it. Status "plays": checked in agent mode; "with reservations": something is left
+(BILAN.md); "in progress": does not play yet. Force feedback and link: "partly" when not all of it
+is checked. Another version of a game whose versions are told apart is listed by the picker as
+"version not supported".
 
-| Game | Executable | What windowsloader plays |
-|---|---|---|
-| Sega Rally 3 (Europa-R) | `Rally\Rally.exe` (x86, Direct3D 9) | the USB HID I/O board, the wheel motor's I/O port |
-| Daytona Championship USA, and its New Season Edition | `Sega\Daytona\Daytona.exe` (x86, Direct3D 11) | the "SEGA IO Controller" DirectInput board, the cabinet shell (credits, security, TCP 127.0.0.1:18888), InpWrapper.exe (the wheel motor on the parallel port) |
+| Game | Version | Platform | Program | CRC32 | Status | Force feedback | Link |
+|---|---|---|---|---|---|---|---|
+| Sega Rally 3 | — | Sega Europa-R, 2008 | `Rally.exe` | `9228B72E` | plays | yes | yes |
+| Daytona Championship USA | 171221 | Sega (PC), 2017 | `Daytona.exe` | `08823BEF` | plays | yes | yes |
+| Daytona Championship USA New Season Edition | 190306 | Sega (PC), 2019 | `Daytona.exe` | `9650CBB4` | plays | yes | yes |
+| Ford Racing Full Blown | — | Sega (PC), 2006 | `fordracing.exe` | `EB788677` | plays | yes | yes |
+| Initial D Arcade Stage 6 AA | — | Sega RingEdge, 2011 | `id6_dump_.exe`, `InitialD6_GLW_RE_SBUU.exe` | `0C422DA1` (`id6_dump_.exe`) | plays | partly | no |
+| Initial D Arcade Stage 7 AAX | — | Sega RingEdge, 2012 | `InitialD7_GLW_RE_SBYD_dumped_.exe`, `InitialD7_GLW_RE_SBYD.exe` | `2B7DF1BC` (`InitialD7_GLW_RE_SBYD_dumped_.exe`) | plays | partly | no |
+| Initial D Arcade Stage 8 Infinity | — | Sega RingEdge, 2014 | `InitialD8_GLW_RE_SBZZ_redumped_.exe`, `InitialD8_GLW_RE_SBZZ_redumped4k_.exe` | `56544E57` (`InitialD8_GLW_RE_SBZZ_redumped_.exe`) | plays | partly | no |
+| GRID | 1.1 | Sega Europa-R, 2008 | `GRID.exe` | `264E2CCF` | plays | yes | yes |
+| DiRT Showdown | 1.2 | Sega Amusements (PC), 2015 | `Showdown.exe` | `879BB2CD` | plays | partly | yes |
+| K.O. Drive | — | Sega RingWide, 2013 | `M-DriveR_RingWide.exe`, `M-DriveR_RingWide 1080P.exe`, `M-DriveR_RingWide original.exe` | `0C2B0515` (`M-DriveR_RingWide.exe`) | plays | partly | yes |
+| Sonic & Sega All-Stars Racing | — | Sega RingWide, 2011 | `game.exe` | `CEDBD852` | plays | partly | yes |
+| Sega Racing Classic | — | Sega RingEdge, 2009 | `d1a.exe` | `FC87F309` | plays | partly | yes |
+| Let's Go Safari | — | Sega RingWide, 2014 | `GameSampR_RingWide.exe` | `02E0DDB6` | plays | partly | no |
+| Battle Gear 4 Tuned | 2.8 | Taito Type X+, 2007 | `game.exe`, `game4.exe` | `D379A14B` (`game.exe`); English translation BG4Tuned_Translation_v5: `74F40C60` (`game.exe`, km/h) | plays | partly | yes |
+| Battle Gear 4 | — | Taito Type X+, 2006 | `game.exe`, `game4.exe` | `282C6BB7` (`game.exe`) | plays | partly | yes |
+| Chase H.Q. 2 | — | Taito Type X2, 2007 | `game.exe` | `BE64D00F` | plays | partly | yes |
+| D1GP Arcade | — | Taito Type X2, 2009 | `game.exe` | `55A0BD9D` | plays | partly | yes |
+| Valve Limit R | — | Taito Type X, 2005 | `launcher.exe` | `919C4D69` | plays | partly | yes |
+| Wacky Races | — | Taito Type X2 | `launcher.exe` | `52FD5DFD` | plays, with reservations | partly | yes |
+| GTI Club: Supermini Festa! | — | Konami PC, 2008 | `gti3.exe`, `gti3japkey.exe` | `C0F782AF` (`gti3.exe`) | plays | partly | yes |
+| Wasteland Racers 2071 | 1.6 | Trio Tech PC, 2006 | `Arcade.exe` | `A6CD1034` | plays | yes | yes |
+| Mario Kart Arcade GP DX 1.18 | 1.18 | Namco System ES3 | `MK_AGP3_FINAL.exe` | `280295A6` | plays | partly | yes |
+| Mario Kart Arcade GP DX 1.05 | 1.05 | Namco System ES3 | `MK_AGP3_FINAL.exe` | — | plays, with reservations | partly | partly |
+| Mario Kart Arcade GP DX 1.06.35 | 1.06.35 | Namco System ES3 | `MK_AGP3_FINAL.exe` | `81D94584` | plays, with reservations | partly | partly |
+| Mario Kart Arcade GP DX 1.06 (USA) | 1.06 | Namco System ES3, 2016 | `MK_AGP3_FINAL.exe` | — | plays, with reservations | partly | partly |
+| Mario Kart Arcade GP DX 1.10 | 1.10 | Namco System ES3 | `MK_AGP3_FINAL.exe` | `4D386327` | plays | partly | yes |
+| Crazy Ride | 1.9.0 | UNIS PC (64 bits) | `CrazyTaxiGame-Win64-Shipping.exe` | `0C97E693` | plays | partly | yes |
+| Storm Racer G | — | Sega (PC) | `racing.exe` | `E5A27313` | plays, with reservations | partly | yes |
+| Storm Rider | 1.2.6 | Wahlap (PC), 2013 | `motobike.exe` | `ED34CEB0` | in progress | no | yes |
+| Initial D Arcade Stage Zero Ver.1.31 | 1.31 | Sega Nu (64 bits), 2017 | `InitialD0_DX11_Nu.exe` | `CF32AFCE` | plays, with reservations | yes | no |
+| Initial D Arcade Stage Zero Ver.2 | 2.30 | Sega Nu (64 bits), 2017 | `InitialD0_DX11_Nu.exe` | `C7F92CFF` | plays, with reservations | yes | no |
+| Frenzy Express | — | Uniana (PC), 2001 | `xwin.exe` | `DBAF1475` | plays | yes | no |
+| Sega World Drivers Championship | — | Sega ALLS (64 bits) | `Todoroki-Win64-Shipping.exe` | `3A971F3C` | plays, with reservations | partly | no |
+| Wangan Midnight Maximum Tune 6 | — | Namco System ES3X (64 bits), 2018 | `wmn6r.exe` | `C4B9C773` | plays, with reservations | yes | yes |
+| Wangan Midnight Maximum Tune 5 DX+ | — | Namco System ES3X (64 bits), 2016 | `wmn5r.exe` | `32E089BC` | plays, with reservations | yes | yes |
+| Wangan Midnight Maximum Tune 5 | — | Namco System ES3X (64 bits), 2014 | `wmn5r.exe` | `51060B63` | plays, with reservations | yes | yes |
 
 On a PC with two GPUs (a laptop), a Direct3D 11 game asking for the default adapter gets the one
 with the most video memory (`WINDOWSLOADER_GPU=default` keeps Windows' choice): a 32-bit game runs
@@ -34,6 +78,10 @@ cmake --build --preset msvc-x64-release
 
 The DLL must have the bitness of the game, so both presets are needed: everything lands in
 `bin/Release`, and each launcher hands a game of the other bitness to its sibling.
+
+The launchers' icon (the Explorer's, the picker window's in the taskbar) is `res/windowsloader.ico`,
+built into them by `src/launcher/launcher.rc`; `python scripts/make_logo.py` (Pillow) draws it again,
+each size from 16 to 256 pixels on its own, with `res/windowsloader.png`.
 
 The build's version is named as the release archives are, `<version>-<the build's day>-njz3`
 (`0.1.0-20261025-njz3`), followed by the branch's edition, "FFB Edition": in the game's window
@@ -62,6 +110,9 @@ windowsloader               (alone: the game picker)
   --timeout <s>    stop the game after <s> seconds (for tests)
   --iolimit <n>    max reads/writes logged per device handle (default: 500)
   --quiet          do not echo the log on the console
+  --debug          start the game under the launcher as its debugger ([Launcher] DEBUG = true):
+                   the DLLs it loads, its errors and a crash in <log>.debug.log, a minidump in
+                   <log>.crash.dmp
   --agent          drive the game over stdin/stdout (linuxloader's agent protocol)
   --controllers    with --agent: the controllers are read and get the force feedback too
   -c, --config <file>      settings file (default: windowsloader.ini next to the launcher, or the
@@ -75,6 +126,17 @@ windowsloader               (alone: the game picker)
                    (yes, partly, no), the program, the program's CRC32 in the cabinets' copies
                    ("--------" when not known)
 ```
+
+A game that stops while it starts (an access violation, 0xC0000005) may do so before
+windowsloader's DLL is in it, in one of its own DLLs, leaving nothing in the log. `[Launcher] DEBUG
+= true` (the picker passes it on too) or `--debug` starts it under the launcher as its debugger, from
+its first instruction: `<log>.debug.log` beside the log (`windowsloader.debug.log`) lists the DLLs
+it loads and where, the threads it starts, its debug strings, its errors (the first 64, the C++
+exceptions left out), and for a crash no handler took, where it happened (module and offset, read
+or write address), the registers, the code addresses on the stack and the modules; the minidump
+`<log>.crash.dmp` opens in WinDbg or Visual Studio. Nothing is written without a log (the write
+folder's rule): the console only then. A game that looks for a debugger may run otherwise under it.
+The log itself gives each error's calls too (`calls:`).
 
 The short name is the game's in the settings (`[Game.<name>]`, `<name>.ini`) and in the write folder
 (`WRITE_DIR\<name>`). Daytona Championship USA's two editions are `daytona3` and `daytona3nse`, the
@@ -98,11 +160,16 @@ click to play. The game runs through `windowsloader.exe` again, its log in `wind
 to the launcher, and the picker comes back when it ends. The games folder is `[Launcher] GAMES_DIR` of
 `windowsloader.ini` (relative to the launcher's folder, or a full path), else a `games` folder next
 to the launcher or one or two levels up (`C:\Racecab\Games` for
-`C:\Racecab\Emulators\windowsloader`); Tab or the "Dossier des jeux" button picks another and saves
+`C:\Racecab\Emulators\windowsloader`); its field at the top of the picker (typed, Enter to take it) or its "Choisir..." button picks another and saves
 it there. Each of its folders is a game when a program windowsloader knows is found in it, six
 levels down at most (the table is `src/launcher/gamelist.cpp`). A picture shows when the folder has
 `snap`, `title`, `art`, `cover` or its own name as `.png` or `.jpg`. Arrows or a gamepad to choose,
-F5 to scan again, Escape or F9 to quit.
+F5 to scan again, Escape or F9 to quit. O (the gamepad's Y, or the "Options du jeu" button) shows
+the chosen game's own options without starting it, the same page as the game's menu has, and
+"Enregistrer" writes them in its `[Game.<short name>]` section: of its own `<short name>.ini` when
+there is one next to `windowsloader.ini` (the game then reads that file alone), else of
+`windowsloader.ini`; taken at the game's next start. Their tables are `src/common/gameoptions.cpp`,
+shared by the picker and the games' modules.
 
 In windowed mode the game also leaves the desktop alone: no display mode change, no cursor
 clipping, no global keyboard hook, no shutdown or program started on its behalf.
@@ -124,11 +191,21 @@ that frame, black bars; `4:3_STRETCH`, `16:9_STRETCH`: the frame filled, deforme
 `BARREL_CENTER` and `BARREL_RADIUS` (in % of the frame), `PRESENT` (`DIRECT`, the default since
 28/10/2026: the game presents its own picture; `GDI`: windowsloader reads each frame back and draws it
 into the window, much slower, for a PC that shows nothing of `DIRECT`, such as a laptop whose screen
-is on another graphics chip than the game's), `DISPLAY_MODE` (`WINDOW`,
+is on another graphics chip than the game's), `SHOW_FRAME` (`true`: the number of the frame
+presented in the window's title, beside the frames per second, 4 times a second; a game that stops
+presenting keeps its last number; also on the menu's display page), `KEEP_ACTIVE` (`true` by
+default: the game is never told its window lost the activation, another program's window in front,
+and runs on as on a cabinet; Sega Rally 3 and Battle Gear 4 Tuned paused then; `false`: told, as
+Windows does; also on the menu's display page), `DISPLAY_MODE` (`WINDOW`,
 `WINDOW_STRETCH`; `FULLSCREEN`, `FULLSCREEN_STRETCH`: the screen switched to its smallest mode holding the game's picture;
 `BORDERLESS`, `BORDERLESS_STRETCH`: a borderless window covering the screen at the desktop's
 resolution) and `WIDTH` / `HEIGHT` (the game's render resolution, `AUTO` by default). F11 or
-Alt+Enter switches between window and full screen. A game's
+Alt+Enter switches between window and full screen. In full screen and borderless, a menu bar of
+the game's window ("File") is taken off, and given back in a window; the window keeps the place,
+size and borderless style windowsloader gave it whatever the game does to it after (a game that
+resizes its window to its own resolution, to the work area above the taskbar, or puts its frame
+back). A Direct3D 9 `Present` that Windows answers "window hidden" or "mode changed"
+(`S_PRESENT_OCCLUDED`, `S_PRESENT_MODE_CHANGED`) is told `D3D_OK` to the game. A game's
 own `<short name>.ini` next to `windowsloader.ini` (`gticlub3.ini`) is read instead when it exists.
 
 A game's own options are in its `[Game.<short name>]` section, as linuxloader has them (keys in
@@ -136,7 +213,20 @@ capitals; a list's values in capitals, `true`/`false`, numbers), set from the me
 jeu" page or by `--set Game.KEY=VALUE` for the game launched. Battle Gear 4 Tuned (`[Game.bg4]`):
 `CABINET = PRO` for the Professional edition's cabinet (wide screen, clutch, H shifter: actions
 `Clutch`, `Gear1` to `Gear6`; the game switches its own settings at the next start and closes once,
-start it again), `HOLD_GEAR = true` to keep the gear engaged once the lever is let go. Sonic &
+start it again; with a write folder, the Pro cabinet's settings and saves are kept apart in
+`bg4pro`, so going from one cabinet to the other no longer closes the game each time),
+`HOLD_GEAR = true` to keep the gear engaged once the lever is let go, `SPEAKERS = CABINET` (the
+default) for the cabinet's 7.1 speakers, which Windows mixes down to the PC's (the game's music needs
+them: told stereo, it plays its effects only), `STEREO` for the former setting,
+`NESYS_SERVER = host[:port]` (port 80 by default) for NESYS, the game's online service: its
+requests (HTTP, to `siru4cc.battlegear.net`, a name that still leads to a host where nothing
+answers) all go to that server, past windowsloader's refusal of any host off the PC, and without
+`LINK` its broadcast comes back to it, as its network check at the start wants; `124.146.156.106` by default,
+`OFF` (or empty) for NESYS offline. The player's NESYS entry key is in the cabinet's reader from the start with
+`ENTRY_KEY = true`, and the `EntryKey` action (`KEY_K` by default) puts it in or takes it out (out by default); its 7
+characters are `KEY_ID` (letters and digits, set in the game's options, read at each reading of the key), else read from `OpenParrot\KeyId.txt` in the game's folder, as TeknoParrot does (the
+file the NESYS Revival Project's KeyManager keeps), else from the one windowsloader makes in the
+write folder (two letters, `T`, four digits; the I/O test's `KEY ID`). Sonic &
 Sega All-Stars Racing (`[Game.ssasr]`): `FREE_PLAY = false` for one game per coin (free play by
 default; the game's test menu has no coin settings, the cabinet's system menu has them).
 
@@ -164,7 +254,7 @@ Showdown (`[Game.showdown]`), Sega Rally 3 (`[Game.segarally3]`, cabinets 1 to 4
 (`[Game.grid]`, cabinets 1 to 6, 1 hosts; its discovery server's territory and track pack, none, made the searches' 0), Wasteland Racers 2071 (`[Game.wasteland]`, the lowest
 address hosts, its race in DirectPlay) , Sonic & Sega All-Stars Racing (`[Game.ssasr]`: the game
 gives itself 192.168.88.<its test menu's CABINET ID>, translated to `LINK`'s PCs, so that CABINET
-ID must be the cabinet's place in `LINK`, set in gametest.exe's GAME ASSIGNMENTS; raced on the cabinets), Sega Racing Classic (`[Game.src]`: its 192.168.75.k
+ID must be the cabinet's place in `LINK`, set in gametest.exe's GAME ASSIGNMENTS; raced on the cabinets), Sega Racing Classic (`[Game.src]`: `PALETTE_FIX`, true by default, its shader reading its colour RAM in the middle of a texel, without the red specks of NVIDIA boards; its 192.168.75.k
 are `LINK`'s PCs; its test menu's GAME ASSIGNMENTS: cabinet 1 MAIN, TOTAL NODES the count, cabinet
 k SUB with CAR NUMBER k, set twice on a blank save; raced on the cabinets), K.O. Drive
 (`[Game.kodrive]`, 2 to 6 cabinets: its 192.168.99.k of group A are `LINK`'s PCs, its LINK ID,
@@ -222,6 +312,32 @@ login screen: Start, Left for はい, Start). `LANGUAGE = ENGLISH` (the default)
 `CHINESE`: the language of amdaemon's own messages (its errors and warnings); the game's texts are
 Japanese. Not yet: the matching server ("GAME SERVER BAD" at the start, no network battles).
 
+Sega Rally 3 pauses when its window loses the activation (another program's window in front: a
+race's loading or the race itself frozen until its window was clicked): windowsloader does not pass
+that loss on (`[Display] KEEP_ACTIVE`, for all the games), the game runs on as on a cabinet.
+
+Sega Rally 3 can also race Sega Rally Revo's tracks (the PC game, same engine): `[Game.segarally3]
+REVO_DIR` names the folder of a full Revo (with `Main_release\tracks`), relative to the game's `Rally`
+folder or a full path. The Revo tracks found there (up to 24: tropical, canyon, alpine, lakeside,
+safari, arctic) are added to Quick Race, read from that folder (nothing copied); its track select then
+lists the environments first, then, the environment chosen, its tracks (Sega Rally 3's own first, then
+Revo's). A Revo track's time limits are those of the Sega Rally 3 track of its environment (Desert for
+safari, Alpine for arctic), its audio events too. For `Rally.exe` 9228B72E (the cabinets' editions)
+only; not in a link (each cabinet would vote its own track). The championship keeps its four stages,
+and Revo championships of four stages are added, one per environment with four Revo tracks (two with
+five: A its first four, B its last four; none for Lakeside, with one): after the gearbox, a page lists
+Sega Rally 3's own championship first, then the Revo ones. Their races keep the championship's 22
+places (5 cars on the track, the others met as the player overtakes): a Revo track has none of the
+start points Sega Rally 3's tracks give those 5 cars, which windowsloader then places 150 segments
+apart, as the game does when a track has fewer than five (its own completion writes nothing when it has
+none). The Revo tracks are named after their environment and their route's number (Alpine 6 for
+alpine6; Revo's own names are in its encoded language files), the environment's name in the game's
+language, Arctic and Safari in English; in the race, the environment's name. Their cards are Revo's
+(its frontend track cards, the same file in Sega Rally 3's folder, which the game never loads: loaded
+while Quick Race's track select is shown only, the game's resources holding 16 libraries at most). Sega
+Rally 3's own tracks stay: Tropical, Canyon and Alpine first in their environment's list, Lakeside as
+the championship's last stage (never in Quick Race, as in the game), Desert.
+
 A real board can replace an emulated one on a serial port (passthrough, linuxloader's keys):
 `[Emulation] EMULATE_JVS = false` with `[Paths] JVS_PATH = COM5` for the JVS board,
 `EMULATE_DRIVEBOARD = false` with `SERIAL_<n>_PATH` for the game's other emulated ports (its
@@ -240,13 +356,13 @@ capture devices, which the list shows (that one, else the emulated one); the emu
 `true` always gives the PC's cameras; `false` never (the emulated one then).
 
 **Tab** pauses the game and opens the settings menu, Tab again closes it (F10 until October 2026;
-Tab as in Flycast, linuxloader and Supermodel; Alt+Tab is left to Windows): the game and its cabinet's boards (how the
-controls, the game's own options, display, force feedback (its device, strength and direction),
-the network outputs the game can send.
+Tab as in Flycast, linuxloader and Supermodel; Alt+Tab is left to Windows), its pages in hikaruloader's order: display, the game's own options,
+controls, force feedback (its device, strength and direction), the game and its cabinet's boards (how the
+controls are emulated), the network outputs the game can send.
 
 The controls page is linuxloader's (itself laid out as Flycast's): the devices found (the keyboard,
 then each controller with its `JOY<n>` / `GC<n>` prefix in `controls.ini`), each with a "Lier" button
-that opens its bindings page over the whole picture: every action of `[Common]` and `[Driving]`,
+that opens its bindings page over the whole picture: every action of `[Common]` and `[Driving]` (with the game's own actions the file lacks, unbound),
 grouped by player, with that device's inputs, their state now (an axis around its middle with its dead
 zone, a pedal's travel, a button's dot) and "Lier" (the device's next input replaces its own ones for
 the action, the other devices' kept), "Délier", and windowsloader's "Ajouter" (the device's next input
@@ -278,13 +394,20 @@ during the game, player 1's wheel plays them; plugged in again, it takes them ba
 force. The menu's force feedback page lists "Automatique" and the connected devices ("<name> (non
 connecté)" for a chosen one that is absent); a choice there takes effect at once and is saved.
 Each kind of effect has its gain in the settings file's `[ForceFeedback]` (linuxloader's names),
-in percent, 100 by default, 0 (off) to 200, read at the start, under `FFB_Strength`:
+in percent, 100 by default, 0 (off) to 200, read at the start, under `FFB_Strength` (0 to 200 %, the
+menu's "Force", for every effect: the constant force, the spring, the damper and the vibration):
 `FFB_GAIN_CONSTANT` (the torque the game computes, a ramp), `FFB_GAIN_SPRING` (a spring, also one
 windowsloader makes from a stiffness and a target position: Mario Kart DX, Trio Tech, Storm Racer
 G, the panel springs of Sega Racing Classic and Daytona), `FFB_GAIN_DAMPER` (a brake against the
 wheel's movement: Sega Racing Classic, Daytona) and `FFB_GAIN_SINE` (a vibration, a shake, any
 periodic wave). A game whose module gives only one torque has it under `FFB_GAIN_CONSTANT`. The
-DirectInput dampers are not played; the Sega board's raw frames sent to BackForceFeeder by the
+Sega servoboard (Initial D 6 to 8, Initial D Zero, SWDC, K.O. Drive, Sonic & Sega All-Stars
+Racing) plays all its effects: the torque and its pages of torques as a force, its spring (`87`
+the point, `88` on or off, `8B` the stiffness), its damper (`86`) and its sine (`85`) as effects
+the player's wheel holds itself (a friction for a wheel without a damper), all under the gain `83`
+and held within the maximum force `81`, as a real board (cold: `81 40`, `83 40`, half of its
+strength). The log gives the effects as they change (`ffb: effects`). The scales of the damper,
+of the spring's point and of the pages are readings, not measures. The other DirectInput dampers are not played; the Sega board's raw frames sent to BackForceFeeder by the
 network outputs stay as the game sent them. The log says the gains read (`ffb: gains`).
 The force's direction is SDL's own, as linuxloader's: a positive constant force pushes the wheel to
 the left (SDL gives the direction a force comes from). Up to the 20261028-3 release, windowsloader
@@ -292,10 +415,22 @@ sent it the other way round: a `controls.ini` saved with `FFB_Invert = 1` to mak
 back to `FFB_Invert = 0` ("Inverser le sens" unticked).
 
 `[Common] ExitGame` ends the game, as linuxloader's (and Escape under TeknoParrot): by default
-`KEY_Escape, GC0_BUTTON_START + GC0_BUTTON_BACK, JOY0_BUTTON_11 + JOY0_BUTTON_10`, added to an existing
+`KEY_Escape, GC0_BUTTON_START + GC0_BUTTON_BACK` (also `JOY0_BUTTON_11 + JOY0_BUTTON_10` up to the
+20261118-1 release), added to an existing
 `controls.ini` that lacks it; `ExitGame =` (empty) turns it off. The keyboard counts only while the
 game's window has the focus, nothing while the settings menu is open; the launcher then closes the
 programs it started with the game.
+
+The common actions' default keys are MAME's: `Test` F2 (T before), `P1_Coin` 5, `P2_Coin` 6,
+`P1_Start` 1, `P2_Start` 2, `P1_Service` 9 (S before), `P2_Service` 0; also `P1_Gas_Digital` left Ctrl (MAME's pedal 1, the Up arrow kept) and `Pause` P
+(the Codemasters games). An existing `controls.ini` gets the lines it lacks (`P2_Coin`, `P2_Start`,
+`P2_Service`, `Pause`); its own lines (`Test = KEY_T`...) stay as they are.
+
+A key or a button on an axis or a pedal (`P1_Steer_Left`, `P1_Steer_Right`, `P1_Gas_Digital`...)
+moves it as MAME's keys move an analog control, hikaruloader's settings: `[Config] Axis_Key_Ramp`
+milliseconds to take it all the way (500 by default), `Axis_Key_Return` back to the middle or
+released when let go or turned the other way (250); 0 at once (windowsloader's way before). Also on
+the menu's controls page, with the dead zones.
 
 `controls.ini` numbers a joystick's buttons as SDL does, from 0 (`JOY0_BUTTON_0` is the first one),
 where Windows' and vJoy's panels count from 1. The menu's controls page shows them from 1 by default
@@ -394,7 +529,8 @@ to each client that connects, and `mame_stop = 1` when the game ends; a UDP data
 start to 127.0.0.1:`OUTPUTS_NETWORK_UDP_PORT` (8001, 0 for none). The values: `RawLamps`,
 `RawLamps1`... and `lamp0`... (the JVS board's general purpose outputs), `RawDrive` (the bytes the game
 sends to a Sega servoboard; for the other boards, the Sega servoboard's frames made from the force:
-80, 81, 83 once, then 84 the torque). A game's companion opens no server: the port is the game's.
+80, 81, 83 once, then 84 the torque; none for Sega Rally 3, whose motor is a parallel port's byte,
+and whose I/O board gets no lamps from the game). A game's companion opens no server: the port is the game's.
 The lamps of boards that are not JVS ones go out the same way (`RawLamps`..., `lamp<n>`): Wasteland
 Racers 2071's SDC2 board (`SetDigitalOut`, `lamp0` to `lamp15`, named after its `Inputs.xml`),
 SWDC's IO4 board (14 outputs, `lamp0` Start, passed on by amdaemon), Storm Racer G's USB board
@@ -406,7 +542,7 @@ of their own: Storm Racer G's PWM lights `pwm0` to `pwm5` (0 to 255), GTI Club 3
 0x7A, 9 RGB LEDs each): `led0_r`, `led0_g`, `led0_b` ... `led26_b`, 0 to 15 (the colours' order
 supposed, as Crazy Ride's), SWDC's in a full cabinet (its LED board and dashboard, see above); the
 other games give their I/O board no lamps.
-The menu's "Sorties et réseau" page lists the values the running game can send, with their type and
+The menu's "Sorties réseau" page lists the values the running game can send, with their type and
 their last value (kept even when `OUTPUTS_NETWORK` is off), and the server's state. Its box "Envoyer
 les sorties réseau" starts or stops the server at once, the game going on (no new start needed):
 started, it announces the game by UDP and gives each client that connects every known value;

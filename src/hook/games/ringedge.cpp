@@ -2465,55 +2465,11 @@ static void id_no_close_time(void)
 
 #define COUNT(a) (int)(sizeof a / sizeof a[0])
 
-// Initial D 8's shop network: the cabinet finds its server box by a broadcast to
-// 192.168.37.255:51457 (STORE_SERVER_PORT + 10, its "WatchReport"), then talks to the address that
-// answered; without a box it stays off the network (kSM_STORE_NETWORK_NG) and never asks ALL.Net.
-// The box's own program does not run off its platform: ARTEMIS sends the broadcast to TITLE_HOST
-// (ArcServer's titles/id8 answers as the box).
-static const WlOptionChoice g_id8Servers[] = {
-    {"LOCAL", WL_N("Hors ligne (windowsloader)")},
-    {"ARTEMIS", WL_N("Artemis / ArcServer")},
-    {NULL, NULL},
-};
-
-static const WlGameOption g_id8Options[] = {
-    {"TITLE_SERVER", WL_N("Serveur"),
-     WL_N("LOCAL : la borne reste hors ligne (pas de server box). ARTEMIS : la borne trouve sa server box et ses serveurs sur ton serveur "
-          "(hÃ´te ci-dessous). Pris au prochain lancement."),
-     WL_OPTION_CHOICE, g_id8Servers, 0, 0, "ARTEMIS", 1, NULL},
-    {"TITLE_HOST", WL_N("HÃ´te du serveur"),
-     WL_N("IP ou nom d'hÃ´te d'ArcServer (sans http:// ni port). Exemple : srv.idac.legitech.ovh. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
-    {"TITLE_PORT", WL_N("Port du serveur"),
-     WL_N("Port HTTP d'ArcServer (8088 en swap, derriÃ¨re le proxy ; 80 si Nginx route dÃ©jÃ ). Pris au prochain lancement."), WL_OPTION_TEXT, NULL, 0,
-     0, "8088", 1, NULL},
-    {"AIME_ACCESS_CODE", WL_N("NumÃ©ro de carte Aime"),
-     WL_N("Les 20 chiffres de ta carte. Insert pose ta carte Initial D dans le lecteur : ses donnÃ©es sont sur ArcServer (copie dans le "
-          "dossier du jeu, cards\\). Sans carte encore, achÃ¨te-en une dans le jeu : elle sera gardÃ©e sous ce numÃ©ro."),
-     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
-    WL_CARD_READER_OPTIONS,
-};
-
-static const WlGameOption g_creditOptions[] = {
-    {"FREE_PLAY", WL_N("Jeu gratuit"),
-     WL_N("DÃ©cochÃ© : une partie par piÃ¨ce. Le menu de test du jeu n'a pas ce rÃ©glage (c'est celui du systÃ¨me de la borne qui l'a)."),
-     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
-};
-
 // Sonic & Sega All-Stars Racing's link between cabinets (link.h, [Game.ssasr] LINK): UDP only, its
 // sync on 47616 and 47872 broadcast to 192.168.88.255, its match presence to 255.255.255.255:48879.
 // It gives itself 192.168.88.<CABINET ID> (its test menu's, in the SRAM), not the platform's
 // address: those addresses are LINK's PCs (wl_link_virtual_net), the CABINET ID of each cabinet
 // its place in LINK
-static const WlGameOption g_ssrOptions[] = {
-    {"FREE_PLAY", WL_N("Jeu gratuit"),
-     WL_N("DÃ©cochÃ© : une partie par piÃ¨ce. Le menu de test du jeu n'a pas ce rÃ©glage (c'est celui du systÃ¨me de la borne qui l'a)."),
-     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
-    {"CABINET", WL_N("NumÃ©ro de la borne (link)"),
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvÃ©e par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier). Le CABINET ID du menu de test du jeu doit Ãªtre le mÃªme."),
-     WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
-};
 
 static void ssr_settings(void)
 {
@@ -2527,20 +2483,6 @@ static void ssr_settings(void)
 // are LINK's PCs (wl_link_virtual_net); the address it asks the platform for is 192.168.75.<its
 // place in LINK>. Its test menu (GAME ASSIGNMENTS) must agree: START UP MODE MAIN on LINK's PC 1,
 // TOTAL NODES LINK's count; SUB on PC k, CAR NUMBER k (as its menu shows it)
-static const WlGameOption g_srcOptions[] = {
-    {"DRIVE_DIP", WL_N("Puissance de la carte (interrupteurs)"),
-     WL_N("Les interrupteurs 1 Ã  3 de la carte moteur (celle de Sega Rally) : chaque cran ajoute 1 Ã  la puissance de chaque couple (32 "
-          "le maximum du volant)."),
-     WL_OPTION_INT, NULL, 0, 7, "0", 0, src_apply_dip},
-    {"PANEL_SPRING", WL_N("Ressort du panneau (%)"),
-     WL_N("Le ressort mÃ©canique du volant de la borne, qui le ramÃ¨ne au centre sans le moteur."), WL_OPTION_INT, NULL, 0, 100, "20", 0,
-     src_apply_panel},
-    {"CABINET", WL_N("NumÃ©ro de la borne (link)"),
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvÃ©e par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier). Menu de test du jeu, GAME ASSIGNMENTS : la borne 1 en MAIN (TOTAL NODES : le nombre de bornes), la borne k "
-          "en SUB, CAR NUMBER k."),
-     WL_OPTION_INT, NULL, 0, 4, "0", 1, NULL},
-};
 
 // Its amLib's own messages (amSramInit, amEepromInit, amBackupInit: why its test menu's settings
 // were not kept, 31/10), printed only at its modules' debug levels (0 in its build): made 1, its
@@ -2581,9 +2523,54 @@ static void src_amlib_messages(void)
         *(volatile int *)levels[i] = 1;
 }
 
+// Its pixel shader (rom/shader/m2.fxo, ps_2_0): the texture's red times 4 the column, the
+// vertex's second texture coordinate the row of its colour RAM, a 64x1024 texture read without
+// filtering: both fall on the edge of a texel or just past it, which a board other than ATI's
+// rounds the other way (NVIDIA's: another row, the red specks on the road). Replaced by the same
+// shader with the column and the row taken in the middle of their texel
+static const DWORD g_srcPixelShader[] = {
+    0xFFFF0200, 0x05000051, 0xA00F0001, 0x40800000, 0x3F000000, 0x3F800000, 0x00000000, 0x0200001F, 0x80000000, 0x900F0000, 0x0200001F,
+    0x80000000, 0xB0030000, 0x0200001F, 0x80000000, 0xB0030001, 0x0200001F, 0x90000000, 0xA00F0800, 0x0200001F, 0x90000000, 0xA00F0801,
+    0x03000042, 0x800F0000, 0xB0E40000, 0xA0E40800, 0x02000001, 0x80020001, 0xB0550001, 0x03000005, 0x80010001, 0x80000000, 0xA0000001,
+    0x03000042, 0x800F0001, 0x80E40001, 0xA0E40801, 0x03000002, 0x80070000, 0x80E40000, 0x80E40000, 0x03000005, 0x80080002, 0x80FF0000,
+    0x90FF0000, 0x04000004, 0x80070000, 0x80E40001, 0xA0550001, 0x80E40000, 0x0300000A, 0x80010001, 0x80000000, 0xA0AA0001, 0x0300000A,
+    0x80020001, 0x80550000, 0xA0AA0001, 0x0300000A, 0x80040001, 0x80AA0000, 0xA0AA0001, 0x03000005, 0x80070002, 0x80E40001, 0x90E40000,
+    0x04000058, 0x800F0000, 0xA1000000, 0x90E40000, 0x80E40002, 0x02000001, 0x800F0800, 0x80E40000, 0x0000FFFF,
+};
+static const char g_srcPixelShaderFixed[] = "ps_2_0\n"
+                                            "def c1, 4, 0.5, 1, 0\n"
+                                            "def c2, 64, 1024, 0.25, 0.5\n"
+                                            "def c3, 0.015625, 0.0009765625, 0, 0\n"
+                                            "dcl v0\n"
+                                            "dcl t0.xy\n"
+                                            "dcl t1.xy\n"
+                                            "dcl_2d s0\n"
+                                            "dcl_2d s1\n"
+                                            "texld r0, t0, s0\n"
+                                            "mul r1.x, r0.x, c1.x\n"
+                                            "mov r1.y, t1.y\n"
+                                            "mad r1.xy, r1, c2, c2.z\n" // the texel, a quarter past its edge
+                                            "frc r3.xy, r1\n"
+                                            "add r1.xy, r1, -r3\n"
+                                            "add r1.xy, r1, c2.w\n" // its middle
+                                            "mul r1.xy, r1, c3\n"
+                                            "texld r1, r1, s1\n"
+                                            "add r0.xyz, r0, r0\n"
+                                            "mul r2.w, r0.w, v0.w\n"
+                                            "mad r0.xyz, r1, c1.y, r0\n"
+                                            "min r1.x, r0.x, c1.z\n"
+                                            "min r1.y, r0.y, c1.z\n"
+                                            "min r1.z, r0.z, c1.z\n"
+                                            "mul r2.xyz, r1, v0\n"
+                                            "cmp r0, -c0.x, v0, r2\n"
+                                            "mov oC0, r0\n";
+
 static void src_settings(void)
 {
     src_amlib_messages();
+    if (wl_game_option_bool("PALETTE_FIX"))
+        wl_d3d9_replace_pixel_shader(g_srcPixelShader, sizeof g_srcPixelShader / sizeof g_srcPixelShader[0], g_srcPixelShaderFixed,
+                                     "Sega Racing Classic's colour RAM read in the middle of its texels");
     char v[16];
     wl_game_option("DRIVE_DIP", v, sizeof v);
     src_apply_dip(v);
@@ -2611,12 +2598,6 @@ static void src_settings(void)
 // LINK's count and group A, so the test menu has nothing to set. LINK ID 0 is the race's master.
 // Those addresses are LINK's PCs (wl_link_virtual_net_from), the one it asks the platform for its
 // own
-static const WlGameOption g_kodOptions[] = {
-    {"CABINET", WL_N("NumÃ©ro de la borne (link)"),
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvÃ©e par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier). La borne 1 mÃ¨ne la course."),
-     WL_OPTION_INT, NULL, 0, 6, "0", 1, NULL},
-};
 
 static char __cdecl kod_link_id(void)
 {
@@ -2716,21 +2697,23 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
                                                                : "Motor board: Sega-like servoboard (COM1)");
     if (!strcmp(g_game->name, "ssasr"))
     {
-        wl_game_set_options(g_ssrOptions, COUNT(g_ssrOptions));
+        wl_game_use_options("ssasr");
         wl_game_on_settings(ssr_settings);
     }
     else if (!strcmp(g_game->name, "src"))
     {
-        wl_game_set_options(g_srcOptions, COUNT(g_srcOptions));
+        wl_game_use_options("src");
+        wl_game_option_hooks("DRIVE_DIP", src_apply_dip, NULL);
+        wl_game_option_hooks("PANEL_SPRING", src_apply_panel, NULL);
         wl_game_on_settings(src_settings);
     }
     else if (!strcmp(g_game->name, "kodrive") && _wcsicmp(base, g_game->testMode)) // the game, not its TestMode.exe
     {
-        wl_game_set_options(g_kodOptions, COUNT(g_kodOptions));
+        wl_game_use_options("kodrive");
         wl_game_on_settings(kod_settings);
     }
     else if (g_game->freePlayOption)
-        wl_game_set_options(g_creditOptions, COUNT(g_creditOptions));
+        wl_game_use_options("credit");
 
     wchar_t table[MAX_PATH];
     swprintf(table, MAX_PATH, L"%s%s", g_dir, g_game->table);
@@ -2768,7 +2751,7 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
         static const unsigned char mac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, 0x08};
         wl_netenv_fake(0xC0A8010B, 0xC0A80101, mac);
         wl_allnet_start(0xC0A80101);
-        wl_game_set_options(g_id8Options, COUNT(g_id8Options));
+        wl_game_use_options("id8");
         wl_allnet_allow_artemis();
         // Store box + title: both on TITLE_HOST (ArcServer.Id8 answers UDP 51457, ALL.Net on :80)
         wl_system_broadcast_to(wl_allnet_artemis_ip);
