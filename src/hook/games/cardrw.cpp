@@ -611,6 +611,15 @@ static void pico_hooks(void)
     wl_hook_code(auth, (void *)pico_card_auth, &unused, "picodaemon's card authentication (+0x402a70)");
 }
 
+// picodaemon waits on its own between the unit's answers (about 100 ms before each ENQ, 500 ms per
+// page read): made for the real unit's motor and radio, it read Initial D 6's and 7's card in some
+// 20 s. The emulated unit answers at once, so its waits are cut to a tenth.
+static void(WINAPI *opico_Sleep)(DWORD);
+static void WINAPI pico_Sleep(DWORD ms)
+{
+    opico_Sleep(ms >= 50 && ms <= 1000 ? ms / 10 : ms);
+}
+
 int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title)
 {
     const wchar_t *base = wcsrchr(exePath, L'\\');
@@ -658,6 +667,8 @@ int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title
         access_code(code, sizeof code);
         if (!strcmp(ROUTE, "id8"))
             pico_hooks();
+        if (wl_patch_iat(GetModuleHandleW(NULL), "kernel32.dll", "Sleep", (void *)pico_Sleep, (void **)&opico_Sleep))
+            wl_log("card unit: picodaemon's waits between the unit's answers cut to a tenth");
         CloseHandle(CreateThread(NULL, 0, key_thread, NULL, 0, NULL));
         CloseHandle(CreateThread(NULL, 0, autosave_thread, NULL, 0, NULL));
         wl_log("game: the card reader-writer's daemon (picodaemon.exe): Insert puts card %s in (%s)", code,

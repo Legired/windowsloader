@@ -2439,23 +2439,27 @@ static void id8_glyph_guard(void)
 
 #endif
 
-// Initial D 8's close time (test menu CLOSE SETTING, kept at [+0xFBB7DC]+0x36): +0x6075F0 gives the
-// minutes left before it, 0 when closed, 0x1F when off or more than 30 minutes away. Set, the game
-// refused cards and continues before it ("ただいまの時間はカードを使ったプレイや、コンティニューができません")
-// and then rebooted itself (seen at 6:45 with the day starting at 7:00). Always "off": a home
-// cabinet does not close.
-static void id8_no_close_time(void)
+// The close time (test menu CLOSE SETTING, kept at [settings]+0x36): its countdown (Initial D 8
+// +0x6075F0, 7 +0x570760, 6 +0x53BDE0, found by its first instructions) gives the minutes left, 0
+// when closed, 0x1F when off or more than 30 minutes away. Set, the game refused cards and continues
+// before it ("ただいまの時間はカードを使ったプレイや、コンティニューができません") and then rebooted itself
+// (seen at 6:45 with the day starting at 7:00). Always "off": a home cabinet does not close.
+static void id_no_close_time(void)
 {
     unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
-    static const unsigned char expect[] = {0x51, 0x56, 0x8B, 0x35, 0xDC, 0xB7, 0x3B, 0x01};
-    static const unsigned char off[] = {0xB8, 0x1F, 0x00, 0x00, 0x00, 0xC3}; // mov eax, 1Fh; ret
-    unsigned char *at = exe + 0x6075f0;
-    if (memcmp(at, expect, sizeof expect))
-    {
-        wl_log("initiald8: the close time's countdown not found: the game may still close and reboot");
-        return;
-    }
-    wl_patch_code(at, expect, off, sizeof off, "the close time (card refusal, daily reboot) off");
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(exe + ((IMAGE_DOS_HEADER *)exe)->e_lfanew);
+    unsigned char *end = exe + nt->OptionalHeader.SizeOfImage - 16;
+    // push ecx; push esi; mov esi, [settings]; add esi, 36h; push edi; movzx edi, byte [esi]; test edi, edi; jnz
+    for (unsigned char *p = exe + 0x1000; p < end; p++)
+        if (p[0] == 0x51 && p[1] == 0x56 && p[2] == 0x8B && p[3] == 0x35 && p[8] == 0x83 && p[9] == 0xC6 && p[10] == 0x36 &&
+            p[11] == 0x57 && p[12] == 0x0F && p[13] == 0xB6 && p[14] == 0x3E && p[15] == 0x85)
+        {
+            unsigned char was[6], off[6] = {0xB8, 0x1F, 0x00, 0x00, 0x00, 0xC3}; // mov eax, 1Fh; ret
+            memcpy(was, p, sizeof was);
+            wl_patch_code(p, was, off, sizeof off, "the close time (card refusal, daily reboot) off");
+            return;
+        }
+    wl_log("%s: the close time's countdown not found: the game may still close and reboot", A->tag);
 }
 
 #define COUNT(a) (int)(sizeof a / sizeof a[0])
@@ -2751,12 +2755,12 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
             wl_game_japanese_text(L"msvcr90.dll");
         if (!id6) // Initial D 6's match of that setter is another function: its card issue ended on 0xC0000417
             id8_text_ended();
+        id_no_close_time();
         if (A == &g_id8Addrs)
         {
 #ifndef _WIN64
             id8_glyph_guard();
 #endif
-            id8_no_close_time();
         }
         // The cabinet in the keychip's network (keychip.appboot.networkaddr), its gateway the shop's router
         static const unsigned char mac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, 0x08};
@@ -2781,6 +2785,9 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
             // the ranking update wants (+8/+9), as on Initial D 8 where its server list puts it on 51783
             wl_system_port_map(7867, 51783);
             wl_system_port_map(7868, 51784);
+            // the shop ranking update (UpdateRankTable) dials the server box's address on 33877 (computed by
+            // the game): without an answer it waited 21 s and left the store network flag +0x10 down
+            wl_system_port_map(33877, 51783);
         }
         if (id6)
         {
