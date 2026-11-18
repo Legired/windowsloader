@@ -37,6 +37,7 @@
 #include <wchar.h>
 
 #include "camera.h"
+#include "nfcreader.h"
 #include "ffb.h"
 #include "game.h"
 #include "hooks.h"
@@ -549,7 +550,9 @@ static WlVirtualDevice g_str3 = {"COM1", NULL, str3_read, str3_write, com1_modem
 // speaking NXP's PN532 frames (Sony's RC-S956, Banapass's readers): 00 00 FF, the length (TFI,
 // command, data) and its complement, D4 then the command and its data, their sum's complement, 00.
 // Each command is acknowledged (00 00 FF 00 FF 00), then answered D5 and the command + 1. No card
-// is on it: a poll (4A) finds no target.
+// is on it: a poll (4A) finds no target, unless CARD_READER chose a real reader (nfcreader.h): the
+// card on it is then the target, a MIFARE (106 kbps type A: its UID, its sector 0's blocks read back)
+// or a FeliCa (212/424 kbps: its IDm and PMm).
 static unsigned char g_nfcIn[300], g_nfcOut[1024];
 static int g_nfcInLength, g_nfcOutLength;
 static CRITICAL_SECTION g_nfcLock;
@@ -590,7 +593,35 @@ static void nfc_command(const unsigned char *d, int n) // D4, the command, its d
     case 0x02: // firmware version
         nfc_answer(cmd, firmware, 4);
         break;
-    case 0x4A: // poll for targets: none
+    case 0x4A: // poll for targets: the real reader's card, else none
+    {
+        WlNfcCard c;
+        int brty = n >= 4 ? d[3] : 0;
+        if (wl_nfc_card(&c))
+        {
+            if (brty == 0x00 && c.type == WL_NFC_MIFARE)
+            {
+                unsigned char t[16] = {1, 1, 0x00, 0x04, 0x08, 4};
+                memcpy(t + 6, c.uid + (c.uidLength >= 7 ? 3 : 0), 4);
+                nfc_answer(cmd, t, 10);
+                break;
+            }
+            if ((brty == 0x01 || brty == 0x02) && c.type == WL_NFC_FELICA)
+            {
+                static const unsigned char aic[8] = {0x00, 0xF1, 0x00, 0x00, 0x00, 0x01, 0x43, 0x00};
+                unsigned char t[24] = {1, 1, 0x12, 0x01};
+                memcpy(t + 4, c.idm, 8);
+                int known = 0;
+                for (int i = 0; i < 8; i++)
+                    known |= c.pmm[i];
+                memcpy(t + 12, known ? c.pmm : aic, 8);
+                nfc_answer(cmd, t, 20);
+                break;
+            }
+        }
+        nfc_answer(cmd, zero, 1);
+        break;
+    }
     case 0x52: // release
     case 0x16: // power down
         nfc_answer(cmd, zero, 1);
@@ -601,7 +632,32 @@ static void nfc_command(const unsigned char *d, int n) // D4, the command, its d
     case 0x08: // registers written: a status
         nfc_answer(cmd, zero, 1);
         break;
-    case 0x40: // data exchange, communicate through: no target (error 01)
+    case 0x40: // data exchange with the real reader's MIFARE: its authentications taken, its blocks read
+    {
+        WlNfcCard c;
+        if (n >= 4 && wl_nfc_card(&c) && c.type == WL_NFC_MIFARE)
+        {
+            int op = d[3];
+            if (op == 0x60 || op == 0x61)
+            {
+                static const unsigned char ok = 0x00;
+                nfc_answer(cmd, &ok, 1);
+                break;
+            }
+            if (op == 0x30 && n >= 5)
+            {
+                unsigned char a[17] = {0x00};
+                int block = d[4];
+                if (c.blocksRead && block < 3)
+                    memcpy(a + 1, c.blocks[block], 16);
+                else if (block == 2)
+                    memcpy(a + 1 + 6, c.access, 10);
+                nfc_answer(cmd, a, 17);
+                break;
+            }
+        }
+    }
+    // fall through: no target (error 01)
     case 0x42:
     {
         static const unsigned char error = 0x01;
@@ -807,14 +863,29 @@ static DWORD WINAPI bng_touch_thread(LPVOID p)
 static int WINAPI bng_wait_touch(UINT number, int a, UINT b, void *callback, void *context)
 {
     static int held;
-    int now = g_inputs[IN_CARD].name && wl_input_get(&g_inputs[IN_CARD]) != 0;
-    int press = now && !held;
-    held = now;
-    if (!press || !callback)
-        return -1; // no card
     char access[64] = "", chip[64] = "";
-    wl_game_option("BANAPASS_ACCESS_CODE", access, sizeof access);
-    wl_game_option("BANAPASS_CHIP_ID", chip, sizeof chip);
+    if (wl_nfc_mode() != WL_NFC_EMULATED)
+    {
+        // A real card put on the PC's reader (CARD_READER, nfcreader.h): touched once each time it is
+        // put on; its access code (a Banapass's or an Aime's block 2, else made of its ID) and its ID
+        static unsigned last;
+        WlNfcCard c;
+        if (!wl_nfc_card(&c) || c.serial == last || !callback)
+            return -1;
+        last = c.serial;
+        wl_nfc_access_digits(&c, access);
+        wl_nfc_chip_hex(&c, chip);
+    }
+    else
+    {
+        int now = g_inputs[IN_CARD].name && wl_input_get(&g_inputs[IN_CARD]) != 0;
+        int press = now && !held;
+        held = now;
+        if (!press || !callback)
+            return -1; // no card
+        wl_game_option("BANAPASS_ACCESS_CODE", access, sizeof access);
+        wl_game_option("BANAPASS_CHIP_ID", chip, sizeof chip);
+    }
     if (strlen(access) != 20 || strspn(access, "0123456789") != 20)
         snprintf(access, sizeof access, "%s", ""); // OpenBanapass's
     if (strlen(chip) != 32 || strspn(chip, "0123456789abcdefABCDEF") != 32)
@@ -1406,6 +1477,7 @@ static const WlGameOption g_mkdxOptions[] = {
     MKDX_LINK_OPTION,
     MKDX_AUTH_OPTION,
     MKDX_CARD_OPTIONS,
+    WL_CARD_READER_OPTIONS,
     WL_CAMERA_OPTIONS,
 };
 
@@ -1878,6 +1950,7 @@ static const WlGameOption g_mkdx105Options[] = {
      WL_N("Coché : NAMCAM et STEERING WHEEL REACTION (GAME OPTIONS du menu de test) mis à ON à chaque démarrage, sans changer le "
           "fichier des réglages du jeu. Décoché : les réglages du jeu tels qu'ils sont."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
+    WL_CARD_READER_OPTIONS,
     WL_CAMERA_OPTIONS,
 };
 

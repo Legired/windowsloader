@@ -112,6 +112,29 @@ void wl_ffb_set_effects(double spring, double vibration, int periodMs)
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+static double g_damper;
+
+void wl_ffb_set_damper(double damper)
+{
+    damper *= g_gainDamper;
+    damper = damper < 0 ? 0 : damper > 1 ? 1 : damper;
+    AcquireSRWLockExclusive(&g_lock);
+    if (damper != g_damper)
+    {
+        g_damper = damper;
+        g_effectsSerial++;
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+double wl_ffb_get_damper(void)
+{
+    AcquireSRWLockShared(&g_lock);
+    double d = g_damper;
+    ReleaseSRWLockShared(&g_lock);
+    return d;
+}
+
 void wl_ffb_get_effects(double *spring, double *vibration, int *periodMs, unsigned *serial)
 {
     AcquireSRWLockShared(&g_lock);

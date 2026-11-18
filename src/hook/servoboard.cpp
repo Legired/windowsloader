@@ -144,8 +144,42 @@ static int g_gain = 0x7F, g_enabled = 1, g_shortMode;
 static ULONGLONG g_lastFrame;
 static double g_qpcPerSecond;
 
+// THE ARCADE's board (wl_servoboard_838_15069): 85 and 86 its own
+static int g_15069;
+static double g_gain15069[4] = {1, 1, 1, 1}; // constant, rumble, damper, spring
+static int g_rumbleStrength, g_rumblePeriod, g_damperLevel;
+
+void wl_servoboard_838_15069(double constant, double rumble, double damper, double spring)
+{
+    g_15069 = 1;
+    g_gain15069[0] = constant;
+    g_gain15069[1] = rumble;
+    g_gain15069[2] = damper;
+    g_gain15069[3] = spring;
+    wl_log("servoboard: 838-15069 (THE ARCADE): 85 a rumble, 86 a damper; gains constant %.0f%%, rumble %.0f%%, damper %.0f%%, centring %.0f%%",
+           constant * 100, rumble * 100, damper * 100, spring * 100);
+}
+
+// The rumble (period 0..40: 10 to 170 ms, a road's buzz to a kerb's shake) and the damper (0..40),
+// with its share of pull to the centre, to the wheel; none while 80 has the effects off
+static void play_15069(void) // under g_fxLock
+{
+    int on = g_enabled != 0;
+    double rumble = on ? g_rumbleStrength / 127.0 * g_gain15069[1] : 0;
+    double damper = on ? g_damperLevel / 40.0 * g_gain15069[2] : 0;
+    double spring = on ? g_damperLevel / 40.0 * g_gain15069[3] : 0;
+    wl_ffb_set_effects(spring > 1 ? 1 : spring, rumble > 1 ? 1 : rumble, 10 + g_rumblePeriod * 4);
+    wl_ffb_set_damper(damper > 1 ? 1 : damper);
+    wl_ffb_set_parts(on ? g_torque / 127.0 * g_gain15069[0] : 0, 0, 0, 0);
+}
+
 static void play(void) // under g_fxLock
 {
+    if (g_15069)
+    {
+        play_15069();
+        return;
+    }
     double torque = 0, sine = 0;
     if (g_enabled && !(g_shortMode && GetTickCount64() - g_lastFrame > SHORT_MODE_MS))
     {
@@ -167,7 +201,7 @@ static DWORD WINAPI effects_thread(LPVOID unused)
     {
         Sleep(10);
         EnterCriticalSection(&g_fxLock);
-        if ((g_sineFrequency && g_sineAmplitude) || g_shortMode)
+        if (((g_sineFrequency && g_sineAmplitude) || g_shortMode) && !g_15069)
             play();
         LeaveCriticalSection(&g_fxLock);
     }
@@ -192,9 +226,15 @@ static void effects(const unsigned char *f, int value)
     case 0x85:
         g_sineFrequency = f[1] & 0x7F;
         g_sineAmplitude = f[2] & 0x7F;
+        g_rumbleStrength = f[1] & 0x7F; // 838-15069: strength, period
+        g_rumblePeriod = f[2] & 0x7F;
+        break;
+    case 0x86:
+        g_damperLevel = f[2] & 0x7F; // 838-15069: 0..40
         break;
     case 0xFF: // the defaults
         g_torque = g_sineFrequency = g_sineAmplitude = g_shortMode = 0;
+        g_rumbleStrength = g_rumblePeriod = g_damperLevel = 0;
         g_gain = 0x7F;
         g_enabled = 1;
         break;

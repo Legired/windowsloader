@@ -1851,6 +1851,40 @@ void wl_allnet_game(void)
         CloseHandle(match);
 }
 
+// In the game (Initial D THE ARCADE): the names it looks up itself (its echo and matching servers,
+// dac-echo01.sega-initiald.net...) answered as amdaemon's are (address_of: on the server when
+// TITLE_SERVER=ARTEMIS)
+static int(WSAAPI *oGetAddrInfoW)(PCWSTR, PCWSTR, const ADDRINFOW *, PADDRINFOW *);
+static int WSAAPI allnet_GetAddrInfoW(PCWSTR node, PCWSTR service, const ADDRINFOW *hints, PADDRINFOW *result)
+{
+    char name[256] = "";
+    if (node)
+        WideCharToMultiByte(CP_ACP, 0, node, -1, name, sizeof name, NULL, NULL);
+    const char *a = node ? address_of(name) : NULL;
+    log_name("GetAddrInfoW", node ? name : NULL, a);
+    if (a == g_absent)
+    {
+        if (result)
+            *result = NULL;
+        return WSAHOST_NOT_FOUND;
+    }
+    if (!a)
+        return oGetAddrInfoW(node, service, hints, result);
+    wchar_t w[64];
+    MultiByteToWideChar(CP_ACP, 0, a, -1, w, 64);
+    return oGetAddrInfoW(w, service, hints, result);
+}
+
+void wl_allnet_game_names(void)
+{
+    HMODULE exe = GetModuleHandleW(NULL);
+    int gai = wl_patch_iat(exe, "WS2_32.dll", "getaddrinfo", (void *)allnet_getaddrinfo, (void **)&ogetaddrinfo);
+    int gaiw = wl_patch_iat(exe, "WS2_32.dll", "GetAddrInfoW", (void *)allnet_GetAddrInfoW, (void **)&oGetAddrInfoW);
+    int ghn = wl_patch_iat(exe, "WS2_32.dll", (const char *)(ULONG_PTR)52, (void *)allnet_gethostbyname, (void **)&ogethostbyname) ||
+              wl_patch_iat(exe, "WS2_32.dll", "gethostbyname", (void *)allnet_gethostbyname, (void **)&ogethostbyname);
+    wl_log("allnet: the game's own name lookups taken: getaddrinfo %d, GetAddrInfoW %d, gethostbyname %d", gai, gaiw, ghn);
+}
+
 void wl_allnet_start(unsigned gateway)
 {
     snprintf(g_router, sizeof g_router, "%u.%u.%u.%u", gateway >> 24, gateway >> 16 & 0xFF, gateway >> 8 & 0xFF, gateway & 0xFF);

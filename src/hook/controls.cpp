@@ -311,8 +311,8 @@ static SRWLOCK g_devicesLock = SRWLOCK_INIT;
 
 static SDL_Haptic *g_haptic;
 static int g_hapticEffect = -1;
-static int g_springEffect = -1, g_sineEffect = -1; // ffb.h's effects the wheel holds, made at their first use
-static int g_springTried, g_sineTried;
+static int g_springEffect = -1, g_sineEffect = -1, g_damperEffect = -1; // ffb.h's effects the wheel holds, made at their first use
+static int g_springTried, g_sineTried, g_damperTried;
 static unsigned g_effectsSerial;
 static int g_hapticPlayer = -1; // 0: the effects are on player 1's device; -1 another one or none
 static unsigned g_ffbSerial;
@@ -382,8 +382,8 @@ static void close_haptic(void)
     if (g_haptic)
         SDL_CloseHaptic(g_haptic);
     g_haptic = NULL;
-    g_hapticEffect = g_springEffect = g_sineEffect = -1;
-    g_springTried = g_sineTried = 0;
+    g_hapticEffect = g_springEffect = g_sineEffect = g_damperEffect = -1;
+    g_springTried = g_sineTried = g_damperTried = 0;
     g_hapticPlayer = -1;
     ffb_lock();
     g_ffbPlaying[0] = 0;
@@ -449,6 +449,18 @@ static void spring_effect(SDL_HapticEffect *e, double strength)
     e->condition.direction.dir[0] = 1;
     e->condition.length = SDL_HAPTIC_INFINITY;
     e->condition.right_sat[0] = e->condition.left_sat[0] = (Uint16)((strength < 0 ? -strength : strength) * 65535);
+    e->condition.right_coeff[0] = e->condition.left_coeff[0] = (Sint16)(strength * 32767);
+}
+
+// ffb.h's damper: a resistance to the wheel's movement, as hard on both sides
+static void damper_effect(SDL_HapticEffect *e, double strength)
+{
+    memset(e, 0, sizeof *e);
+    e->type = SDL_HAPTIC_DAMPER;
+    e->condition.direction.type = SDL_HAPTIC_CARTESIAN;
+    e->condition.direction.dir[0] = 1;
+    e->condition.length = SDL_HAPTIC_INFINITY;
+    e->condition.right_sat[0] = e->condition.left_sat[0] = (Uint16)(strength * 65535);
     e->condition.right_coeff[0] = e->condition.left_coeff[0] = (Sint16)(strength * 32767);
 }
 
@@ -562,6 +574,12 @@ static void update_effects(void)
         SDL_UpdateHapticEffect(g_haptic, g_sineEffect, &e);
     else if (vibration > 0 && !g_sineTried++)
         g_sineEffect = extra_effect(&e, SDL_HAPTIC_SINE, "sine");
+    double damper = wl_ffb_get_damper();
+    damper_effect(&e, damper * k);
+    if (g_damperEffect >= 0)
+        SDL_UpdateHapticEffect(g_haptic, g_damperEffect, &e);
+    else if (damper > 0 && !g_damperTried++)
+        g_damperEffect = extra_effect(&e, SDL_HAPTIC_DAMPER, "damper");
 }
 
 static void update_haptic(void)
