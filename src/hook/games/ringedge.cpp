@@ -1601,6 +1601,7 @@ static int __cdecl id8_play_body(void *self, int value, const char *sig, int len
 {
     return sama_check("playlimit", oId8PlayCheck, self, value, sig, len);
 }
+#ifndef _WIN64 // the RingEdge games are 32-bit: their naked thiscall stubs and hooks
 // The game calls these as thiscall (ecx = object, callee pops 12). A free
 // function cannot be __thiscall in this build.
 static void __declspec(naked) id8_near_check(void)
@@ -1705,10 +1706,12 @@ static void __declspec(naked) id8_play_check(void)
         ret 12
     }
 }
+#endif
 
 static void id8_billing_pubkey_hook(void)
 {
     unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+#ifndef _WIN64
     unsigned char *nr = exe + A->nearRead;
     if (nr[0] == 0x56 && nr[1] == 0x57 && nr[2] == 0x8B)
         wl_hook_code(nr, (void *)id8_near_read, (void **)&oId8NearRead, "Initial D 8 nearfull read-back");
@@ -1721,6 +1724,7 @@ static void id8_billing_pubkey_hook(void)
     unsigned char *pl = exe + A->playCheck;
     if (pl[0] == 0x8B && pl[1] == 0x44 && pl[2] == 0x24)
         wl_hook_code(pl, (void *)id8_play_check, (void **)&oId8PlayCheck, "Initial D 8 playlimit signature check");
+#endif
     unsigned char *at = exe + A->pubkey;
     if (at[0] == 0x53 && at[1] == 0x8B && at[2] == 0x5C)
         wl_hook_code(at, (void *)id8_billing_pubkey, (void **)&oId8BillingPubKey, "Initial D 8's billing signature public key");
@@ -2382,6 +2386,7 @@ static void id8_text_ended(void)
 // its fonts (+0x738830) and reads the glyph with no check: a character no font has crashed the game
 // (read 00000034 at +0x7096CE), seen on the Story result's car panel (RSLmain020 scene 5). The
 // missing character is skipped (the loop's next step, +0x70995E) and the text logged.
+#ifndef _WIN64
 static DWORD g_id8GlyphNext;
 static void __cdecl id8_glyph_missing(unsigned char *frame)
 {
@@ -2431,6 +2436,8 @@ static void id8_glyph_guard(void)
     memcpy(call + 1, &rel, 4);
     wl_patch_code(at, expect, call, sizeof call, "a character in no font skipped instead of crashing");
 }
+
+#endif
 
 // Initial D 8's close time (test menu CLOSE SETTING, kept at [+0xFBB7DC]+0x36): +0x6075F0 gives the
 // minutes left before it, 0 when closed, 0x1F when off or more than 30 minutes away. Set, the game
@@ -2746,7 +2753,9 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
             id8_text_ended();
         if (A == &g_id8Addrs)
         {
+#ifndef _WIN64
             id8_glyph_guard();
+#endif
             id8_no_close_time();
         }
         // The cabinet in the keychip's network (keychip.appboot.networkaddr), its gateway the shop's router
