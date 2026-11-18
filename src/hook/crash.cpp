@@ -86,6 +86,31 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS *ep)
     CONTEXT *c = ep->ContextRecord;
     wl_log("  eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx esi=%08lx edi=%08lx esp=%08lx ebp=%08lx", c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi,
            c->Edi, c->Esp, c->Ebp);
+    // The game's calls that led there: return addresses into its code found on the stack (a
+    // value right after a call instruction), innermost first, as the freeze report does
+    {
+        HMODULE exe = GetModuleHandleW(NULL);
+        IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((BYTE *)exe + ((IMAGE_DOS_HEADER *)exe)->e_lfanew);
+        DWORD lo = (DWORD)exe + nt->OptionalHeader.BaseOfCode, hi = lo + nt->OptionalHeader.SizeOfCode;
+        char calls[512];
+        int len = 0, n = 0;
+        const DWORD *sp = (const DWORD *)c->Esp;
+        for (int k = 0; k < 4096 && n < 24 && !IsBadReadPtr(sp + k, 4); k++)
+        {
+            DWORD v = sp[k];
+            if (v < lo + 6 || v >= hi)
+                continue;
+            const BYTE *r = (const BYTE *)v;
+            if (r[-5] == 0xE8 || (r[-6] == 0xFF && (r[-5] & 0x38) == 0x10) || (r[-2] == 0xFF && (r[-1] & 0x38) == 0x10) ||
+                (r[-3] == 0xFF && (r[-2] & 0x38) == 0x10))
+            {
+                len += snprintf(calls + len, sizeof calls - len, " +0x%lx", (unsigned long)(v - (DWORD)exe));
+                n++;
+            }
+        }
+        calls[len] = 0;
+        wl_log("  the game's calls on its stack:%s", calls);
+    }
 #endif
     return EXCEPTION_CONTINUE_SEARCH; // the game's own handlers still run
 }
@@ -106,18 +131,20 @@ static void on_invalid_parameter(const wchar_t *expr, const wchar_t *func, const
 #define FREEZE_MS 5000
 #define FREEZE_AGAIN_MS 10000
 #define FREEZE_REPORTS 4 // in all, the log kept short
-#define FREEZE_CALLS 16  // shown per thread
+#define FREEZE_CALLS 32  // shown per thread
 
 typedef LONG(NTAPI *NtQueryInformationThreadFn)(HANDLE, int, void *, ULONG, ULONG *);
 typedef HRESULT(WINAPI *GetThreadDescriptionFn)(HANDLE, PWSTR *);
 
 // The thread's calls, innermost first. It is held only while its registers are read: the walk,
 // done after, may read a running thread's stack moving under it, its faults caught.
+static unsigned g_fpu; // x86: the last read thread's x87 status word << 16 | tag word
+
 static int thread_calls(HANDLE t, void **calls, int max)
 {
     CONTEXT c;
     memset(&c, 0, sizeof c);
-    c.ContextFlags = CONTEXT_FULL;
+    c.ContextFlags = CONTEXT_FULL | CONTEXT_FLOATING_POINT;
     if (SuspendThread(t) == (DWORD)-1)
         return 0;
     BOOL ok = GetThreadContext(t, &c);
@@ -150,6 +177,7 @@ static int thread_calls(HANDLE t, void **calls, int max)
         }
 #else
         // The frame pointers' chain: the frames without one are skipped
+        g_fpu = (c.FloatSave.StatusWord & 0xffff) << 16 | (c.FloatSave.TagWord & 0xffff);
         calls[n++] = (void *)c.Eip;
         DWORD ebp = c.Ebp;
         while (n < max && ebp)
@@ -161,6 +189,27 @@ static int thread_calls(HANDLE t, void **calls, int max)
             if (frame[0] <= ebp)
                 break;
             ebp = frame[0];
+        }
+        // Optimized game code keeps no frame pointer, so the chain stops after one or two calls.
+        // Then the stack itself is scanned for return addresses into the game's code (a value
+        // right after a call instruction), the deeper callers in order: heuristic, but it names
+        // the code that waits.
+        if (n < max)
+        {
+            HMODULE exe = GetModuleHandleW(NULL);
+            IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((BYTE *)exe + ((IMAGE_DOS_HEADER *)exe)->e_lfanew);
+            DWORD lo = (DWORD)exe + nt->OptionalHeader.BaseOfCode, hi = lo + nt->OptionalHeader.SizeOfCode;
+            DWORD *sp = (DWORD *)c.Esp;
+            for (int k = 0; k < 4096 && n < max; k++)
+            {
+                DWORD v = sp[k];
+                if (v < lo + 6 || v >= hi)
+                    continue;
+                BYTE *r = (BYTE *)v;
+                if (r[-5] == 0xE8 || (r[-6] == 0xFF && (r[-5] & 0x38) == 0x10) || (r[-2] == 0xFF && (r[-1] & 0x38) == 0x10) ||
+                    (r[-3] == 0xFF && (r[-2] & 0x38) == 0x10))
+                    calls[n++] = (void *)v;
+            }
         }
 #endif
     }
@@ -210,7 +259,13 @@ static void log_threads(DWORD frozenMs)
         for (int i = 0; i < n && len < (int)sizeof line - 130; i++)
             len += snprintf(line + len, sizeof line - len, "%s%s", i ? " < " : "", wl_where(calls[i], where, sizeof where));
         line[len] = 0;
+#ifdef _WIN64
         wl_log("  thread %lu %s: %s", te.th32ThreadID, name, n ? line : "(not read)");
+#else
+        // x87 status (TOP = bits 11..13) and tag word: a stack left full turns float compares false
+        wl_log("  thread %lu %s [x87 sw=%04x tw=%04x]: %s", te.th32ThreadID, name, g_fpu >> 16, g_fpu & 0xffff,
+               n ? line : "(not read)");
+#endif
     }
     CloseHandle(snap);
 }

@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "game.h"
+#include "hooks.h"
 #include "lang.h"
 #include "log.h"
 #include "settings.h"
@@ -103,6 +104,89 @@ void wl_game_init(void)
 void wl_game_on_settings(void (*fn)(void))
 {
     g_onSettings = fn;
+}
+
+// ------------------------------------------------------------------------------
+// A Japanese game's text: its conversions take the system's code page (1252 on a French Windows)
+// where it wants Shift-JIS (932). Initial D Zero's half-width text made full-width (LCMapString, the
+// fonts having only full-width letters: the player's name, the shop's, the version) came out as
+// white squares; Initial D 8's text gave characters its fonts lack, and a glyph never made crashed it
+// ------------------------------------------------------------------------------
+
+#define JP_CP 932
+#define JP_LCID 0x0411 // ja-JP
+static int(WINAPI *oMultiByteToWideChar)(UINT, DWORD, LPCCH, int, LPWSTR, int);
+static int(WINAPI *oWideCharToMultiByte)(UINT, DWORD, LPCWCH, int, LPSTR, int, LPCCH, LPBOOL);
+static int(WINAPI *oLCMapStringA)(LCID, DWORD, LPCSTR, int, LPSTR, int);
+static int(WINAPI *oLCMapStringW)(LCID, DWORD, LPCWSTR, int, LPWSTR, int);
+
+static UINT jp_cp(UINT cp)
+{
+    return cp == CP_ACP || cp == CP_OEMCP || cp == CP_THREAD_ACP ? JP_CP : cp;
+}
+
+static int WINAPI jp_MultiByteToWideChar(UINT cp, DWORD flags, LPCCH s, int n, LPWSTR w, int wn)
+{
+    return oMultiByteToWideChar(jp_cp(cp), flags, s, n, w, wn);
+}
+
+static int WINAPI jp_WideCharToMultiByte(UINT cp, DWORD flags, LPCWCH w, int wn, LPSTR s, int n, LPCCH def, LPBOOL used)
+{
+    return oWideCharToMultiByte(jp_cp(cp), flags, w, wn, s, n, def, used);
+}
+
+static int WINAPI jp_LCMapStringW(LCID lcid, DWORD flags, LPCWSTR s, int n, LPWSTR d, int dn)
+{
+    return oLCMapStringW(JP_LCID, flags, s, n, d, dn);
+}
+
+// The A version through the W one, in Shift-JIS
+static int WINAPI jp_LCMapStringA(LCID lcid, DWORD flags, LPCSTR s, int n, LPSTR d, int dn)
+{
+    if (flags & LCMAP_SORTKEY)
+        return oLCMapStringA(JP_LCID, flags, s, n, d, dn);
+    WCHAR in[1024], out[1024];
+    int wn = oMultiByteToWideChar(JP_CP, 0, s, n, in, 1024);
+    if (wn <= 0)
+        return oLCMapStringA(JP_LCID, flags, s, n, d, dn);
+    int on = oLCMapStringW(JP_LCID, flags, in, wn, out, 1024);
+    if (on <= 0)
+        return 0;
+    return oWideCharToMultiByte(JP_CP, 0, out, on, d, dn, NULL, NULL);
+}
+
+void wl_game_japanese_text(const wchar_t *crtDll)
+{
+    HMODULE exe = GetModuleHandleW(NULL);
+    int a = wl_patch_iat(exe, "kernel32.dll", "MultiByteToWideChar", (void *)jp_MultiByteToWideChar, (void **)&oMultiByteToWideChar);
+    int b = wl_patch_iat(exe, "kernel32.dll", "WideCharToMultiByte", (void *)jp_WideCharToMultiByte, (void **)&oWideCharToMultiByte);
+    int c = wl_patch_iat(exe, "kernel32.dll", "LCMapStringA", (void *)jp_LCMapStringA, (void **)&oLCMapStringA);
+    int d = wl_patch_iat(exe, "kernel32.dll", "LCMapStringW", (void *)jp_LCMapStringW, (void **)&oLCMapStringW);
+    if (!oMultiByteToWideChar)
+        oMultiByteToWideChar = MultiByteToWideChar;
+    if (!oWideCharToMultiByte)
+        oWideCharToMultiByte = WideCharToMultiByte;
+    if (!oLCMapStringW)
+        oLCMapStringW = LCMapStringW;
+    if (!oLCMapStringA)
+        oLCMapStringA = LCMapStringA;
+    // The C runtime's locale (mbstowcs, _ismbblead): Japanese
+    int crt = 0;
+    HMODULE msvcr = GetModuleHandleW(crtDll);
+    if (msvcr)
+    {
+        typedef char *(__cdecl * SetLocale)(int, const char *);
+        typedef int(__cdecl * SetMbcp)(int);
+        SetLocale setlocale_ = (SetLocale)GetProcAddress(msvcr, "setlocale");
+        SetMbcp setmbcp = (SetMbcp)GetProcAddress(msvcr, "_setmbcp");
+        if (setlocale_)
+            crt = setlocale_(0 /* LC_ALL */, "Japanese_Japan.932") != NULL;
+        if (setmbcp)
+            setmbcp(JP_CP);
+    }
+    wl_log("game: the game's text in Shift-JIS (code page 932): MultiByteToWideChar %d, WideCharToMultiByte %d, LCMapStringA %d, "
+           "LCMapStringW %d, %S locale %d",
+           a, b, c, d, crtDll, crt);
 }
 
 // ------------------------------------------------------------------------------

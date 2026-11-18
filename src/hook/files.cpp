@@ -1992,6 +1992,15 @@ static BOOL WINAPI hSetCurrentDirectoryA(LPCSTR path)
     return oSetCurrentDirectoryA(wl_busy() ? path : redir(path, rbuf, sizeof rbuf));
 }
 
+// dbghelp makes the folders itself, past the hooks above (Initial D 8's billing, its
+// C:\Documents and Settings\AppUser\temp\)
+static BOOL(WINAPI *oMakeSureDirectoryPathExists)(PCSTR);
+static BOOL WINAPI hMakeSureDirectoryPathExists(PCSTR path)
+{
+    char rbuf[MAX_PATH * 2];
+    return oMakeSureDirectoryPathExists(wl_busy() ? path : redir(path, rbuf, sizeof rbuf));
+}
+
 static WlHook g_hooks[] = {
     WL_HOOK(L"kernel32.dll", DeleteFileA),
     WL_HOOK(L"kernel32.dll", DeleteFileW),
@@ -2024,6 +2033,7 @@ static WlHook g_hooks[] = {
     WL_HOOK(L"kernel32.dll", CreateDirectoryA),
     WL_HOOK(L"kernel32.dll", CreateDirectoryW),
     WL_HOOK(L"shell32.dll", SHCreateDirectoryExW),
+    WL_HOOK(L"dbghelp.dll", MakeSureDirectoryPathExists),
     WL_HOOK(L"kernel32.dll", GetPrivateProfileStringA),
     WL_HOOK(L"kernel32.dll", GetPrivateProfileStringW),
     WL_HOOK(L"kernel32.dll", GetPrivateProfileIntA),

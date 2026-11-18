@@ -1,4 +1,4 @@
-// windowsloader - runs Windows arcade games with emulated cabinet hardware
+﻿// windowsloader - runs Windows arcade games with emulated cabinet hardware
 // Copyright (C) 2026 Benjamin Maurin - njz3
 // License: GNU General Public License version 3 (GPL v3)
 //
@@ -55,8 +55,8 @@ struct RingGame
     const wchar_t *table;      // the keychip's answers, from the game's folder
     const char *platform;      // "AAL" RingEdge, "AAM" RingWide
     const char *maker, *board; // the PC's, as the BIOS gives them
-    WORD driverVersion;        // of the drivers' interface: 1 (RingWide's amLib, Initial D 6's and Sega Racing Classic's
-                               // amSramInit, amEepromInit, amDipswInit: the low word, 0x100 refused), 0x100 (Initial D 7 and 8, unchecked)
+    WORD driverVersion;        // of the drivers' interface (not the SMBus's, always 1): 1 (RingWide's amLib, Initial D 6's and
+                               // Sega Racing Classic's amSramInit: the low word, 0x100 refused), 0x100 (Initial D 7 and 8, unchecked)
     const char *jvsPort, *jvsPort2; // K.O. Drive: the game on \\.\mxjvs, its TestMode.exe on COM4
     WlInput *inputs;
     int inputCount;
@@ -73,10 +73,16 @@ static wchar_t g_dir[MAX_PATH];
 static char g_linkAddress[40]; // linked, query_ip_address's answer: "ip_address=192.168.75.2"
 
 // ------------------------------------------------------------------------------
-// SRAM: 512 KB kept in a file beside the game (in the write folder when there is one)
+// SRAM kept in a file beside the game (in the write folder when there is one).
+// 512 KB is the size segatools reports. Initial D 8's compiled backup map puts
+// amUserDataRecord_Backup at 0xA0000 and 0xA0200 (0x200 bytes each, descriptor
+// at VA 0x125AE08). A 512 KB device makes amSramWrite reject that range (-10)
+// and issuing a guest license fails as error 5102, so that game gets 1 MB.
 // ------------------------------------------------------------------------------
 
 #define SRAM_SIZE 0x80000
+
+static DWORD g_sramSize = SRAM_SIZE;
 
 static HANDLE g_sramFile = INVALID_HANDLE_VALUE;
 
@@ -92,10 +98,10 @@ static HANDLE sram_file(void)
         if (g_sramFile != INVALID_HANDLE_VALUE)
         {
             LARGE_INTEGER size;
-            if (GetFileSizeEx(g_sramFile, &size) && size.QuadPart < SRAM_SIZE)
+            if (GetFileSizeEx(g_sramFile, &size) && size.QuadPart < g_sramSize)
             {
                 LARGE_INTEGER end;
-                end.QuadPart = SRAM_SIZE;
+                end.QuadPart = g_sramSize;
                 SetFilePointerEx(g_sramFile, end, NULL, FILE_BEGIN);
                 SetEndOfFile(g_sramFile);
             }
@@ -108,13 +114,13 @@ static HANDLE sram_file(void)
 static BOOL sram_io(void *buffer, DWORD size, DWORD *done, LONGLONG offset, int write)
 {
     HANDLE f = sram_file();
-    if (f == INVALID_HANDLE_VALUE || offset >= SRAM_SIZE)
+    if (f == INVALID_HANDLE_VALUE || offset >= g_sramSize)
     {
         *done = 0;
         return f != INVALID_HANDLE_VALUE;
     }
-    if (offset + size > SRAM_SIZE)
-        size = (DWORD)(SRAM_SIZE - offset);
+    if (offset + size > g_sramSize)
+        size = (DWORD)(g_sramSize - offset);
     OVERLAPPED ov;
     memset(&ov, 0, sizeof ov);
     ov.Offset = (DWORD)offset;
@@ -163,7 +169,7 @@ static BOOL sram_ioctl(DWORD code, const void *in, DWORD inSize, void *out, DWOR
     {
         DISK_GEOMETRY *g = (DISK_GEOMETRY *)out;
         memset(g, 0, sizeof *g);
-        g->Cylinders.QuadPart = SRAM_SIZE / 4;
+        g->Cylinders.QuadPart = g_sramSize / 4;
         g->TracksPerCylinder = 1;
         g->SectorsPerTrack = 1;
         g->BytesPerSector = 4;
@@ -359,7 +365,9 @@ static BOOL smbus_ioctl(DWORD code, const void *in, DWORD inSize, void *out, DWO
 {
     if (code == MXSMBUS_IOCTL_GET_VERSION && outSize >= 4)
     {
-        *(DWORD *)out = g_game->driverVersion;
+        // 1 on every board: Initial D 8's amEepromInit (+0x97e695) and amDipsw (+0x965fa4) refuse
+        // another low word, the 0x100 of its other drivers too ("Unknown SMBUS Driver Protocol")
+        *(DWORD *)out = 1;
         *returned = 4;
         return TRUE;
     }
@@ -601,14 +609,45 @@ static WlInput g_lgsInputs[LGS_COUNT] = {
 static const int g_lgsSwitches[][2] = {{IN_SERVICE, 14}, {LGS_COURSE1, 7}, {LGS_COURSE2, 6}, {LGS_COURSE3, 5}, {LGS_COURSE4, 4},
                                        {LGS_VIEW, 0},    {LGS_WIPER, 1},   {LGS_HORN, 2},    {LGS_FIREWORK, 3}};
 
+// Test, held 2.5 s at least on Initial D 7 and 8: their test menus take a press only seen across
+// their slow polls (a 0.4 s press is lost, 1.5 s works one time in two, 2.5 s always)
+static int held_at_least(int input, DWORD ms, DWORD *since)
+{
+    int p = wl_input_get(&g_game->inputs[input]);
+    if (strcmp(g_game->name, "initiald6") && strcmp(g_game->name, "initiald7") && strcmp(g_game->name, "initiald8"))
+        return p;
+    DWORD now = GetTickCount();
+    if (p)
+    {
+        if (!*since)
+            *since = now | 1;
+        return 1;
+    }
+    if (*since && now - *since < ms)
+        return 1;
+    *since = 0;
+    return 0;
+}
+
+static int test_pressed(void)
+{
+    static DWORD since;
+    return held_at_least(IN_TEST, 2500, &since);
+}
+
+
+
 static unsigned char pca9535_input(int port)
 {
     if (port == 0)
         return 0xFF;
     unsigned char v = 0xFF;
-    if (wl_input_get(&g_game->inputs[IN_TEST]))
+    if (test_pressed())
         v &= ~0x04;
-    if (wl_input_get(&g_game->inputs[IN_SERVICE]))
+    // Initial D 7 and 8's test menus count Service from the JVS board and from this button each, this
+    // one read seldom: a press moved the cursor once or twice. The JVS board's alone there.
+    if (wl_input_get(&g_game->inputs[IN_SERVICE]) && strcmp(g_game->name, "initiald6") && strcmp(g_game->name, "initiald7") &&
+        strcmp(g_game->name, "initiald8"))
         v &= ~0x08;
     return v;
 }
@@ -849,7 +888,7 @@ static void jvs_state(WlJvsState *s)
         coins++;
     coinWas = coin;
 
-    s->system = wl_input_get(&in[IN_TEST]) ? 0x80 : 0;
+    s->system = test_pressed() ? 0x80 : 0;
     for (int i = 0; i < g_game->switchCount; i++)
         if (wl_input_get(&in[g_game->switches[i][0]]))
             s->player[0] |= (unsigned short)(1u << g_game->switches[i][1]);
@@ -900,7 +939,30 @@ static const struct
     {"keychip.appboot.systemflag", "0", ""},
     {"keychip.appboot.networkaddr", "192.168.1.0", ""},
     {"keychip.billing.keyid", "A72E-01A12345678", ""},
+    // BillingTdRestoreNb accepts *pResult 2 or 3 as success (0/1 keep it busy or fail).
+    {"keychip.tracedata.restore", "2", ""},
     {"keychip.version", "0104", ""},
+};
+
+// ArcServer's billing public key as SubjectPublicKeyInfo. SamaSignVerify base64s
+// these bytes between -----BEGIN/END PUBLIC KEY-----, which is SPKI, not PKCS#1.
+// The PCP property bag is only 256 bytes, so the key is written by
+// BillingGetSignaturePubKey (+0x9e5e60) instead of keychip.billing.signaturepubkey.
+static const unsigned char g_billingPubKey[] = {
+    0x30, 0x81, 0x9F, 0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7,
+    0x0D, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x81, 0x8D, 0x00, 0x30, 0x81,
+    0x89, 0x02, 0x81, 0x81, 0x00, 0xC2, 0xF6, 0x18, 0xF5, 0x2E, 0xCE, 0xFD,
+    0x8D, 0xE1, 0xB6, 0x02, 0xC6, 0xD7, 0x39, 0x6D, 0x94, 0xB3, 0xA2, 0x51,
+    0xC5, 0x59, 0xD0, 0x94, 0x6C, 0xFF, 0xB0, 0x86, 0x3A, 0xF7, 0x2B, 0xDF,
+    0x05, 0x38, 0xB9, 0xD8, 0x7A, 0x88, 0xBB, 0x9A, 0xD5, 0x12, 0x51, 0x46,
+    0x0E, 0x5B, 0xCC, 0x08, 0xAB, 0x2E, 0x96, 0x33, 0x77, 0x38, 0x73, 0x40,
+    0x69, 0xEC, 0x57, 0x10, 0x2E, 0x76, 0x74, 0xCD, 0x63, 0x26, 0xD5, 0x37,
+    0xCB, 0x18, 0x76, 0x73, 0x66, 0x69, 0x39, 0x9F, 0xB2, 0x2F, 0xE8, 0x70,
+    0xCF, 0xAF, 0x77, 0xA1, 0x0E, 0x06, 0xD6, 0x2E, 0x73, 0xA9, 0x46, 0xB5,
+    0x6A, 0x64, 0x3C, 0x69, 0x00, 0x60, 0xF6, 0xBD, 0x06, 0xF8, 0xA7, 0x60,
+    0xD6, 0xE0, 0x8D, 0xB1, 0x19, 0x4A, 0xA7, 0xA8, 0x36, 0xBE, 0xF8, 0x2F,
+    0x1D, 0x1F, 0xFD, 0x25, 0x5E, 0xA1, 0x3A, 0x72, 0xAC, 0x06, 0x5C, 0xD1,
+    0xAD, 0x02, 0x03, 0x01, 0x00, 0x01,
 };
 
 // keychip.ds.compute=<challenge, 7 bytes in hex>&page=<0-3>: the keychip's DS28CN01 signs the
@@ -908,14 +970,32 @@ static const struct
 // (Initial D: SBUU_Table.dat, +0x7f01a7; K.O. Drive's is missing from its copies, TeknoParrot's
 // included): 87-byte records, the challenge then its four 20-byte answers, one per
 // page, each answer's bytes shuffled in the file (the order below, found by comparing the record
-// in the game's memory with the file's). The answer is taken from there. One time in ten the game
-// sends a random challenge it does not check: any answer does.
+// in the game's memory with the file's). The answer is taken from there. One time in ten amLib
+// would send a random challenge instead (table_challenges_only removes that draw).
+// amLib takes each record, at random, from the file or from a copy of a table in the game's own
+// image (find_image_table): Initial D 8's redumped executable carries another cabinet's table there,
+// none of its records in SBZZ_Table.dat. A challenge not in the file is looked for in that copy.
 static unsigned char *g_dsTable;
 static DWORD g_dsSize;
+static const unsigned char *g_imageTable; // the game's copy, as long as the file's
 
 #define DS_RECORD 87
+#define TABLE_SIZE (10000 * DS_RECORD + 10000 * 32)
 
 static const unsigned char g_dsOrder[20] = {15, 5, 13, 14, 10, 1, 2, 11, 16, 7, 4, 18, 12, 6, 3, 0, 17, 8, 19, 9};
+
+static int ds_find(const unsigned char *table, DWORD tableSize, const unsigned char *c, int page, char *answer, size_t size)
+{
+    for (DWORD i = 0; table && i + DS_RECORD <= tableSize && i < 10000 * DS_RECORD; i += DS_RECORD)
+        if (!memcmp(table + i, c, 7))
+        {
+            size_t n = 0;
+            for (int k = 0; k < 20 && n + 3 < size; k++)
+                n += snprintf(answer + n, size - n, "%02X", table[i + 7 + page * 20 + g_dsOrder[k]]);
+            return 1;
+        }
+    return 0;
+}
 
 static int ds_compute(const char *challenge, int page, char *answer, size_t size)
 {
@@ -948,14 +1028,13 @@ static int ds_compute(const char *challenge, int page, char *answer, size_t size
     }
     if (page < 0 || page > 3)
         page = 0;
-    for (DWORD i = 0; g_dsTable && i + DS_RECORD <= g_dsSize && i < 10000 * DS_RECORD; i += DS_RECORD)
-        if (!memcmp(g_dsTable + i, c, 7))
-        {
-            size_t n = 0;
-            for (int k = 0; k < 20 && n + 3 < size; k++)
-                n += snprintf(answer + n, size - n, "%02X", g_dsTable[i + 7 + page * 20 + g_dsOrder[k]]);
-            return 1;
-        }
+    if (ds_find(g_dsTable, g_dsSize, c, page, answer, size))
+        return 1;
+    if (ds_find(g_imageTable, TABLE_SIZE, c, page, answer, size))
+    {
+        wl_log("keychip: challenge %s from the game's own copy of the table", challenge);
+        return 1;
+    }
     return 0;
 }
 
@@ -966,10 +1045,23 @@ static int ds_compute(const char *challenge, int page, char *answer, size_t size
 
 static const unsigned char g_ssdOrder[16] = {6, 8, 4, 12, 7, 13, 1, 10, 2, 3, 11, 14, 15, 0, 5, 9};
 
+static int ssd_find(const unsigned char *table, DWORD tableSize, const unsigned char *c, char *answer, size_t size)
+{
+    for (DWORD i = SSD_START; table && i + SSD_RECORD <= tableSize; i += SSD_RECORD)
+        if (!memcmp(table + i, c, 16))
+        {
+            size_t n = 0;
+            for (int k = 0; k < 16 && n + 3 < size; k++)
+                n += snprintf(answer + n, size - n, "%02X", table[i + 16 + g_ssdOrder[k]]);
+            return 1;
+        }
+    return 0;
+}
+
 static int ssd_proof(const char *challenge, char *answer, size_t size)
 {
     unsigned char c[16];
-    if (strlen(challenge) != 32 || !g_dsTable)
+    if (strlen(challenge) != 32)
         return 0;
     for (int i = 0; i < 16; i++)
     {
@@ -978,14 +1070,13 @@ static int ssd_proof(const char *challenge, char *answer, size_t size)
             return 0;
         c[i] = (unsigned char)v;
     }
-    for (DWORD i = SSD_START; i + SSD_RECORD <= g_dsSize; i += SSD_RECORD)
-        if (!memcmp(g_dsTable + i, c, 16))
-        {
-            size_t n = 0;
-            for (int k = 0; k < 16 && n + 3 < size; k++)
-                n += snprintf(answer + n, size - n, "%02X", g_dsTable[i + 16 + g_ssdOrder[k]]);
-            return 1;
-        }
+    if (ssd_find(g_dsTable, g_dsSize, c, answer, size))
+        return 1;
+    if (ssd_find(g_imageTable, TABLE_SIZE, c, answer, size))
+    {
+        wl_log("keychip: proof %s from the game's own copy of the table", challenge);
+        return 1;
+    }
     return 0;
 }
 
@@ -1013,6 +1104,64 @@ static void made_up_answer(const char *challenge, int bytes, char *answer, size_
     }
 }
 
+// mxmaster.foreground.next=<program>: the game asks the system for the next program and quits
+// (Initial D 8: 3 = its test mode, sent when Test is pressed; 1 = the game). On a cabinet mxmaster
+// starts it; here a hidden helper waits for this process to end and runs the launcher again on the
+// same game and log, leaving testmode.next for the test mode (read by id8_system_init).
+static int g_inTestMode; // this run is the game's test mode (testmode.next or -t)
+
+static void relaunch_after_exit(int program)
+{
+    // The test mode's EXIT asks for 3 as well: on a cabinet that is the system's test menu, the
+    // game's test mode one of its entries, and its own EXIT starts the game. No system menu here:
+    // from the test mode, the game.
+    if (program == 3 && g_inTestMode)
+        program = 1;
+    static LONG once;
+    if (InterlockedExchange(&once, 1))
+        return;
+    wchar_t game[MAX_PATH], dll[MAX_PATH], log[MAX_PATH] = L"", cmd[4 * MAX_PATH];
+    GetModuleFileNameW(NULL, game, MAX_PATH);
+    HMODULE self = NULL;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCWSTR)(void *)relaunch_after_exit, &self);
+    GetModuleFileNameW(self, dll, MAX_PATH);
+    wchar_t *slash = wcsrchr(dll, L'\\');
+    if (!slash)
+        return;
+    wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - dll), L"windowsloader.exe");
+    GetEnvironmentVariableW(L"WINDOWSLOADER_LOG", log, MAX_PATH);
+    if (program == 3)
+    {
+        wchar_t marker[MAX_PATH];
+        swprintf(marker, MAX_PATH, L"%stestmode.next", g_dir);
+        HANDLE f = CreateFileW(marker, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE)
+            CloseHandle(f);
+    }
+    // Start-Process gets each argument quoted ('\"path\"'): the game's folder has spaces and brackets
+    wchar_t args[2 * MAX_PATH + 64] = L"";
+    if (log[0])
+        swprintf(args, sizeof args / sizeof args[0], L"'--log','\\\"%s\\\"',", log);
+    swprintf(cmd, sizeof cmd / sizeof cmd[0],
+             L"powershell.exe -NoProfile -WindowStyle Hidden -Command \"Wait-Process -Id %lu -ErrorAction SilentlyContinue; "
+             L"Start-Sleep -Seconds 2; Start-Process -FilePath '%s' -ArgumentList %s'\\\"%s\\\"'\"",
+             GetCurrentProcessId(), dll, args, game);
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi;
+    // out of the launcher's job, which kills the game's children when the game quits
+    if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB, NULL, NULL, &si, &pi) ||
+        CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+    {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        wl_log("ringedge: next program %d: the game is started again once it quits%s", program,
+               program == 3 ? ", in its test mode" : "");
+    }
+    else
+        wl_log("ringedge: next program %d: the game could not be started again (error %lu)", program, GetLastError());
+}
+
 static int pcp_answer(const char *request, char *response, size_t size)
 {
     char command[128];
@@ -1023,13 +1172,16 @@ static int pcp_answer(const char *request, char *response, size_t size)
     command[n] = 0;
     char value[256];
     wl_pcp_value(request, command, value, sizeof value);
+    if (!strcmp(command, "mxmaster.foreground.next") && value[0] >= '0' && value[0] <= '9' &&
+        (!strcmp(g_game->name, "initiald8") || !strcmp(g_game->name, "initiald7") || !strcmp(g_game->name, "initiald6")))
+        relaunch_after_exit(atoi(value));
     if (!strcmp(command, "keychip.ds.compute"))
     {
         char answer[64], page[8];
         wl_pcp_value(request, "page", page, sizeof page);
         if (!ds_compute(value, atoi(page), answer, sizeof answer))
         {
-            wl_log("keychip: challenge %s not in %S (a random one, not checked)", value, g_game->table);
+            wl_log("keychip: challenge %s neither in %S nor in the game's copy: the game may stop on error 0949", value, g_game->table);
             made_up_answer(value, 20, answer, sizeof answer);
         }
         snprintf(response, size, "%s=%s", command, answer);
@@ -1040,7 +1192,7 @@ static int pcp_answer(const char *request, char *response, size_t size)
         char answer[64];
         if (!ssd_proof(value, answer, sizeof answer))
         {
-            wl_log("keychip: proof %s not in %S (a random one, not checked)", value, g_game->table);
+            wl_log("keychip: proof %s neither in %S nor in the game's copy: the game may stop on error 0949", value, g_game->table);
             made_up_answer(value, 16, answer, sizeof answer);
         }
         snprintf(response, size, "%s=%s", command, answer);
@@ -1057,8 +1209,8 @@ static int pcp_answer(const char *request, char *response, size_t size)
             {"query_nic_status", "status=1"}, // no link (Initial D: "Network error 8301", then offline)
             {"query_ip_address", "ip_address=192.168.1.4"},
             {"query_subnetmask", "subnetmask=255.255.255.0"},
-            {"query_gateway", "gateway=192.168.1.254"},
-            {"query_primary_dns", "primary_dns=192.168.1.254"},
+            {"query_gateway", "gateway=192.168.1.1"},
+            {"query_primary_dns", "primary_dns=192.168.1.1"},
             {"query_secondary_dns", "secondary_dns=0.0.0.0"},
             {"query_mac_address", "mac_address=00:D0:F1:01:02:03"},
             // gcatcher, the update server's client: nothing to fetch (+0x7eb060)
@@ -1095,6 +1247,46 @@ static int pcp_answer(const char *request, char *response, size_t size)
     if (!strcmp(command, "keychip.appboot.gameid") || !strcmp(command, "keychip.appboot.platformid"))
     {
         snprintf(response, size, "%s=%s", command, command[16] == 'g' ? g_game->gameid : g_game->platform);
+        return 1;
+    }
+    // SET restore=1 must not be echoed as 1 (amDongle keeps +0x3c busy). 2/3 = TdRestore success.
+    if (!strcmp(command, "keychip.tracedata.restore"))
+    {
+        snprintf(response, size, "%s=2", command);
+        return 1;
+    }
+    // amDongleBillingGet* reads exactly 8 hex digits (big-endian). A short decimal
+    // ("1024", "0") is completed with the 0xD0 fill of the receive buffer, so the
+    // billing POST reports playcnt 0xD0D0D0D0 and playlimit 0x1024D0D0.
+    // amDongleBillingUpdate* (opcode bit 0x80) then dials the "port" field of the
+    // answer and writes the counter there. With no port it dials 40107, which is
+    // not served, and ARStepComplete dies on PCP Connect Time Out (error 949).
+    // 40108 is already a PCP listener and ID8 does not use it for text.
+    static char billPlaylimit[16] = "00000400"; // 1024
+    // High word bit 0 is the billing type. This cabinet's allowed-mode mask is
+    // 0x02, which accepts type 0 only. Type 1 finishes the report and then fails
+    // ALL.Net error 8113 (MODE).
+    static char billNearfull[16] = "00000200";
+    static char billPlaycount[16] = "00000000";
+    char *slot = NULL;
+    if (!strcmp(command, "keychip.billing.playlimit"))
+        slot = billPlaylimit;
+    else if (!strcmp(command, "keychip.billing.nearfull"))
+        slot = billNearfull;
+    else if (!strcmp(command, "keychip.billing.playcount"))
+        slot = billPlaycount;
+    if (slot)
+    {
+        if (strcmp(value, "?"))
+        {
+            // Kept as the 8 hex digits the reads expect: Initial D 8 counts a play with
+            // "playcount=1", and the bare "1" echoed back read as 0xD098BD04 plays, so
+            // ALPB_PLAY_COUNT_MANAGER took the limit as reached and went offline (AR_WAIT_OFFLINE)
+            snprintf(slot, sizeof billPlaylimit, "%08lX", strtoul(value, NULL, 16));
+            snprintf(response, size, "%s=%s&port=40108", command, slot);
+        }
+        else
+            snprintf(response, size, "%s=%s", command, slot);
         return 1;
     }
     for (int i = 0; i < (int)(sizeof g_answers / sizeof g_answers[0]); i++)
@@ -1170,11 +1362,1128 @@ static void use_toolmode(void)
     wl_log("keychip: no table, and the game's reference to it not found: it will stop on error 0949");
 }
 
+// ------------------------------------------------------------------------------
+// amLib's keychip check (Initial D 8: +0x96c0ef and +0x96c171) draws its challenge one time in
+// ten at random (rand % 10 == 0, from the time and the performance counter), the others from the
+// table. The table's challenges pass; after a random one, though the answer itself is not compared,
+// Initial D 8 stops on error 0949 "Keychip Not Found" (or crashes building that screen). Both
+// draws, the DS28CN01's (keychip.ds.compute) and the SSD's (keychip.ssd.proof), made to always take
+// the table: their "jne" past the random fill becomes a "jmp".
+// ------------------------------------------------------------------------------
+
+static void table_challenges_only(void)
+{
+    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    unsigned char *end = base + nt->OptionalHeader.SizeOfImage;
+    // xor edx, edx; mov ecx, 10; div ecx; test edx, edx; jne <table>; mov edx, [amLib's state]
+    static const unsigned char draw[] = {0x33, 0xD2, 0xB9, 0x0A, 0x00, 0x00, 0x00, 0xF7, 0xF1, 0x85, 0xD2, 0x75};
+    int done = 0;
+    for (unsigned char *at = base; (at = image_find(at, end - sizeof draw - 3, draw, sizeof draw)) != NULL; at++)
+    {
+        unsigned char *jne = at + sizeof draw - 1;
+        static const unsigned char jneOp = 0x75, jmpOp = 0xEB;
+        if (at[-5] == 0xE8 && jne[2] == 0x8B && jne[3] == 0x15)
+            done += wl_patch_code(jne, &jneOp, &jmpOp, 1, "the keychip's challenge always from its table, never a random one");
+    }
+    if (!done)
+        wl_log("keychip: amLib's random challenge not found: one start in ten may stop on error 0949");
+}
+
+// amLib's copy of the table in the game's image: the SSD records' loader (Initial D 8: +0x967346)
+// adds the start of that part, 10000 * 87, then takes the record from that copy at
+// lea edx, [edi + <copy>]
+static void find_image_table(void)
+{
+    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    unsigned char *end = base + nt->OptionalHeader.SizeOfImage;
+    static const unsigned char addSsd[] = {0x81, 0xC1, 0x70, 0x46, 0x0D, 0x00}; // add ecx, 870000
+    unsigned char *at = image_find(base, end, addSsd, sizeof addSsd);
+    for (unsigned char *p = at; p && p < at + 64 && p + 6 <= end; p++)
+        if (p[0] == 0x8D && p[1] == 0x97)
+        {
+            DWORD va;
+            memcpy(&va, p + 2, 4);
+            unsigned char *copy = (unsigned char *)(ULONG_PTR)va;
+            if (copy >= base && copy + TABLE_SIZE <= end)
+            {
+                g_imageTable = copy;
+                wl_log("keychip: the game's own copy of the table at +0x%x", (unsigned)(copy - base));
+            }
+            return;
+        }
+}
+
+// Initial D 7 and 8 share amLib, ALL.Net's auth library and alpb (the same code, other addresses):
+// each game's addresses (RVAs) of what the hooks below take. Initial D 7's found from Initial D 8's
+// by their code (the first instructions, absolute addresses masked) and the globals they use.
+struct IdAddrs
+{
+    const char *tag; // the log's prefix
+    DWORD nearRead, dongle, nearCheck, playCheck, pubkey, cacert, getTrace, putTrace, putDone;
+    DWORD sysInit, skipRestore, battery, lanStatus, lanResult, nicIp, nicGw, nicDns;
+    DWORD authDispatch, authClient, offlineCause, setHostIp, udbQueue, udbWrap, initNetConfig;
+    DWORD shutFirst, shutLoop;
+    DWORD authRoot, cfgRoot, reports, gate, nearCb, dongleCb, flags, cd8, http, mgr, mode;
+    DWORD printfAt, netLog;
+    unsigned char ready, ready2; // the network object's "store network up" flag, and ID8's second one (0: none)
+};
+static const IdAddrs g_id8Addrs = {"initiald8", 0x9e5d30, 0x9e5dc0, 0x9e9510, 0x9e9480, 0x9e5e60, 0x9e5f00, 0x9ec730, 0x9e5480,
+                                   0x9e50a0, 0x2a5990, 0x9ea350, 0x9e9eb0, 0x9569d0, 0x956a30, 0x961030, 0x961090, 0x9610f0,
+                                   0x956660, 0x95a450, 0x9d40e0, 0x9d3d90, 0x29ad70, 0x29afb0, 0x4f9960, 0x3a57f0, 0x3a590b,
+                                   0x170d874, 0x170d870, 0x172E2B0, 0x172DD34, 0x172d730, 0x172d734, 0xfa8ce8, 0xfa8cd8,
+                                   0x180c268, 0xfa730c, 0xF97CD4, 0x7850, 0x67ba40, 0x15, 0x10};
+static const IdAddrs g_id7Addrs = {"initiald7", 0x8ca6c0, 0x8ca750, 0x8cdea0, 0x8cde10, 0x8ca7f0, 0x8ca890, 0x8d10c0, 0x8c9e10,
+                                   0x8c9a30, 0x27cd50, 0x8cece0, 0x8ce840, 0x86cdf0, 0x86ce50, 0x81f140, 0x81f1a0, 0x81f200,
+                                   0x86ca80, 0x870870, 0x8b8a70, 0x8b8720, 0x272d60, 0x272fa0, 0, 0x35a350, 0x35a46b,
+                                   0x14653ac, 0x14653a8, 0x146b3c0, 0x146ae44, 0x146a840, 0x146a844, 0xcf2a28, 0xcf2a18,
+                                   0x1549388, 0, 0, 0x7630, 0x5d95e0, 0x14, 0};
+// Initial D 6: an older ALL.Net auth library (no auth dispatcher or HTTP client init of the same
+// code): those hooks left out (0); its CheckBattery found by its caller (+0x847BDC)
+static const IdAddrs g_id6Addrs = {"initiald6", 0x8403e0, 0x840470, 0x843b50, 0x843ac0, 0x840510, 0x8405b0, 0x846ca0, 0x83fb30,
+                                   0x83f750, 0x264340, 0x844930, 0x8444f0, 0x82d620, 0x82d680, 0x7e83f0, 0x7e8450, 0x7e84b0,
+                                   0, 0, 0, 0, 0x25a4a0, 0x25a6e0, 0, 0x33c250, 0x33c36b,
+                                   0, 0, 0, 0, 0x13e9fa0, 0x13e9fa4, 0xc6cb64, 0xc6cb54,
+                                   0, 0, 0, 0x75e0, 0x5a8030, 0x14, 0};
+static const IdAddrs *A = &g_id8Addrs;
+
+// Initial D 8's alpb asks the keychip for the billing RSA public key (keychip.billing.signaturepubkey).
+// amLib's answer bag is only 256 bytes, so the hex of a 1024-bit key never fits; the request then fails
+// with -5 / ALL.Net error 949. The key is written straight into the buffer BillingGetSignaturePubKey
+// (+0x9e5e60) would have filled from that answer.
+typedef int(__fastcall *Id8BillingPubKey)(void *self, void *edx, void *buf, int *size);
+static Id8BillingPubKey oId8BillingPubKey;
+static int __fastcall id8_billing_pubkey(void *self, void *edx, void *buf, int *size)
+{
+    (void)self;
+    (void)edx;
+    if (buf)
+        memcpy(buf, g_billingPubKey, sizeof g_billingPubKey);
+    if (size)
+        *size = (int)sizeof g_billingPubKey;
+    return 0; // done at once: the poll then sees an idle net and SAMA init continues
+}
+
+// CreateCacert (+0xde26e0) writes this buffer through a base64 BIO between
+// -----BEGIN/END CERTIFICATE-----. The bytes are the DummyCA DER (fits the
+// 1024-byte keychip buffer at +0x5e8). PEM text is encoded a second time and
+// X509_STORE_load_locations fails, which ARStepConnect reports as -16.
+static const unsigned char g_billingCaDer[] = {
+    0x30,0x82,0x03,0x3b,0x30,0x82,0x02,0x23,0xa0,0x03,0x02,0x01,0x02,0x02,0x14,0x74,
+    0xfc,0xcb,0x93,0xc2,0xca,0x2f,0x1a,0x18,0xfe,0x87,0x29,0x21,0x69,0xe8,0x29,0xd1,
+    0x70,0xbe,0x34,0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x05,
+    0x05,0x00,0x30,0x25,0x31,0x10,0x30,0x0e,0x06,0x03,0x55,0x04,0x03,0x0c,0x07,0x44,
+    0x75,0x6d,0x6d,0x79,0x43,0x41,0x31,0x11,0x30,0x0f,0x06,0x03,0x55,0x04,0x0a,0x0c,
+    0x08,0x44,0x75,0x6d,0x6d,0x79,0x50,0x4b,0x49,0x30,0x1e,0x17,0x0d,0x31,0x30,0x30,
+    0x31,0x30,0x31,0x30,0x30,0x30,0x30,0x30,0x30,0x5a,0x17,0x0d,0x33,0x37,0x31,0x32,
+    0x33,0x31,0x32,0x33,0x35,0x39,0x35,0x39,0x5a,0x30,0x25,0x31,0x10,0x30,0x0e,0x06,
+    0x03,0x55,0x04,0x03,0x0c,0x07,0x44,0x75,0x6d,0x6d,0x79,0x43,0x41,0x31,0x11,0x30,
+    0x0f,0x06,0x03,0x55,0x04,0x0a,0x0c,0x08,0x44,0x75,0x6d,0x6d,0x79,0x50,0x4b,0x49,
+    0x30,0x82,0x01,0x22,0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,
+    0x01,0x05,0x00,0x03,0x82,0x01,0x0f,0x00,0x30,0x82,0x01,0x0a,0x02,0x82,0x01,0x01,
+    0x00,0xd5,0xb3,0xf1,0xf1,0x2b,0x3d,0xae,0xb3,0x49,0x93,0x56,0xbd,0x9a,0x11,0xf0,
+    0x3c,0x2a,0x8e,0x91,0xe9,0x02,0x5f,0x5c,0xf9,0x76,0xa4,0xaf,0x55,0x3c,0x02,0x0d,
+    0x34,0x77,0xa1,0x89,0xeb,0xdb,0xd0,0x68,0x73,0xcf,0x1f,0x28,0x0e,0xb8,0x5e,0x08,
+    0xf0,0x22,0xb5,0x70,0x15,0xf4,0xab,0xd7,0x77,0x2b,0x78,0x97,0xe5,0x01,0xb3,0x38,
+    0xdc,0xc0,0x3a,0xe9,0xcb,0xc3,0x62,0x93,0xa1,0xcc,0x3e,0xd7,0x47,0x70,0x44,0x64,
+    0x11,0x7f,0x4e,0x1f,0xe3,0x77,0xc3,0x91,0x6b,0xda,0xda,0x59,0x9d,0xa2,0x59,0x17,
+    0x83,0x4b,0x38,0x37,0xfe,0x8f,0xb0,0x02,0xaf,0xbf,0x44,0xf0,0x11,0x6d,0xf0,0x35,
+    0xa9,0x64,0x61,0xe0,0xa7,0x8c,0x36,0x93,0x53,0x33,0xe1,0xaf,0xd8,0x3e,0xa5,0xb5,
+    0xcf,0x8e,0x63,0xf3,0x09,0x90,0xe9,0xe9,0x0a,0x8e,0x2d,0x88,0xdd,0xd2,0x20,0xcc,
+    0xc3,0xe6,0xf6,0x90,0x59,0x11,0x40,0x95,0x52,0x42,0x68,0x4a,0x93,0x74,0x08,0x2c,
+    0x8a,0xb1,0xd4,0x5c,0x66,0x3c,0x60,0x55,0x38,0x03,0xd5,0x18,0x3b,0x93,0x3f,0xd9,
+    0xc7,0x0e,0xdb,0xa7,0x2e,0xcd,0x54,0xe9,0x85,0x37,0xc7,0x72,0xed,0xfa,0x67,0xf6,
+    0xaa,0xbe,0x56,0x86,0x72,0x67,0xbf,0x30,0x80,0xea,0x70,0xc1,0xa6,0xbd,0x14,0x73,
+    0x1f,0x6e,0x3b,0xa2,0x55,0x13,0xe9,0x29,0x04,0xab,0x19,0x68,0x41,0x15,0x9e,0x02,
+    0xf9,0x16,0x71,0x5a,0x5a,0x09,0xc6,0x25,0x1c,0x8b,0xe2,0x6b,0x29,0xf2,0x4c,0xa5,
+    0x93,0xfd,0xcf,0xa1,0x1c,0xf0,0xc2,0xc5,0x91,0x9c,0x3f,0x9a,0x48,0x7d,0x03,0xb6,
+    0x5d,0x02,0x03,0x01,0x00,0x01,0xa3,0x63,0x30,0x61,0x30,0x0f,0x06,0x03,0x55,0x1d,
+    0x13,0x01,0x01,0xff,0x04,0x05,0x30,0x03,0x01,0x01,0xff,0x30,0x0e,0x06,0x03,0x55,
+    0x1d,0x0f,0x01,0x01,0xff,0x04,0x04,0x03,0x02,0x01,0x06,0x30,0x1d,0x06,0x03,0x55,
+    0x1d,0x0e,0x04,0x16,0x04,0x14,0xa4,0x11,0xcb,0xcb,0x4a,0x6c,0x8c,0x5c,0xc7,0xa3,
+    0x7a,0xe6,0x99,0xc8,0x43,0xcc,0x0b,0x33,0xa2,0xa4,0x30,0x1f,0x06,0x03,0x55,0x1d,
+    0x23,0x04,0x18,0x30,0x16,0x80,0x14,0xa4,0x11,0xcb,0xcb,0x4a,0x6c,0x8c,0x5c,0xc7,
+    0xa3,0x7a,0xe6,0x99,0xc8,0x43,0xcc,0x0b,0x33,0xa2,0xa4,0x30,0x0d,0x06,0x09,0x2a,
+    0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x05,0x05,0x00,0x03,0x82,0x01,0x01,0x00,0x1c,
+    0x1d,0x11,0x22,0x07,0xf5,0x5b,0xe9,0xa1,0x2c,0x36,0xa5,0x7b,0x2b,0x60,0xd7,0x49,
+    0x4a,0x10,0x60,0x5e,0x43,0x4f,0xdd,0xc9,0x80,0x37,0x5e,0x70,0x0e,0x85,0x49,0xe4,
+    0xbf,0xa2,0x3b,0x67,0x91,0x95,0xfb,0xc4,0x32,0x83,0x76,0xba,0x44,0xd2,0xc1,0xbb,
+    0x5d,0x4e,0x91,0xc4,0x9e,0x7d,0x72,0xa1,0xbf,0xa7,0x1d,0xe6,0x82,0x77,0xa4,0xbf,
+    0x64,0x5a,0xe0,0x1e,0x73,0x25,0xee,0x23,0x1e,0xf5,0xa9,0x58,0x05,0xc6,0xe1,0x09,
+    0x58,0x12,0x4e,0x68,0x7d,0x7f,0xe9,0x09,0x82,0x00,0x33,0xed,0x14,0xef,0xe5,0xd4,
+    0x9f,0x73,0x35,0x4b,0x95,0xe8,0x5e,0x3d,0x03,0x3b,0x1c,0x8c,0xdd,0xac,0x7d,0x98,
+    0x02,0x21,0x80,0x5f,0xf6,0x8b,0x0d,0x96,0x8c,0x54,0xd1,0x6d,0xbc,0x9e,0x29,0x67,
+    0xf9,0xa0,0x0c,0x7e,0x07,0x05,0x82,0xc4,0x78,0xf2,0x68,0xdd,0x04,0x99,0xc2,0x0c,
+    0xc1,0x8b,0x02,0x9e,0x50,0x21,0x8b,0xa6,0x64,0x1c,0x85,0xc8,0xed,0x12,0xa6,0x4f,
+    0xfc,0x66,0x2a,0xc2,0x71,0x84,0x44,0x3f,0x47,0x91,0x20,0xe0,0x84,0xa7,0x89,0x05,
+    0x52,0xdb,0x5e,0x7d,0x97,0x9c,0x4f,0x36,0xb6,0x06,0x9f,0x60,0xdb,0xc4,0x88,0x3a,
+    0x3b,0x50,0xa3,0xab,0x7c,0xae,0xe8,0x63,0x72,0xdb,0xed,0x36,0xe2,0x27,0x77,0x5b,
+    0x3a,0x7e,0x04,0xba,0x97,0x0f,0xfa,0x22,0x01,0x76,0x52,0xc5,0x1c,0xc0,0x60,0x73,
+    0xe7,0x6c,0x35,0x8d,0x14,0xe5,0x97,0x4b,0x91,0x27,0x87,0xe8,0x68,0xa8,0xb6,0xe3,
+    0x4f,0x86,0xdf,0x1d,0x49,0xc3,0x09,0x4e,0x1e,0xad,0x16,0xb9,0xd5,0x60,0x6c,
+};
+
+typedef int(__fastcall *Id8BillingCaCert)(void *self, void *edx, void *buf, int *size);
+static Id8BillingCaCert oId8BillingCaCert;
+static int __fastcall id8_billing_cacert(void *self, void *edx, void *buf, int *size)
+{
+    (void)self;
+    (void)edx;
+    if (buf)
+        memcpy(buf, g_billingCaDer, sizeof g_billingCaDer);
+    if (size)
+        *size = (int)sizeof g_billingCaDer;
+    return 0;
+}
+
+// GetTraceData (+0xdec730): stdcall(out, out2). Fake keychip has no play-history blob (poll -1 â†’
+// 949). Empty success (*out=0) matches a fresh cabinet â€” the game's own AR schedule / WaitStart
+// path must advance; we do not force AR steps.
+typedef int(__stdcall *Id8GetTraceData)(int *out, int *out2);
+static Id8GetTraceData oId8GetTraceData;
+static int __stdcall id8_get_trace_data(int *out, int *out2)
+{
+    if (out)
+        *out = 0;
+    if (out2)
+        *out2 = 0;
+    return 0;
+}
+
+// BillingPutTraceDataNb (+0x9e5480) + done poll (+0x9e50a0): PCP keychip never completes amDongle
+// put (TraceLog retries forever). Hardware stub only â€” return success/done so the real AR SM runs.
+typedef int(__fastcall *Id8PutTraceData)(void *self, void *edx, void *trace);
+static Id8PutTraceData oId8PutTraceData;
+static int __fastcall id8_put_trace_data(void *self, void *edx, void *trace)
+{
+    (void)self;
+    (void)edx;
+    (void)trace;
+    return 0;
+}
+
+typedef int(__cdecl *Id8PutTraceDone)(void);
+static Id8PutTraceDone oId8PutTraceDone;
+static int __cdecl id8_put_trace_done(void)
+{
+    return 0;
+}
+
+// Nearfull/playlimit check (+0x9e9510 / +0x9e9480). Return -7 is a bad signature
+// decode or a hash mismatch. The value is the server's counter; the chip word is
+// what the keychip currently holds.
+typedef int(__thiscall *Id8SamaCheck)(void *self, int value, const char *sig, int len);
+static Id8SamaCheck oId8NearCheck, oId8PlayCheck;
+static int sama_check(const char *which, Id8SamaCheck orig, void *self, int value, const char *sig, int len)
+{
+    unsigned chipNear = 0, chipPlay = 0;
+    char serial[12] = {0};
+    char pref[33] = {0};
+    if (self && !IsBadReadPtr(self, 0x5e0))
+    {
+        chipPlay = *(unsigned *)((unsigned char *)self + 0x5c0);
+        chipNear = *(unsigned *)((unsigned char *)self + 0x5cc);
+        memcpy(serial, (unsigned char *)self + 0x49c, 11);
+    }
+    if (sig && len > 0 && !IsBadReadPtr(sig, len > 32 ? 32 : len))
+        memcpy(pref, sig, len > 32 ? 32 : len);
+    int r = orig(self, value, sig, len);
+    wl_log("initiald8: %s check value=%u chipPlay=%u chipNear=%u serial=%.11s sig=%.32s len=%d -> %d", which, (unsigned)value,
+           chipPlay, chipNear, serial, pref, len, r);
+    return r;
+}
+static int __cdecl id8_near_body(void *self, int value, const char *sig, int len)
+{
+    return sama_check("nearfull", oId8NearCheck, self, value, sig, len);
+}
+static int __cdecl id8_play_body(void *self, int value, const char *sig, int len)
+{
+    return sama_check("playlimit", oId8PlayCheck, self, value, sig, len);
+}
+// The game calls these as thiscall (ecx = object, callee pops 12). A free
+// function cannot be __thiscall in this build.
+static void __declspec(naked) id8_near_check(void)
+{
+    __asm {
+        push ebp
+        mov ebp, esp
+        push dword ptr [ebp + 16]
+        push dword ptr [ebp + 12]
+        push dword ptr [ebp + 8]
+        push ecx
+        call id8_near_body
+        add esp, 16
+        pop ebp
+        ret 12
+    }
+}
+typedef int(__thiscall *Id8NearRead)(void *self, unsigned *out);
+static Id8NearRead oId8NearRead;
+static int __cdecl id8_near_read_body(void *self, unsigned *out)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    void *cb = *(void **)(exe + A->nearCb);
+    unsigned expect = 0;
+    if (self && !IsBadReadPtr((unsigned char *)self + 0x5c8, 4))
+        expect = *(unsigned *)((unsigned char *)self + 0x5c8);
+    int r = oId8NearRead(self, out);
+    unsigned got = (out && !IsBadReadPtr(out, 4)) ? *out : 0;
+    // A queued read returns 0 before the text answer is parsed. The init read's
+    // output is still the 0xFFFFFFFF sentinel, and treating that as the counter
+    // latches billing type 1. The later compare still has 0 until the keychip
+    // line is stored. Keep polling in both cases.
+    if (r == 0 && (got != expect || got == 0xFFFFFFFFu))
+    {
+        wl_log("initiald8: nearRead hold cb=%p expect=%u got=%u", cb, expect, got);
+        return 1;
+    }
+    if (r != 1)
+    {
+        unsigned char mode = exe && A->mode ? exe[A->mode] : 0;
+        wl_log("initiald8: nearRead cb=%p -> %d expect=%u got=%u mode=%u", cb, r, expect, got, mode);
+    }
+    return r;
+}
+static void __declspec(naked) id8_near_read(void)
+{
+    __asm {
+        push ebp
+        mov ebp, esp
+        push dword ptr [ebp + 8]
+        push ecx
+        call id8_near_read_body
+        add esp, 8
+        pop ebp
+        ret 4
+    }
+}
+
+typedef int(__thiscall *Id8DongleCheck)(void *self, void *a, void *b);
+static Id8DongleCheck oId8DongleCheck;
+static int __cdecl id8_dongle_body(void *self, void *a, void *b)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    void *cb = *(void **)(exe + A->dongleCb);
+    int r = oId8DongleCheck(self, a, b);
+    unsigned char ba[8] = {0}, bb[8] = {0};
+    if (a && !IsBadReadPtr(a, 8))
+        memcpy(ba, a, 8);
+    if (b && !IsBadReadPtr(b, 8))
+        memcpy(bb, b, 8);
+    wl_log("initiald8: dongleCheck cb=%p -> %d a=%02x%02x%02x%02x%02x%02x%02x%02x b=%02x%02x%02x%02x%02x%02x%02x%02x", cb, r,
+           ba[0], ba[1], ba[2], ba[3], ba[4], ba[5], ba[6], ba[7], bb[0], bb[1], bb[2], bb[3], bb[4], bb[5], bb[6], bb[7]);
+    return r;
+}
+static void __declspec(naked) id8_dongle_check(void)
+{
+    __asm {
+        push ebp
+        mov ebp, esp
+        push dword ptr [ebp + 12]
+        push dword ptr [ebp + 8]
+        push ecx
+        call id8_dongle_body
+        add esp, 12
+        pop ebp
+        ret 8
+    }
+}
+
+static void __declspec(naked) id8_play_check(void)
+{
+    __asm {
+        push ebp
+        mov ebp, esp
+        push dword ptr [ebp + 16]
+        push dword ptr [ebp + 12]
+        push dword ptr [ebp + 8]
+        push ecx
+        call id8_play_body
+        add esp, 16
+        pop ebp
+        ret 12
+    }
+}
+
+static void id8_billing_pubkey_hook(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    unsigned char *nr = exe + A->nearRead;
+    if (nr[0] == 0x56 && nr[1] == 0x57 && nr[2] == 0x8B)
+        wl_hook_code(nr, (void *)id8_near_read, (void **)&oId8NearRead, "Initial D 8 nearfull read-back");
+    unsigned char *dg = exe + A->dongle;
+    if (dg[0] == 0x53 && dg[1] == 0x8B && dg[2] == 0x5C)
+        wl_hook_code(dg, (void *)id8_dongle_check, (void **)&oId8DongleCheck, "Initial D 8 dongle signature check");
+    unsigned char *nf = exe + A->nearCheck;
+    if (nf[0] == 0x8B && nf[1] == 0x44 && nf[2] == 0x24)
+        wl_hook_code(nf, (void *)id8_near_check, (void **)&oId8NearCheck, "Initial D 8 nearfull signature check");
+    unsigned char *pl = exe + A->playCheck;
+    if (pl[0] == 0x8B && pl[1] == 0x44 && pl[2] == 0x24)
+        wl_hook_code(pl, (void *)id8_play_check, (void **)&oId8PlayCheck, "Initial D 8 playlimit signature check");
+    unsigned char *at = exe + A->pubkey;
+    if (at[0] == 0x53 && at[1] == 0x8B && at[2] == 0x5C)
+        wl_hook_code(at, (void *)id8_billing_pubkey, (void **)&oId8BillingPubKey, "Initial D 8's billing signature public key");
+    unsigned char *ca = exe + A->cacert;
+    if (ca[0] == 0x53 && ca[1] == 0x8B && ca[2] == 0x5C)
+        wl_hook_code(ca, (void *)id8_billing_cacert, (void **)&oId8BillingCaCert,
+                     "Initial D 8's billing CA certificate (+0x9e5f00)");
+    unsigned char *td = exe + A->getTrace;
+    if (td[0] == 0x8B && td[1] == 0x54)
+        wl_hook_code(td, (void *)id8_get_trace_data, (void **)&oId8GetTraceData,
+                     "Initial D 8 billing GetTraceData (+0x9ec730)");
+    unsigned char *pt = exe + A->putTrace;
+    if (pt[0] == 0x53 && pt[1] == 0x56)
+        wl_hook_code(pt, (void *)id8_put_trace_data, (void **)&oId8PutTraceData,
+                     "Initial D 8 billing PutTraceDataNb (+0x9e5480)");
+    unsigned char *pd = exe + A->putDone;
+    if (pd[0] == 0xFF && pd[1] == 0x15)
+        wl_hook_code(pd, (void *)id8_put_trace_done, (void **)&oId8PutTraceDone,
+                     "Initial D 8 billing PutTrace done poll (+0x9e50a0)");
+}
+
+// ALPB_TRACE_LOG_MANAGER::Initialize compares property is_restored to "0"; equal means Start
+// RestoreTraceLog (BillingTdRestore via keychip). On a fake keychip that restore never finishes
+// (amDongle +0x3c stays busy) and the game sticks on INITIALIZING ACCOUNT. Returning non-zero
+// takes Skip RestoreTraceLog â€” nothing to restore off a private title.
+typedef int(__fastcall *Id8SkipRestoreCheck)(void *self, void *edx);
+static Id8SkipRestoreCheck oId8SkipRestoreCheck;
+static int __fastcall id8_skip_restore_check(void *self, void *edx)
+{
+    (void)self;
+    (void)edx;
+    return 1;
+}
+
+// After Skip, Initialize still runs CheckBattery (+0xde9eb0) through a keychip vtable slot that
+// returns -3 here; that yields error 800. Report a healthy pack (*out=0) and succeed.
+typedef int(__fastcall *Id8CheckBattery)(void *self, void *edx, int *out);
+static Id8CheckBattery oId8CheckBattery;
+static int __fastcall id8_check_battery(void *self, void *edx, int *out)
+{
+    (void)self;
+    (void)edx;
+    if (out)
+        *out = 0;
+    return 0;
+}
+
+// Test mode hang. Pressing Test ends the game sequence first ("user-terminate"), and the network
+// shutdown (+0x3a57c0) waits for the HTTP library's pending transfers, at most 5 s by design
+// (constant at +0xb4fc98). The game swaps _difftime32's arguments (start - now, never above 5), so
+// the wait only ends once every transfer is done: one never answered here and the game hangs on
+// "Entering test mode, please wait". Pushing them in the right order gives back the 5 s limit.
+static void id8_net_shutdown_timeout(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    static const unsigned char first[2] = {0x50, 0x57}, firstFix[2] = {0x57, 0x50}; // push eax; push edi
+    static const unsigned char loop[2] = {0x50, 0x51}, loopFix[2] = {0x51, 0x50};   // push eax; push ecx
+    wl_patch_code(exe + A->shutFirst, first, firstFix, 2, "Initial D 8 network shutdown: 5 s limit (first check)");
+    wl_patch_code(exe + A->shutLoop, loop, loopFix, 2, "Initial D 8 network shutdown: 5 s limit (loop)");
+}
+
+// Test mode boot. The system object (+0xfa8068) has a test mode flag at +4: its init (+0x2a5990)
+// then takes the test mode path (no network...) and seqStartup (+0x41e340) opens seqTestmode instead
+// of the game. On a cabinet the system relaunches the game for its test mode after
+// "mxmaster.foreground.next=3"; here a file testmode.next beside the game asks for it.
+typedef int(__fastcall *Id8SystemInit)(unsigned char *self, void *edx);
+static Id8SystemInit oId8SystemInit;
+static int __fastcall id8_system_init(unsigned char *self, void *edx)
+{
+    wchar_t path[MAX_PATH];
+    swprintf(path, MAX_PATH, L"%stestmode.next", g_dir);
+    if (self && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+    {
+        DeleteFileW(path);
+        self[4] = 1;
+        wl_log("%s: started in test mode (testmode.next)", A->tag);
+    }
+    // -t on the command line sets the same flag (+0x67A69A on Initial D 7)
+    int r = oId8SystemInit(self, edx);
+    if (self && self[4])
+        g_inTestMode = 1;
+    return r;
+}
+
+
+// Initial D 6's store network status (+0x73F1F0, thiscall on the network object, the one at
+// +0xC6CB64): it sets the network icons from the object's flags (+0x14, !+4, +9, +0xA, +8, +B, +C, +D)
+// and the busy check (+0x73EA70). Nothing of Initial D 6 keeps them up as the auth dispatcher hook does
+// on 7 and 8 (they fall back once the accounting has run: all icons barred, the game's database
+// offline): they are set before each of its looks.
+static void id8_seed_userdb_ready_flags(unsigned char *exe);
+typedef void(__fastcall *Id6NetStatus)(unsigned char *self, void *edx);
+static Id6NetStatus oId6NetStatus;
+static void __fastcall id6_net_status(unsigned char *self, void *edx)
+{
+    // once its ALL.Net auth is done (phases 11..15 of the auth object at +0x13E53E0)
+    int *auth = *(int **)((unsigned char *)GetModuleHandleW(NULL) + 0x13e53e0);
+    if (auth && !IsBadReadPtr(auth, 4) && auth[0] >= 11 && auth[0] <= 15)
+    {
+        id8_seed_userdb_ready_flags((unsigned char *)GetModuleHandleW(NULL));
+        if (self && !IsBadWritePtr(self, 0x20))
+            self[0xa] = 1;
+    }
+    oId6NetStatus(self, edx);
+}
+
+static void id6_net_status_hook(void)
+{
+    unsigned char *ns = (unsigned char *)GetModuleHandleW(NULL) + 0x33f1f0;
+    if (ns[0] == 0xA1)
+        wl_hook_code(ns, (void *)id6_net_status, (void **)&oId6NetStatus, "Initial D 6's store network status (its icons)");
+    else
+        wl_log("initiald6: the store network status not found: its icons may stay barred");
+}
+
+static void id8_skip_restore_hook(void)
+{
+    unsigned char *init = (unsigned char *)GetModuleHandleW(NULL) + A->sysInit;
+    if (init[0] == 0x6A && init[1] == 0xFF)
+        wl_hook_code(init, (void *)id8_system_init, (void **)&oId8SystemInit, "Initial D 8 system init (test mode boot)");
+    unsigned char *at = (unsigned char *)GetModuleHandleW(NULL) + A->skipRestore;
+    if (at[0] == 0x83 && at[1] == 0xEC)
+        wl_hook_code(at, (void *)id8_skip_restore_check, (void **)&oId8SkipRestoreCheck,
+                     "Initial D 8 Skip RestoreTraceLog (is_restored check)");
+    unsigned char *bat = (unsigned char *)GetModuleHandleW(NULL) + A->battery;
+    if (bat[0] == 0x83 && bat[1] == 0xEC)
+        wl_hook_code(bat, (void *)id8_check_battery, (void **)&oId8CheckBattery, "Initial D 8 CheckBattery");
+}
+
+// ALL.Net LINK_UP (+0x954b50) waits for the LAN check object (+0x9569d0 / +0x956a30): status 3 and
+// result code 1. On a fake NIC the DHCP poller (+0x956e80) either stays at status 2 or finishes with
+// code 10 (from amNetwork's "config ready" = 2), so auth times out on error 8006 and never reaches
+// PowerOn â€” the ALL.Net icon stays grey. Force the check's success so the title phase can run.
+typedef int(__cdecl *Id8LanCheckStatus)(int *index, int *status);
+typedef int(__cdecl *Id8LanCheckResult)(int index, int *result);
+static Id8LanCheckStatus oId8LanCheckStatus;
+static Id8LanCheckResult oId8LanCheckResult;
+static int __cdecl id8_lan_check_status(int *index, int *status)
+{
+    int r = oId8LanCheckStatus(index, status);
+    if (status)
+        *status = 3;
+    return r;
+}
+static int __cdecl id8_lan_check_result(int index, int *result)
+{
+    int r = oId8LanCheckResult(index, result);
+    if (result)
+        *result = 1;
+    return r;
+}
+static void id8_lan_check_hook(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    unsigned char *st = exe + A->lanStatus, *rs = exe + A->lanResult;
+    if (st[0] == 0x56 && st[1] == 0x8B)
+        wl_hook_code(st, (void *)id8_lan_check_status, (void **)&oId8LanCheckStatus,
+                     "Initial D 8's ALL.Net LAN check status (+0x9569d0)");
+    if (rs[0] == 0x56 && rs[1] == 0x8B)
+        wl_hook_code(rs, (void *)id8_lan_check_result, (void **)&oId8LanCheckResult,
+                     "Initial D 8's ALL.Net LAN check result (+0x956a30)");
+}
+
+// After LINK_UP, ALL.Net walks IP_ADDRESS â†’ GATEWAY â†’ DNS_LAN â†’ â€¦ â†’ AUTH_INIT. The NIC getters
+// (+0x961030 IP, +0x961090 gateway, +0x9610f0 DNS) refuse when the object's ready flags
+// (+0x69/+0x6c/+0x6a) are still 0 â€” always true on the fake cabinet card â€” so IP_ADDRESS sticks
+// at +8=11. Answer with the fake NIC (192.168.1.11/24, gw/DNS 192.168.1.1) instead.
+
+static void id8_nic_addrs(unsigned out[6], int which)
+{
+    unsigned ip = 0;
+    if (!wl_netenv_fake_ip(&ip))
+        ip = htonl(0xC0A8010B);
+    unsigned mask = htonl(0xFFFFFF00);
+    unsigned net = htonl(0xC0A80100);
+    unsigned bcast = htonl(0xC0A801FF);
+    unsigned gw = htonl(0xC0A80101);
+    // IP getter: dword1=mask, dword2=ip for IP_ADDRESS's (mask & ip == keychip network).
+    // Gateway getter: same shape with gateway/DNS in the first slots.
+    if (which == 0)
+    {
+        out[0] = ip;
+        out[1] = mask;
+        out[2] = ip;
+        out[3] = bcast;
+        out[4] = gw;
+        out[5] = net;
+    }
+    else
+    {
+        out[0] = gw;
+        out[1] = mask;
+        out[2] = gw;
+        out[3] = ip;
+        out[4] = gw;
+        out[5] = net;
+    }
+}
+
+typedef int(__stdcall *Id8NicGet)(unsigned *out);
+static Id8NicGet oId8NicGetIp, oId8NicGetGw, oId8NicGetDns;
+static int __stdcall id8_nic_get_ip(unsigned *out)
+{
+    if (!out)
+        return (int)0xfffffffe;
+    id8_nic_addrs(out, 0);
+    return 0;
+}
+static int __stdcall id8_nic_get_gw(unsigned *out)
+{
+    if (!out)
+        return (int)0xfffffffe;
+    id8_nic_addrs(out, 1);
+    return 0;
+}
+static int __stdcall id8_nic_get_dns(unsigned *out)
+{
+    if (!out)
+        return (int)0xfffffffe;
+    // +0x9610f0 writes ip @0 and a short @4; keep both gateway DNS.
+    out[0] = htonl(0xC0A80101);
+    ((unsigned short *)out)[2] = 53;
+    return 0;
+}
+
+// alpbExGetOfflineCauseErrorNo (+0xdd40e0): after Auth Server IP is skipped, a later
+// connect(0.0.0.0:0) leaves TIMEOUT 8103 here and the auth tick copies it to +61784 â€” grey
+// ALL.Net icon despite AUTH_OK. Once PowerOn has finished (phase 15), report no offline cause.
+typedef int(__cdecl *Id8OfflineCause)(void);
+static Id8OfflineCause oId8OfflineCause;
+static int __cdecl id8_offline_cause(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    // Initial D 6: no auth state of the same shape to look at; its auth runs before any report
+    if (!A->authRoot)
+        return 0;
+    int *auth = *(int **)(exe + A->authRoot);
+    if (auth && !IsBadReadPtr(auth, 4) && auth[0] == 15)
+        return 0;
+    return oId8OfflineCause ? oId8OfflineCause() : 0;
+}
+
+static void id8_seed_userdb_ready_flags(unsigned char *exe);
+
+// alpbExSetHostIpAddress (+0x9d3d90): DNS_WAN normally fills Auth Server IP (d3a74) from the
+// resolved host-table slot. Without that, WaitStartRequest prints "Auth Server IP is not
+// specified" and billing :8443 never runs â€” UserDB ready flags stay down and InitNetConfig
+// never queues STORE_DB 0x20. Structure is {tag=0, ipv4 network-order} (see +0xd51680).
+typedef int(__cdecl *Id8AlpbSetHostIp)(int type, void *value);
+static void id8_set_auth_server_ip(unsigned char *exe)
+{
+    static volatile LONG once;
+    if (InterlockedCompareExchange(&once, 1, 0) != 0)
+        return;
+    unsigned long ip = wl_allnet_artemis_ip();
+    if (!ip)
+        return;
+    Id8AlpbSetHostIp set = (Id8AlpbSetHostIp)(exe + A->setHostIp);
+    struct
+    {
+        int tag;
+        unsigned long ip;
+    } v = {0, ip};
+    int r0 = set(0, &v);
+    int r1 = set(1, &v);
+    const unsigned char *b = (const unsigned char *)&ip;
+    wl_log("%s: alpbExSetHostIpAddress Auth=%u.%u.%u.%u -> %d/%d", A->tag, b[0], b[1], b[2], b[3], r0, r1);
+}
+
+typedef int(__cdecl *Id8AuthDispatch)(void *root);
+static Id8AuthDispatch oId8AuthDispatch;
+static int __cdecl id8_auth_dispatch(void *root)
+{
+    // DNS_LANâ€¦DNS_WAN need a real DNS on the fake gateway; AUTH_INIT (10) then dies with
+    // alnr 0x320 (host table / billing client not brought up by those skipped phases). Go
+    // straight to AUTH (11): allnet already maps naominet â†’ 192.0.2.1 and proxies :80 to ArcServer.
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    int *auth = *(int **)(exe + A->authRoot);
+    if (auth && !IsBadWritePtr(auth, 16))
+    {
+        int phase = auth[0];
+        // DNS_LANâ€¦DNS_WAN: no DNS on the fake gateway. AUTH_INIT must run to build the
+        // HTTP client at 0x1c0c268 (AUTH's PowerOn uses it). Clear +0x34 so AUTH_INIT's
+        // "already done" path does not jump straight to FATAL 0x320. Also do what DNS_WAN
+        // would have: publish Artemis as Auth Server IP so billing can dial :8443.
+        if (phase >= 6 && phase <= 9)
+        {
+            // Config (alw): DNS_LAN would set line-type +0x661 and router IPs at +4/+0x224/+0x444
+            // as host-order integers (AUTH_INIT's 0xd5a450 checks them with htonl, not inet_addr).
+            int *cfg = *(int **)(exe + A->cfgRoot);
+            unsigned gwHost = 0xC0A80101; // 192.168.1.1 host order
+            if (cfg && !IsBadWritePtr(cfg, 0x670))
+            {
+                unsigned char *c = (unsigned char *)cfg;
+                if (!(c[0x661] & 0x0b))
+                    c[0x661] = 0x01;
+                if (!cfg[1])
+                    cfg[1] = (int)gwHost;
+                if (!cfg[0x224 / 4])
+                    cfg[0x224 / 4] = (int)gwHost;
+                if (!cfg[0x444 / 4])
+                    cfg[0x444 / 4] = (int)gwHost;
+                wl_log("initiald8: cfg IPs host-order +4=0x%x +224=0x%x +444=0x%x +661=0x%x", cfg[1], cfg[0x224 / 4],
+                       cfg[0x444 / 4], c[0x661]);
+            }
+            id8_set_auth_server_ip(exe);
+            if (auth[0xdcc / 4] < 0 || auth[0xdcc / 4] > 99)
+                auth[0xdcc / 4] = 30;
+            wl_log("initiald8: ALL.Net DNS phases %d -> AUTH_INIT (Auth IP seeded, +0x34=%d)", phase, auth[0x34 / 4]);
+            auth[0x34 / 4] = 0;
+            auth[0] = 10;
+            auth[2] = 0;
+        }
+        // AUTH_OK: drop sticky 8103 TIMEOUT from the empty Auth Server connect.
+        if (phase == 15 && !IsBadWritePtr(auth, 0x61788))
+        {
+            if (auth[0x61780 / 4] || auth[0x61784 / 4])
+            {
+                static volatile LONG cleared;
+                if (InterlockedCompareExchange(&cleared, 1, 0) == 0)
+                    wl_log("initiald8: AUTH_OK clear auth error +61780=%d +61784=%d", auth[0x61780 / 4],
+                           auth[0x61784 / 4]);
+                auth[0x61780 / 4] = 0;
+                auth[0x61784 / 4] = 0;
+            }
+            // Seed UserDB ready flags once AUTH is up (object exists by then).
+            static volatile LONG seeded;
+            if (InterlockedCompareExchange(&seeded, 1, 0) == 0)
+            {
+                id8_seed_userdb_ready_flags(exe);
+                wl_log("initiald8: UserDB ready flags seeded at AUTH_OK flags=%p",
+                       *(void **)(exe + A->flags));
+            }
+            else
+                id8_seed_userdb_ready_flags(exe);
+            // Foreground status (0xDECCC0) reads the dword at the accounting object +8
+            // (image +0x172E2B0). Zero takes the offline branch and logs
+            // AR_WAIT_OFFLINE. A finished ReportingAccount does not advance it.
+            // One accepted report is enough: the value is compared unsigned with the
+            // 16-bit gate at +0x5CC, and any positive count leaves that branch.
+            int *reports = (int *)(exe + A->reports);
+            if (!IsBadWritePtr(reports, 4) && *reports <= 0)
+            {
+                unsigned short gate = *(unsigned short *)(exe + A->gate);
+                *reports = 1;
+                static volatile LONG noted;
+                if (InterlockedCompareExchange(&noted, 1, 0) == 0)
+                    wl_log("initiald8: accounting report count was 0 (gate=%u), counted this report", gate);
+            }
+        }
+    }
+    return oId8AuthDispatch(root);
+}
+
+typedef int(__cdecl *Id8AuthClientInit)(void *work, void *param);
+static Id8AuthClientInit oId8AuthClientInit;
+static int __cdecl id8_auth_client_init(void *work, void *param)
+{
+    int *p = (int *)param;
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    // TITLE_HOST (host order) so PowerOn goes to Artemis (TITLE_PORT via allnet), not the
+    // fake shop gateway.
+    unsigned long titleNet = wl_allnet_artemis_ip();
+    unsigned long titleHost = titleNet ? ntohl(titleNet) : 0;
+    if (p && !IsBadWritePtr(p, 0x44) && titleHost)
+    {
+        p[4] = (int)titleHost; // +0x10
+        p[8] = (int)titleHost; // +0x20
+    }
+    if (p && !IsBadReadPtr(p, 0x44))
+        wl_log("initiald8: auth client '%s'/'%s'/'%s' ip10=0x%x ip20=0x%x +c=%d +40=%d",
+               p[0] && !IsBadStringPtrA((char *)p[0], 16) ? (char *)p[0] : "?",
+               p[1] && !IsBadStringPtrA((char *)p[1], 16) ? (char *)p[1] : "?",
+               p[2] && !IsBadStringPtrA((char *)p[2], 16) ? (char *)p[2] : "?", p[4], p[8], p[3], p[0x40 / 4]);
+    int r = oId8AuthClientInit(work, param);
+    wl_log("initiald8: auth client init -> %d (0x1c0c268=%p)", r, (void *)*(unsigned *)(exe + A->http));
+    return r;
+}
+
+static void id8_seed_userdb_ready_flags(unsigned char *exe)
+{
+    unsigned char *flags = *(unsigned char **)(exe + A->flags);
+    if (!flags || IsBadWritePtr(flags, 0x20) || !wl_allnet_artemis_ip())
+        return;
+    // STORE_DB 0x11/0x13 stubs do not yet emit the 0x1000000N shop messages that set these.
+    // keep +4 clear; +5 is "busy" and must be 0 for 0x7a9690.
+    flags[5] = 0;
+    flags[8] = 1;
+    flags[9] = 1;
+    flags[0xb] = 1;
+    flags[0xc] = 1;
+    flags[0xd] = 1;
+    flags[0xe] = 1;
+    if (A->ready2)
+        flags[A->ready2] = 1;
+    flags[A->ready] = 1;
+    unsigned char *cd8 = *(unsigned char **)(exe + A->cd8);
+    if (cd8 && !IsBadWritePtr(cd8, 8))
+        cd8[7] = 1;
+}
+
+// UserDB queue gate (VA 0x69ad70 â†’ RVA 0x29ad70): InitNetConfig only sends STORE_DB 0x20 when
+// these ready flags on the object at RVA 0xfa8ce8 are set. Log so ArcServer answers can be fixed.
+typedef unsigned char(__fastcall *Id8UserDbQueue)(void *self, void *edx, void *req);
+static Id8UserDbQueue oId8UserDbQueue;
+static unsigned char __fastcall id8_userdb_queue(void *self, void *edx, void *req)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    id8_seed_userdb_ready_flags(exe);
+    unsigned char *flags = *(unsigned char **)(exe + A->flags);
+    unsigned char r = oId8UserDbQueue(self, edx, req);
+    static volatile LONG n;
+    LONG i = InterlockedIncrement(&n);
+    if (i <= 12)
+    {
+        if (flags && !IsBadReadPtr(flags, 0x20))
+        {
+            unsigned char *cd8 = *(unsigned char **)(exe + A->cd8);
+            wl_log("initiald8: UserDB queue %s +4=%u +5=%u +8=%u +9=%u +b=%u +c=%u +d=%u +e=%u +10=%u +15=%u "
+                   "cd8+7=%u",
+                   r ? "OK" : "NG", flags[4], flags[5], flags[8], flags[9], flags[0xb], flags[0xc], flags[0xd],
+                   flags[0xe], flags[0x10], flags[A->ready], cd8 && !IsBadReadPtr(cd8, 8) ? cd8[7] : 0xff);
+        }
+        else
+            wl_log("initiald8: UserDB queue %s (flags=%p)", r ? "OK" : "NG", flags);
+    }
+    return r;
+}
+
+// Queue wrapper (VA 0x69afb0): used by some UserDB jobs; InitNetConfig uses manager vtable+0x50 instead.
+typedef unsigned char(__fastcall *Id8UserDbWrap)(void *self, void *edx, void *req);
+static Id8UserDbWrap oId8UserDbWrap;
+static unsigned char __fastcall id8_userdb_wrap(void *self, void *edx, void *req)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    id8_seed_userdb_ready_flags(exe);
+    unsigned char r = oId8UserDbWrap(self, edx, req);
+    static volatile LONG n;
+    LONG i = InterlockedIncrement(&n);
+    if (i <= 16 && req && !IsBadReadPtr(req, 0x20))
+    {
+        unsigned *u = (unsigned *)req;
+        wl_log("initiald8: UserDB wrap %s req+4=0x%x +8=0x%x +10=0x%x +14=0x%x", r ? "OK" : "NG", u[1], u[2],
+               u[4], u[5]);
+    }
+    return r;
+}
+
+// InitNetConfig (VA 0x8f9960 / RVA 0x4f9960): seed flags before submit, log manager vtable+0x50.
+typedef void(__fastcall *Id8InitNetConfig)(void *self, void *edx);
+static Id8InitNetConfig oId8InitNetConfig;
+static void __fastcall id8_init_netconfig(void *self, void *edx)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    id8_seed_userdb_ready_flags(exe);
+    unsigned *s = (unsigned *)self;
+    unsigned st0 = 0, f14_0 = 0;
+    if (s && !IsBadReadPtr(s, 0x90))
+    {
+        st0 = s[0x4c / 4];
+        f14_0 = s[0x5c / 4];
+    }
+    void *mgr = A->mgr ? *(void **)(exe + A->mgr) : NULL; // VA 0x13a730c â†’ RVA 0xfa730c
+    void *fn = NULL;
+    if (mgr && !IsBadReadPtr(mgr, 4))
+    {
+        void **vt = *(void ***)mgr;
+        if (vt && !IsBadReadPtr(vt, 0x54))
+            fn = vt[0x50 / 4];
+    }
+    static volatile LONG n;
+    LONG i = InterlockedIncrement(&n);
+    if (i <= 8)
+        wl_log("initiald8: InitNetConfig #%d before st=0x%x +14=0x%x mgr=%p vt50=%p", (int)i, st0, f14_0, mgr, fn);
+    oId8InitNetConfig(self, edx);
+    if (i <= 8 && s && !IsBadReadPtr(s, 0x90))
+        wl_log("initiald8: InitNetConfig #%d after  st=0x%x +14=0x%x mode=%u retry=%u", (int)i, s[0x4c / 4],
+               s[0x5c / 4], s[8 / 4], s[0x8c / 4]);
+}
+
+static void id8_auth_infra_hook(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    unsigned char *ip = exe + A->nicIp, *gw = exe + A->nicGw, *dns = exe + A->nicDns;
+    if (ip[0] == 0xA1)
+        wl_hook_code(ip, (void *)id8_nic_get_ip, (void **)&oId8NicGetIp, "Initial D 8's ALL.Net NIC IP getter (+0x961030)");
+    if (gw[0] == 0xA1)
+        wl_hook_code(gw, (void *)id8_nic_get_gw, (void **)&oId8NicGetGw, "Initial D 8's ALL.Net NIC gateway getter (+0x961090)");
+    if (dns[0] == 0xA1)
+        wl_hook_code(dns, (void *)id8_nic_get_dns, (void **)&oId8NicGetDns, "Initial D 8's ALL.Net NIC DNS getter (+0x9610f0)");
+    unsigned char *d = exe + A->authDispatch;
+    if (d[0] == 0x53 && d[1] == 0x8B && d[2] == 0x5C)
+        wl_hook_code(d, (void *)id8_auth_dispatch, (void **)&oId8AuthDispatch, "Initial D 8's ALL.Net auth dispatcher (+0x956660)");
+    unsigned char *ci = exe + A->authClient;
+    if (ci[0] == 0x53 && ci[1] == 0x55)
+        wl_hook_code(ci, (void *)id8_auth_client_init, (void **)&oId8AuthClientInit,
+                     "Initial D 8's ALL.Net auth HTTP client init (+0x95a450)");
+    unsigned char *off = exe + A->offlineCause;
+    if (off[0] == 0x56)
+        wl_hook_code(off, (void *)id8_offline_cause, (void **)&oId8OfflineCause,
+                     "Initial D 8 alpb offline cause (+0x9d40e0)");
+    unsigned char *q = exe + A->udbQueue;
+    if (q[0] == 0x53 && q[1] == 0x8B)
+        wl_hook_code(q, (void *)id8_userdb_queue, (void **)&oId8UserDbQueue, "Initial D 8 UserDB queue (RVA +0x29ad70)");
+    unsigned char *w = exe + A->udbWrap;
+    if (w[0] == 0x56 && w[1] == 0x8B)
+        wl_hook_code(w, (void *)id8_userdb_wrap, (void **)&oId8UserDbWrap, "Initial D 8 UserDB wrap (RVA +0x29afb0)");
+    unsigned char *nc = exe + A->initNetConfig;
+    if (A->initNetConfig && nc[0] == 0x53 && nc[1] == 0x56)
+        wl_hook_code(nc, (void *)id8_init_netconfig, (void **)&oId8InitNetConfig,
+                     "Initial D 8 InitNetConfig (RVA +0x4f9960)");
+}
+
+// ------------------------------------------------------------------------------
+// Initial D 8's text boxes (+0x6ccc0: mode, destination, source, size) take their UTF-8 text from
+// the screen's layout; its converter to UTF-16 (+0x98aab0) stops at a byte it cannot read without
+// writing the end. The wheel calibration's (ADVcali010_n_D7) ends on such a byte, a character cut,
+// in a box that new left uncleared: the text then ran on into whatever memory followed, and
+// characters the fonts lack (a glyph never made) crashed the game at +0x7096ce, one start in two.
+// The box cleared first, its text ends where the converter stopped.
+// ------------------------------------------------------------------------------
+
+// Card stocker cleaning during InitCard: the cabinet cancels with ViewChange (JVS bit 9 /
+// KEY_V). Without a View button on the desk, InitCard sits forever â€” pulse it for them.
+static volatile LONG g_id8CleaningCancel;
+
+static DWORD WINAPI id8_cleaning_cancel_thread(LPVOID)
+{
+    wl_log("initiald8: auto-cancel card stocker cleaning (ViewChange / V)");
+    DWORD end = GetTickCount() + 120000;
+    while (InterlockedCompareExchange(&g_id8CleaningCancel, 1, 1) == 1 && GetTickCount() < end)
+    {
+        WlInput *v = &g_id6Inputs[ID6_VIEW];
+        wl_input_hold(v, v->rawHigh);
+        Sleep(100);
+        wl_input_release(v);
+        Sleep(500);
+    }
+    wl_input_release(&g_id6Inputs[ID6_VIEW]);
+    return 0;
+}
+
+// The game's emptied printf (Initial D 8 exe+0x7850) and its network library's log copied to the log;
+// a sequence's start also drives the cleaning screen's cancel (InitCard)
+static void __cdecl id8_printf(const char *format, ...)
+{
+    // alib's levels, which the game sets once its libraries start: kept at its level 3 (the
+    // accounting report's steps)
+    if (A == &g_id8Addrs)
+    {
+        unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+        if (*(int *)(exe + 0xf97c6c) < 9)
+            *(int *)(exe + 0xf97c6c) = 9;
+        *(int *)(exe + 0x1728c68) = 3;
+    }
+    if (!format || IsBadReadPtr(format, 1))
+        return;
+    char text[600];
+    va_list args;
+    va_start(args, format);
+    _vsnprintf_s(text, sizeof text, _TRUNCATE, format, args);
+    va_end(args);
+    size_t n = strlen(text);
+    while (n && (text[n - 1] == '\n' || text[n - 1] == '\r'))
+        text[--n] = 0;
+    wl_log("%s: %s [%p]", A->tag, text, _ReturnAddress());
+
+    if (strstr(text, "OFFLINE") || strstr(text, "AR Wait"))
+    {
+        unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+        unsigned char *flags = *(unsigned char **)(exe + A->flags);
+        unsigned char *cd8 = *(unsigned char **)(exe + A->cd8);
+        int reports = 0;
+        if (!IsBadReadPtr(exe + A->reports, 4))
+            reports = *(int *)(exe + A->reports);
+        if (flags && !IsBadReadPtr(flags, 0x16))
+            wl_log("initiald8: shop flags at '%s' reports=%d +4=%u +5=%u +8=%u +9=%u +b=%u +c=%u +10=%u +15=%u cd8+7=%u",
+                   text, reports, flags[4], flags[5], flags[8], flags[9], flags[0xb], flags[0xc], flags[0x10], flags[A->ready],
+                   cd8 && !IsBadReadPtr(cd8, 8) ? cd8[7] : 0xff);
+    }
+    if (strstr(text, "Sequence Created: InitCard"))
+    {
+        if (InterlockedCompareExchange(&g_id8CleaningCancel, 1, 0) == 0)
+            CloseHandle(CreateThread(NULL, 0, id8_cleaning_cancel_thread, NULL, 0, NULL));
+    }
+    else if (strstr(text, "Sequence Created: InitNetwork"))
+        InterlockedExchange(&g_id8CleaningCancel, 0);
+}
+
+// alib (ALPB, the billing and accounting report) logs at its level 3 and below
+static void __cdecl id8_alib_log(int level, const char *file, int line, const char *function, const char *format, ...)
+{
+    char text[512];
+    va_list args;
+    va_start(args, format);
+    _vsnprintf(text, sizeof text - 1, format, args);
+    va_end(args);
+    text[sizeof text - 1] = 0;
+    size_t n = strlen(text);
+    while (n && (text[n - 1] == '\n' || text[n - 1] == '\r'))
+        text[--n] = 0;
+    wl_log("alib %d: %s: %s", level, function && !IsBadStringPtrA(function, 128) ? function : "?", text);
+    (void)file;
+    (void)line;
+}
+
+static void id8_trace(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    void *unused = NULL;
+    if (A == &g_id8Addrs)
+    {
+        if (*(int *)(exe + 0x1728c68) < 3)
+            *(int *)(exe + 0x1728c68) = 3;
+        wl_hook_code(exe + 0x9d5790, (void *)id8_alib_log, &unused, "alib's log (+0x9d5790)");
+    }
+    if (A == &g_id6Addrs)
+    {
+        wl_hook_code(exe + 0x8304d0, (void *)id8_alib_log, &unused, "alib's log (Initial D 6, +0x8304d0)");
+        *(int *)(exe + 0x13e54e0) = 3;
+    }
+    unsigned char *at = exe + A->printfAt;
+    static const unsigned char was[5] = {0xC3, 0xCC, 0xCC, 0xCC, 0xCC};
+    unsigned char jmp[5] = {0xE9};
+    LONG rel = (LONG)((unsigned char *)id8_printf - (at + 5));
+    memcpy(jmp + 1, &rel, 4);
+    wl_patch_code(at, was, jmp, 5, "the game's emptied printf to the log");
+    unsigned char *net = exe + A->netLog;
+    if (net[0] == 0x8B && net[1] == 0x0D)
+        wl_hook_code(net, (void *)id8_printf, &unused, "the network library's log");
+}
+
+typedef void(__cdecl *SetText)(int mode, wchar_t *dst, const char *src, int size);
+static SetText oid8_set_text;
+
+static void __cdecl id8_set_text(int mode, wchar_t *dst, const char *src, int size)
+{
+    if (dst && size > 0)
+        memset(dst, 0, (size_t)size);
+    oid8_set_text(mode, dst, src, size);
+}
+
+static void id8_text_ended(void)
+{
+    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    unsigned char *end = base + nt->OptionalHeader.SizeOfImage;
+    // mov ebx, [esp+40h] (the source); its strlen; mov ecx, [esp+38h] (the mode); sub eax, edx; sub ecx, 0
+    static const unsigned char body[] = {0x8B, 0x5C, 0x24, 0x40, 0x8B, 0xC3, 0x8D, 0x50, 0x01, 0x90, 0x8A, 0x08, 0x40,
+                                         0x84, 0xC9, 0x75, 0xF9, 0x8B, 0x4C, 0x24, 0x38, 0x2B, 0xC2, 0x83, 0xE9, 0x00};
+    unsigned char *at = image_find(base, end, body, sizeof body);
+    unsigned char *fn = at ? at - 0x26 : NULL; // push -1; push <handler>
+    if (!fn || fn[0] != 0x6A || fn[1] != 0xFF || fn[2] != 0x68 ||
+        !wl_hook_code(fn, (void *)id8_set_text, (void **)&oid8_set_text, "the text boxes cleared before their text"))
+        wl_log("initiald8: the text boxes' setter not found: the wheel calibration may crash the game");
+}
+
+// Initial D 8's text drawing (+0x709460, a text object, its string at +0) looks each character up in
+// its fonts (+0x738830) and reads the glyph with no check: a character no font has crashed the game
+// (read 00000034 at +0x7096CE), seen on the Story result's car panel (RSLmain020 scene 5). The
+// missing character is skipped (the loop's next step, +0x70995E) and the text logged.
+static DWORD g_id8GlyphNext;
+static void __cdecl id8_glyph_missing(unsigned char *frame)
+{
+    static int logged;
+    if (logged++ >= 8)
+        return;
+    const char *text = *(const char **)(frame + 8);
+    unsigned short code = *(unsigned short *)(frame - 0x86);
+    char hex[200];
+    int len = 0;
+    for (int i = 0; text && !IsBadReadPtr(text + i, 1) && text[i] && i < 60; i++)
+        len += snprintf(hex + len, sizeof hex - len, "%02x", (unsigned char)text[i]);
+    hex[len] = 0;
+    wl_log("initiald8: character 0x%04x in no font, skipped; the text: \"%.60s\" (%s)", code, text ? text : "?", hex);
+}
+static void __declspec(naked) id8_glyph_check(void)
+{
+    __asm {
+        mov edx, dword ptr [ebp - 0x948]
+        test edx, edx
+        jnz found
+        pushad
+        push ebp
+        call id8_glyph_missing
+        add esp, 4
+        popad
+        add esp, 4
+        jmp dword ptr [g_id8GlyphNext]
+    found:
+        ret
+    }
+}
+
+static void id8_glyph_guard(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    static const unsigned char expect[] = {0x8B, 0x95, 0xB8, 0xF6, 0xFF, 0xFF, 0x83, 0x7A, 0x34, 0x00};
+    unsigned char *at = exe + 0x7096c8;
+    if (memcmp(at, expect, sizeof expect))
+    {
+        wl_log("initiald8: the text drawing's glyph read not found: a character in no font crashes the game");
+        return;
+    }
+    g_id8GlyphNext = (DWORD)(exe + 0x70995e);
+    unsigned char call[6] = {0xE8, 0, 0, 0, 0, 0x90};
+    DWORD rel = (DWORD)id8_glyph_check - (DWORD)(at + 5);
+    memcpy(call + 1, &rel, 4);
+    wl_patch_code(at, expect, call, sizeof call, "a character in no font skipped instead of crashing");
+}
+
+// Initial D 8's close time (test menu CLOSE SETTING, kept at [+0xFBB7DC]+0x36): +0x6075F0 gives the
+// minutes left before it, 0 when closed, 0x1F when off or more than 30 minutes away. Set, the game
+// refused cards and continues before it ("ただいまの時間はカードを使ったプレイや、コンティニューができません")
+// and then rebooted itself (seen at 6:45 with the day starting at 7:00). Always "off": a home
+// cabinet does not close.
+static void id8_no_close_time(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    static const unsigned char expect[] = {0x51, 0x56, 0x8B, 0x35, 0xDC, 0xB7, 0x3B, 0x01};
+    static const unsigned char off[] = {0xB8, 0x1F, 0x00, 0x00, 0x00, 0xC3}; // mov eax, 1Fh; ret
+    unsigned char *at = exe + 0x6075f0;
+    if (memcmp(at, expect, sizeof expect))
+    {
+        wl_log("initiald8: the close time's countdown not found: the game may still close and reboot");
+        return;
+    }
+    wl_patch_code(at, expect, off, sizeof off, "the close time (card refusal, daily reboot) off");
+}
+
 #define COUNT(a) (int)(sizeof a / sizeof a[0])
+
+// Initial D 8's shop network: the cabinet finds its server box by a broadcast to
+// 192.168.37.255:51457 (STORE_SERVER_PORT + 10, its "WatchReport"), then talks to the address that
+// answered; without a box it stays off the network (kSM_STORE_NETWORK_NG) and never asks ALL.Net.
+// The box's own program does not run off its platform: ARTEMIS sends the broadcast to TITLE_HOST
+// (ArcServer's titles/id8 answers as the box).
+static const WlOptionChoice g_id8Servers[] = {
+    {"LOCAL", WL_N("Hors ligne (windowsloader)")},
+    {"ARTEMIS", WL_N("Artemis / ArcServer")},
+    {NULL, NULL},
+};
+
+static const WlGameOption g_id8Options[] = {
+    {"TITLE_SERVER", WL_N("Serveur"),
+     WL_N("LOCAL : la borne reste hors ligne (pas de server box). ARTEMIS : la borne trouve sa server box et ses serveurs sur ton serveur "
+          "(hÃ´te ci-dessous). Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_id8Servers, 0, 0, "ARTEMIS", 1, NULL},
+    {"TITLE_HOST", WL_N("HÃ´te du serveur"),
+     WL_N("IP ou nom d'hÃ´te d'ArcServer (sans http:// ni port). Exemple : srv.idac.legitech.ovh. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+    {"TITLE_PORT", WL_N("Port du serveur"),
+     WL_N("Port HTTP d'ArcServer (8088 en swap, derriÃ¨re le proxy ; 80 si Nginx route dÃ©jÃ ). Pris au prochain lancement."), WL_OPTION_TEXT, NULL, 0,
+     0, "8088", 1, NULL},
+    {"AIME_ACCESS_CODE", WL_N("NumÃ©ro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte. Insert pose ta carte Initial D dans le lecteur : ses donnÃ©es sont sur ArcServer (copie dans le "
+          "dossier du jeu, cards\\). Sans carte encore, achÃ¨te-en une dans le jeu : elle sera gardÃ©e sous ce numÃ©ro."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
+};
 
 static const WlGameOption g_creditOptions[] = {
     {"FREE_PLAY", WL_N("Jeu gratuit"),
-     WL_N("Décoché : une partie par pièce. Le menu de test du jeu n'a pas ce réglage (c'est celui du système de la borne qui l'a)."),
+     WL_N("DÃ©cochÃ© : une partie par piÃ¨ce. Le menu de test du jeu n'a pas ce rÃ©glage (c'est celui du systÃ¨me de la borne qui l'a)."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
 };
 
@@ -1185,11 +2494,11 @@ static const WlGameOption g_creditOptions[] = {
 // its place in LINK
 static const WlGameOption g_ssrOptions[] = {
     {"FREE_PLAY", WL_N("Jeu gratuit"),
-     WL_N("Décoché : une partie par pièce. Le menu de test du jeu n'a pas ce réglage (c'est celui du système de la borne qui l'a)."),
+     WL_N("DÃ©cochÃ© : une partie par piÃ¨ce. Le menu de test du jeu n'a pas ce rÃ©glage (c'est celui du systÃ¨me de la borne qui l'a)."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
-    {"CABINET", WL_N("Numéro de la borne (link)"),
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier). Le CABINET ID du menu de test du jeu doit être le même."),
+    {"CABINET", WL_N("NumÃ©ro de la borne (link)"),
+     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvÃ©e par l'adresse du PC dans LINK (la liste des adresses des bornes, "
+          "dans le fichier). Le CABINET ID du menu de test du jeu doit Ãªtre le mÃªme."),
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
 };
 
@@ -1207,14 +2516,14 @@ static void ssr_settings(void)
 // TOTAL NODES LINK's count; SUB on PC k, CAR NUMBER k (as its menu shows it)
 static const WlGameOption g_srcOptions[] = {
     {"DRIVE_DIP", WL_N("Puissance de la carte (interrupteurs)"),
-     WL_N("Les interrupteurs 1 à 3 de la carte moteur (celle de Sega Rally) : chaque cran ajoute 1 à la puissance de chaque couple (32 "
+     WL_N("Les interrupteurs 1 Ã  3 de la carte moteur (celle de Sega Rally) : chaque cran ajoute 1 Ã  la puissance de chaque couple (32 "
           "le maximum du volant)."),
      WL_OPTION_INT, NULL, 0, 7, "0", 0, src_apply_dip},
     {"PANEL_SPRING", WL_N("Ressort du panneau (%)"),
-     WL_N("Le ressort mécanique du volant de la borne, qui le ramène au centre sans le moteur."), WL_OPTION_INT, NULL, 0, 100, "20", 0,
+     WL_N("Le ressort mÃ©canique du volant de la borne, qui le ramÃ¨ne au centre sans le moteur."), WL_OPTION_INT, NULL, 0, 100, "20", 0,
      src_apply_panel},
-    {"CABINET", WL_N("Numéro de la borne (link)"),
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
+    {"CABINET", WL_N("NumÃ©ro de la borne (link)"),
+     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvÃ©e par l'adresse du PC dans LINK (la liste des adresses des bornes, "
           "dans le fichier). Menu de test du jeu, GAME ASSIGNMENTS : la borne 1 en MAIN (TOTAL NODES : le nombre de bornes), la borne k "
           "en SUB, CAR NUMBER k."),
      WL_OPTION_INT, NULL, 0, 4, "0", 1, NULL},
@@ -1290,9 +2599,9 @@ static void src_settings(void)
 // Those addresses are LINK's PCs (wl_link_virtual_net_from), the one it asks the platform for its
 // own
 static const WlGameOption g_kodOptions[] = {
-    {"CABINET", WL_N("Numéro de la borne (link)"),
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier). La borne 1 mène la course."),
+    {"CABINET", WL_N("NumÃ©ro de la borne (link)"),
+     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvÃ©e par l'adresse du PC dans LINK (la liste des adresses des bornes, "
+          "dans le fichier). La borne 1 mÃ¨ne la course."),
      WL_OPTION_INT, NULL, 0, 6, "0", 1, NULL},
 };
 
@@ -1339,16 +2648,16 @@ static void kod_settings(void)
 
 static const RingGame g_games[] = {
     {{L"id6_dump_.exe", L"InitialD6_GLW_RE_SBUU.exe"}, NULL, NULL, "initiald6", "Initial D Arcade Stage 6 AA", "SBUU",
-     L"SBUU_Table.dat", "AAL", "NEC", "RingEdge", 1, "COM4", NULL, g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0, 0, NULL, 0},
+     L"SBUU_Table.dat", "AAL", "NEC", "RingEdge", 1, "COM4", NULL, g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0, 1, NULL, 0},
     // Initial D 7 and 8: the same cabinet as 6, the JVS board through the \\.\mxjvs driver (error
     // 6401 otherwise), the card unit through picodaemon.exe (cardrw.cpp); the decrypted executables
     // first (Initial D 8's _dumped_ lacks the manifest of the VC 2008 runtime: the redumped first)
     {{L"InitialD7_GLW_RE_SBYD_dumped_.exe", L"InitialD7_GLW_RE_SBYD.exe"}, NULL, L"SBYD_Table.dat", "initiald7", "Initial D Arcade Stage 7 AAX",
      "SBYD", L"SBYD_Table.dat", "AAL", "NEC", "RingEdge", 0x100, "\\\\.\\mxjvs", "COM4", g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0,
-     0, NULL, 0},
+     1, NULL, 0}, // link up, as Initial D 8 (the same ALL.Net library)
     {{L"InitialD8_GLW_RE_SBZZ_redumped_.exe", L"InitialD8_GLW_RE_SBZZ_redumped4k_.exe", L"InitialD8_GLW_RE_SBZZ_dumped_.exe"}, NULL,
      L"SBZZ_Table.dat", "initiald8", "Initial D Arcade Stage 8 Infinity", "SBZZ", L"SBZZ_Table.dat", "AAL", "NEC", "RingEdge", 0x100, "\\\\.\\mxjvs",
-     "COM4", g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0, 0, NULL, 0},
+     "COM4", g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0, 1, NULL, 0}, // link up: ALL.Net's LINK_UP phase
     {{L"M-DriveR_RingWide.exe", L"M-DriveR_RingWide 1080P.exe", L"M-DriveR_RingWide original.exe"}, L"TestMode.exe", NULL, "kodrive", "K.O. Drive",
      "SBXA", L"..\\fs\\table\\SBXA_Table.dat", "AAM", "Supermicro", "RingWide", 1, "\\\\.\\mxjvs", "COM4", g_kodInputs, KOD_COUNT,
      g_kodSwitches, COUNT(g_kodSwitches), 1, 0, NULL, 0},
@@ -1416,6 +2725,102 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
     {
         g_toolmode = 1;
         use_toolmode();
+    }
+    else
+    {
+        table_challenges_only();
+        find_image_table();
+    }
+    int id7 = !strcmp(g_game->name, "initiald7"), id6 = !strcmp(g_game->name, "initiald6");
+    if (id6 || id7 || !strcmp(g_game->name, "initiald8"))
+    {
+        A = id6 ? &g_id6Addrs : id7 ? &g_id7Addrs : &g_id8Addrs;
+        // Guest license (play without a card) is amUserDataRecord_Backup at 0xA0200 (Initial D 7's too:
+        // amBackupRecordWriteDup -10 at each write in a smaller SRAM).
+        g_sramSize = 0x100000;
+        wl_log("%s: SRAM is 1 MB so the license record at 0xA0200 fits", g_game->name);
+        // Not on Initial D 6: its card issue screen ended on 0xC0000417 (msvcr90's invalid parameter) with it
+        if (!id6)
+            wl_game_japanese_text(L"msvcr90.dll");
+        if (!id6) // Initial D 6's match of that setter is another function: its card issue ended on 0xC0000417
+            id8_text_ended();
+        if (A == &g_id8Addrs)
+        {
+            id8_glyph_guard();
+            id8_no_close_time();
+        }
+        // The cabinet in the keychip's network (keychip.appboot.networkaddr), its gateway the shop's router
+        static const unsigned char mac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, 0x08};
+        wl_netenv_fake(0xC0A8010B, 0xC0A80101, mac);
+        wl_allnet_start(0xC0A80101);
+        wl_game_set_options(g_id8Options, COUNT(g_id8Options));
+        wl_allnet_allow_artemis();
+        // Store box + title: both on TITLE_HOST (ArcServer.Id8 answers UDP 51457, ALL.Net on :80)
+        wl_system_broadcast_to(wl_allnet_artemis_ip);
+        if (id7)
+        {
+            // Initial D 7's servers on Initial D 8's ports of the title host (open already; ArcServer
+            // tells the games apart by the session's header, "SBYD"): its server box (STORE_SERVER_PORT
+            // + 10), the game database it dials itself (initialD.ini USERDB_SERVER_PORT_TCP_3) and the
+            // events (EVENT_SERVER_PORT_TCP_3), each with its alive check on the port above
+            wl_system_port_map(32457, 51457);
+            wl_system_port_map(15876, 51783);
+            wl_system_port_map(15877, 51784);
+            wl_system_port_map(17929, 51783);
+            wl_system_port_map(17930, 51784);
+            // the match server (MATCH_SERVER_PORT_TCP_3): its check sets the store network's flags
+            // the ranking update wants (+8/+9), as on Initial D 8 where its server list puts it on 51783
+            wl_system_port_map(7867, 51783);
+            wl_system_port_map(7868, 51784);
+        }
+        if (id6)
+        {
+            // Initial D 6's (initialD.ini, the _0 ones it uses): the game database 12876, the events 13929,
+            // the match 7766, each with its alive check above; its server box's (STORE_SERVER_PORT + 10)
+            wl_system_port_map(13456, 51457);
+            wl_system_port_map(12876, 51783);
+            wl_system_port_map(12877, 51784);
+            wl_system_port_map(13929, 51783);
+            wl_system_port_map(13930, 51784);
+            wl_system_port_map(7766, 51783);
+            wl_system_port_map(7767, 51784);
+            // its shop database (initialD.ini STORE_DB_SERVER_PORT_TCP, 11876): ArcServer's ID4/ID5 module
+            // has that port, it answered Initial D 6's end of race in its own way (8303, offline)
+            wl_system_port_map(11876, 51783);
+            wl_system_port_map(11877, 51784);
+        }
+        snprintf(g_linkAddress, sizeof g_linkAddress, "ip_address=192.168.1.11"); // same as wl_netenv_fake
+        // Billing SSL verifies ib.naominet.jp against AppUser\temp\cacert.pem (DummyCA). Seed it
+        // so ARStepConnect can complete even when CreateCacert is skipped after empty GetTraceData.
+        wchar_t user[MAX_PATH];
+        swprintf(user, MAX_PATH, L"%sAppUser", g_dir);
+        CreateDirectoryW(user, NULL);
+        wcscat_s(user, MAX_PATH, L"\\temp");
+        CreateDirectoryW(user, NULL);
+        {
+            wchar_t cacert[MAX_PATH];
+            swprintf(cacert, MAX_PATH, L"%s\\cacert.pem", user);
+            HANDLE h = CreateFileW(cacert, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (h != INVALID_HANDLE_VALUE)
+            {
+                static const char pem[] = "-----BEGIN CERTIFICATE-----\n" "MIIDOzCCAiOgAwIBAgIUdPzLk8LKLxoY/ocpIWnoKdFwvjQwDQYJKoZIhvcNAQEF\n" "BQAwJTEQMA4GA1UEAwwHRHVtbXlDQTERMA8GA1UECgwIRHVtbXlQS0kwHhcNMTAw\n" "MTAxMDAwMDAwWhcNMzcxMjMxMjM1OTU5WjAlMRAwDgYDVQQDDAdEdW1teUNBMREw\n" "DwYDVQQKDAhEdW1teVBLSTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEB\n" "ANWz8fErPa6zSZNWvZoR8DwqjpHpAl9c+Xakr1U8Ag00d6GJ69vQaHPPHygOuF4I\n" "8CK1cBX0q9d3K3iX5QGzONzAOunLw2KTocw+10dwRGQRf04f43fDkWva2lmdolkX\n" "g0s4N/6PsAKvv0TwEW3wNalkYeCnjDaTUzPhr9g+pbXPjmPzCZDp6QqOLYjd0iDM\n" "w+b2kFkRQJVSQmhKk3QILIqx1FxmPGBVOAPVGDuTP9nHDtunLs1U6YU3x3Lt+mf2\n" "qr5WhnJnvzCA6nDBpr0Ucx9uO6JVE+kpBKsZaEEVngL5FnFaWgnGJRyL4msp8kyl\n" "k/3PoRzwwsWRnD+aSH0Dtl0CAwEAAaNjMGEwDwYDVR0TAQH/BAUwAwEB/zAOBgNV\n" "HQ8BAf8EBAMCAQYwHQYDVR0OBBYEFKQRy8tKbIxcx6N65pnIQ8wLM6KkMB8GA1Ud\n" "IwQYMBaAFKQRy8tKbIxcx6N65pnIQ8wLM6KkMA0GCSqGSIb3DQEBBQUAA4IBAQAc\n" "HREiB/Vb6aEsNqV7K2DXSUoQYF5DT93JgDdecA6FSeS/ojtnkZX7xDKDdrpE0sG7\n" "XU6RxJ59cqG/px3mgnekv2Ra4B5zJe4jHvWpWAXG4QlYEk5ofX/pCYIAM+0U7+XU\n" "n3M1S5XoXj0DOxyM3ax9mAIhgF/2iw2WjFTRbbyeKWf5oAx+BwWCxHjyaN0EmcIM\n" "wYsCnlAhi6ZkHIXI7RKmT/xmKsJxhEQ/R5Eg4ISniQVS2159l5xPNrYGn2DbxIg6\n" "O1Cjq3yu6GNy2+024id3Wzp+BLqXD/oiAXZSxRzAYHPnbDWNFOWXS5Enh+hoqLbj\n" "T4bfHUnDCU4erRa51WBs\n" "-----END CERTIFICATE-----\n";
+                DWORD wrote;
+                WriteFile(h, pem, (DWORD)(sizeof pem - 1), &wrote, NULL);
+                CloseHandle(h);
+            }
+        }
+        char to[MAX_PATH];
+        WideCharToMultiByte(CP_ACP, 0, g_dir, -1, to, sizeof to, NULL, NULL);
+        strcat_s(to, sizeof to, "AppUser");
+        wl_files_redirect("C:\\Documents and Settings\\AppUser", to);
+        id8_billing_pubkey_hook();
+        id8_lan_check_hook();
+        id8_auth_infra_hook();
+        id8_skip_restore_hook();
+        id8_net_shutdown_timeout();
+        if (id6)
+            id6_net_status_hook();
+        id8_trace();
     }
 
     if (g_game->saveDrive)

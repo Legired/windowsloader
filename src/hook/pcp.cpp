@@ -26,6 +26,7 @@ struct Server
     const char *name;
     WlPcpHandler handler;
     char last[256];
+    volatile LONG connects;
 };
 
 static Server g_servers[8];
@@ -52,6 +53,38 @@ const char *wl_pcp_value(const char *request, const char *keyword, char *value, 
             p++;
     }
     return value;
+}
+
+// Initial D 8's billing update dials the port named in the text answer and writes
+// the signature there. send() is done only when its remaining count hits 0; then
+// the client select()s and reads up to 8 bytes, succeeding if one of them is '$'.
+// Keep reading so a longer write is not stalled, and leave the socket up until
+// the client closes.
+static void billing_data(Server *srv, SOCKET s)
+{
+    char buf[1024];
+    int got = 0;
+    DWORD start = GetTickCount();
+    while (got < (int)sizeof buf && GetTickCount() - start < 1500)
+    {
+        u_long waiting = 0;
+        ioctlsocket(s, FIONREAD, &waiting);
+        if (!waiting)
+        {
+            if (got && GetTickCount() - start > 50)
+                break;
+            Sleep(5);
+            continue;
+        }
+        int n = recv(s, buf + got, (int)sizeof buf - got, 0);
+        if (n <= 0)
+            break;
+        got += n;
+        start = GetTickCount();
+    }
+    wl_log("pcp %s: billing data %d bytes", srv->name, got);
+    // The ack is not read here. Hold the socket so the client's send can finish.
+    Sleep(500);
 }
 
 static void session(Server *srv, SOCKET s)
@@ -99,8 +132,20 @@ static void session(Server *srv, SOCKET s)
         if (strcmp(request, srv->last))
             wl_log("pcp %s: \"%s\" -> \"%s\"", srv->name, request, response);
         snprintf(srv->last, sizeof srv->last, "%s", request);
+        int billing = strstr(response, "port=") != NULL;
         strcat(response, "\r\n");
         send(s, response, (int)strlen(response), 0);
+        // The signature goes to the port named above. The transfer on this socket
+        // completes when it sees '$'. The following nearfull read is a separate
+        // command and must still get the 8 hex digits.
+        if (billing)
+        {
+            Sleep(80);
+            char ack[8];
+            memset(ack, '$', sizeof ack);
+            int n = send(s, ack, sizeof ack, 0);
+            wl_log("pcp %s: billing ack %d", srv->name, n);
+        }
         if (!keep)
             return;
     }
@@ -135,10 +180,17 @@ static DWORD WINAPI server_thread(LPVOID arg)
             Sleep(100);
             continue;
         }
-        wl_log("pcp %s: the game is connected", srv->name);
-        session(srv, s);
+        // gcatcher (40110) reconnects ~15 Hz with empty probes — log the first few only.
+        LONG n = InterlockedIncrement(&srv->connects);
+        if (n <= 8 || (n <= 64 && (n & 7) == 0) || (n & 127) == 0)
+            wl_log("pcp %s: the game is connected (#%d)", srv->name, (int)n);
+        if (srv->port == 40108)
+            billing_data(srv, s);
+        else
+            session(srv, s);
         closesocket(s);
-        wl_log("pcp %s: closed", srv->name);
+        if (n <= 8 || (n <= 64 && (n & 7) == 0) || (n & 127) == 0)
+            wl_log("pcp %s: closed (#%d)", srv->name, (int)n);
     }
 }
 

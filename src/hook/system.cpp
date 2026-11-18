@@ -1795,6 +1795,53 @@ void wl_system_loopback_broadcast(int on)
     g_loopbackBroadcast = on;
 }
 
+// A game that finds its shop's server by broadcast (Initial D 8's server box) sends it to the server
+// its module names instead, the same port: asked at the first broadcast, the settings read by then;
+// 0, the broadcast refused as any other address of the local network
+static unsigned long (*g_broadcastTarget)(void);
+
+void wl_system_broadcast_to(unsigned long (*target)(void))
+{
+    g_broadcastTarget = target;
+}
+
+static unsigned short g_portFrom[16], g_portTo[16]; // network order
+static int g_portMaps;
+
+void wl_system_port_map(unsigned short from, unsigned short to)
+{
+    if (g_portMaps < 16)
+    {
+        g_portFrom[g_portMaps] = htons(from);
+        g_portTo[g_portMaps] = htons(to);
+        g_portMaps++;
+    }
+}
+
+unsigned short wl_system_mapped_port(unsigned short port)
+{
+    for (int i = 0; i < g_portMaps; i++)
+        if (g_portFrom[i] == port)
+            return g_portTo[i];
+    return port;
+}
+
+// The address with its port mapped (wl_system_port_map), in out[16]; NULL when it is not mapped
+static const struct sockaddr *port_mapped(const struct sockaddr *a, int len, unsigned char out[16])
+{
+    if (!g_portMaps || !a || len < 8 || ((const unsigned short *)a)[0] != 2 /* AF_INET */)
+        return NULL;
+    unsigned short port = ((const unsigned short *)a)[1], to = wl_system_mapped_port(port);
+    if (to == port)
+        return NULL;
+    memcpy(out, a, len > 16 ? 16 : len);
+    ((unsigned short *)out)[1] = to;
+    static volatile LONG told;
+    if (InterlockedIncrement(&told) <= 12)
+        wl_log("network: port %u taken to %u", ntohs(port), ntohs(to));
+    return (const struct sockaddr *)out;
+}
+
 static int(WINAPI *osendto)(UINT_PTR, const char *, int, int, const struct sockaddr *, int);
 static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const struct sockaddr *a, int len)
 {
@@ -1817,6 +1864,27 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
         }
         return osendto(s, buf, n, flags, (const struct sockaddr *)local, len);
     }
+    if (g_broadcastTarget && a && len >= 8 && ((const unsigned short *)a)[0] == 2 /* AF_INET */ && b[7] == 255 && !wl_busy() &&
+        !wl_is_system_caller(WL_CALLER))
+    {
+        unsigned long ip = g_broadcastTarget();
+        if (ip)
+        {
+            unsigned char to[16];
+            len = len > 16 ? 16 : len;
+            memcpy(to, a, len);
+            memcpy(to + 4, &ip, 4);
+            ((unsigned short *)to)[1] = wl_system_mapped_port(((const unsigned short *)to)[1]);
+            static volatile LONG told;
+            if (InterlockedIncrement(&told) == 1)
+            {
+                char t[32], u[32], where[128];
+                wl_log("sendto %s: to %s instead, the shop's server [%s]", sockaddr_text(a, len, t, sizeof t),
+                       sockaddr_text((const struct sockaddr *)to, len, u, sizeof u), where_of(WL_CALLER, where, sizeof where));
+            }
+            return osendto(s, buf, n, flags, (const struct sockaddr *)to, len);
+        }
+    }
     if (g_cabinetNet && a && len >= 8 && ((const unsigned short *)a)[0] == 2 /* AF_INET */ && (b[4] << 16 | b[5] << 8 | b[6]) == g_cabinetNet)
     {
         static volatile LONG dropped;
@@ -1826,6 +1894,12 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
             wl_log("sendto %s: dropped, the cabinet is alone on its network [%s]", sockaddr_text(a, len, t, sizeof t), where_of(WL_CALLER, where, sizeof where));
         }
         return n;
+    }
+    unsigned char mapped[16];
+    if (const struct sockaddr *m = port_mapped(a, len, mapped))
+    {
+        a = m;
+        len = len > 16 ? 16 : len;
     }
     if (!wl_busy() && !wl_is_system_caller(WL_CALLER) && lan_refused(a, len, "sendto", WL_CALLER))
         return -1;

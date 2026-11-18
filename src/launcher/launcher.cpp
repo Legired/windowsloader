@@ -1088,12 +1088,14 @@ int wmain(int argc, wchar_t **argv)
     else if (write < 0)
         say("  writes: none, all refused (the game's folder only read)\n");
 
-    // Closing the launcher (Ctrl+C, agent stop) takes the game and its children down with it
+    // Closing the launcher (Ctrl+C, agent stop) takes the game and its children down with it. A
+    // child started with CREATE_BREAKAWAY_FROM_JOB may leave it (BREAKAWAY_OK): the hook's helper
+    // that starts the game again after it quits for its test mode (Initial D 8).
     HANDLE job = CreateJobObjectW(NULL, NULL);
     if (job)
     {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {0};
-        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
         if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li))
         {
             CloseHandle(job);

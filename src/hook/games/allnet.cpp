@@ -102,6 +102,8 @@ static int title_artemis(void)
     return g_titleArtemis;
 }
 
+static unsigned long aime_artemis_ip(void); // billing DNS → TITLE_HOST before its definition
+
 static char g_router[16]; // the cabinet's gateway, "192.168.172.1"
 
 // ------------------------------------------------------------------------------
@@ -378,6 +380,39 @@ static const char *address_of(const char *name)
     char decoded[256] = "";
     if (name)
         rot13(name, decoded, sizeof decoded);
+    // Billing host (ib.naominet.jp): resolve to Artemis's real LAN IP so alpb fills Auth Server IP
+    // and dials :8443 on the title host (Docker-published). 192.0.2.1 never lands in that field.
+    if (name && title_artemis() && (!_stricmp(name, "ib.naominet.jp") || !_stricmp(decoded, "ib.naominet.jp")))
+    {
+        static char billingIp[16];
+        unsigned long ip = aime_artemis_ip();
+        if (ip && ip != INADDR_NONE)
+        {
+            const unsigned char *b = (const unsigned char *)&ip;
+            snprintf(billingIp, sizeof billingIp, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+            return billingIp;
+        }
+    }
+    // Initial D 7's game servers (initialD.ini USERDB/MATCH/EVENT_SERVER_ADDR_n: id7-gm01.sega-initiald.net,
+    // linux050.am3.sega.co.jp...): Initial D 7 has no server list from the shop's database, as Initial D
+    // 8 has, and dials those names itself. All on the title host, as the billing.
+    size_t nlen = name ? strlen(name) : 0;
+    static const char *const games[] = {".sega-initiald.net", ".am3.sega.co.jp", "sega-initiald.cn"};
+    for (int i = 0; name && title_artemis() && i < (int)(sizeof games / sizeof games[0]); i++)
+    {
+        size_t g = strlen(games[i]);
+        if (nlen >= g && !_stricmp(name + nlen - g, games[i]))
+        {
+            static char gameIp[16];
+            unsigned long ip = aime_artemis_ip();
+            if (ip && ip != INADDR_NONE)
+            {
+                const unsigned char *b = (const unsigned char *)&ip;
+                snprintf(gameIp, sizeof gameIp, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+                return gameIp;
+            }
+        }
+    }
     for (int i = 0; name && i < (int)(sizeof local / sizeof local[0]); i++)
         if (!_stricmp(name, local[i]) || !_stricmp(decoded, local[i]))
             return ALLNET_ADDRESS;
@@ -495,6 +530,19 @@ static int WSAAPI allnet_getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA 
     return ogetaddrinfo(a ? a : node, service, hints, result);
 }
 
+static hostent *(WSAAPI *ogethostbyname)(const char *);
+static hostent *WSAAPI allnet_gethostbyname(const char *name)
+{
+    const char *a = address_of(name);
+    log_name("gethostbyname", name, a);
+    if (a == g_absent)
+    {
+        WSASetLastError(WSAHOST_NOT_FOUND);
+        return NULL;
+    }
+    return ogethostbyname(a ? a : name); // an address's text gives its own hostent
+}
+
 static unsigned long aime_artemis_ip(void)
 {
     title_from_options();
@@ -533,28 +581,59 @@ static int to_server(const sockaddr *a, int len, sockaddr_in *to, const char *ho
         // hello/campaign to Artemis :22345 made amdaemon close the reader and
         // the attract screen show "Aime under maintenance". /api/user/load still
         // goes to Artemis; lookup below returns this cabinet's aime_user.
-        int port = in->sin_addr.s_addr != ALLNET_ADDRESS_N ? 0 : in->sin_port == htons(80) ? g_serverPort : in->sin_port == htons(22345) ? AIME_PORT : 0;
-        // Only the title host:80. amlog and other Sega :80 used to be sent to ABaaS too,
-        // and amdaemon then wrote SystemError 4102.
         unsigned long titleIp = title_artemis() ? aime_artemis_ip() : 0;
-        int titleProxy = titleIp && in->sin_port == htons(80) && in->sin_addr.s_addr == titleIp;
-        if (InterlockedIncrement(&logged) <= 80)
+        int titlePort = g_titleHostPort > 0 && g_titleHostPort < 65536 ? g_titleHostPort : 80;
+        // ALL.Net PowerOn (192.0.2.1:80): Artemis TITLE_HOST:TITLE_PORT, else local :40180.
+        // Aimedb :22345 stays local.
+        int port = 0;
+        if (in->sin_addr.s_addr == ALLNET_ADDRESS_N)
+        {
+            if (in->sin_port == htons(80))
+                port = titleIp ? -1 : g_serverPort; // -1: ArcServer below
+            else if (in->sin_port == htons(22345))
+                port = AIME_PORT;
+        }
+        // Title host:80 (uri from PowerOn) -> TITLE_HOST:TITLE_PORT. ID8's AUTH client often writes
+        // the peer IP in host order into sin_addr (3.10.168.192 for 192.168.10.3), so match both.
+        int titleProxy = 0;
+        if (titleIp && in->sin_port == htons(80))
+        {
+            unsigned long titleHost = ntohl(titleIp);
+            unsigned long gwNet = inet_addr(g_router[0] ? g_router : "192.168.1.1");
+            unsigned long gwHost = gwNet != INADDR_NONE ? ntohl(gwNet) : 0xC0A80101u;
+            if (in->sin_addr.s_addr == titleIp || in->sin_addr.s_addr == titleHost ||
+                (gwNet != INADDR_NONE && (in->sin_addr.s_addr == gwNet || in->sin_addr.s_addr == gwHost)))
+                titleProxy = 1;
+        }
+        static volatile LONG loggedLocal;
+        int local = in->sin_addr.s_addr == htonl(INADDR_LOOPBACK);
+        if (InterlockedIncrement(local ? &loggedLocal : &logged) <= 80)
         {
             const unsigned char *b = (const unsigned char *)&in->sin_addr;
-            if (titleProxy)
-                wl_log("allnet: %s %u.%u.%u.%u:%u -> 127.0.0.1:%d (Artemis proxy)", how, b[0], b[1], b[2], b[3],
-                       ntohs(in->sin_port), TITLE_PORT);
+            if (titleProxy || port < 0)
+            {
+                const unsigned char *t = (const unsigned char *)&titleIp;
+                wl_log("allnet: %s %u.%u.%u.%u:%u -> %u.%u.%u.%u:%d (Artemis)", how, b[0], b[1], b[2], b[3], ntohs(in->sin_port), t[0],
+                       t[1], t[2], t[3], titlePort);
+            }
             else
                 wl_log("allnet: %s %u.%u.%u.%u:%u%s", how, b[0], b[1], b[2], b[3], ntohs(in->sin_port), port ? " -> this PC's server" : "");
         }
-        if (titleProxy)
+        if (titleProxy || port < 0)
         {
             *to = *in;
-            to->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            to->sin_port = htons(TITLE_PORT);
+            to->sin_addr.s_addr = titleIp;
+            to->sin_port = htons((u_short)titlePort);
             return 1;
         }
-        if (port)
+        // Billing HTTPS (ib.naominet.jp:8443) → Artemis billing (needs :8443 open on TITLE_HOST).
+        if (titleIp && in->sin_addr.s_addr == ALLNET_ADDRESS_N && in->sin_port == htons(8443))
+        {
+            *to = *in;
+            to->sin_addr.s_addr = titleIp;
+            return 1;
+        }
+        if (port > 0)
         {
             *to = *in;
             to->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -568,6 +647,45 @@ static int to_server(const sockaddr *a, int len, sockaddr_in *to, const char *ho
 static int(WSAAPI *oconnect)(SOCKET, const sockaddr *, int);
 static int WSAAPI allnet_connect(SOCKET s, const sockaddr *a, int len)
 {
+    // A socket with no address yet. ID8's shop database does this while "get Server List" is
+    // waiting for the RSA hello: the port is still 0. Port 80 is the title HTTP server, which
+    // never sends that hello, so certification times out and the cabinet shows 8303. The shop
+    // database (initialD.ini STORE_DB_SERVER_PORT_TCP) is 51783. Other games keep port 80.
+    sockaddr_in rewritten, mapped;
+    if (a && len >= (int)sizeof(sockaddr_in) && a->sa_family == AF_INET)
+    {
+        const sockaddr_in *in = (const sockaddr_in *)a;
+        // A port another game's server answers on (wl_system_port_map: Initial D 7's on Initial D 8's)
+        unsigned short port = wl_system_mapped_port(in->sin_port);
+        if (port != in->sin_port && in->sin_addr.s_addr)
+        {
+            mapped = *in;
+            mapped.sin_port = port;
+            static volatile LONG told;
+            if (InterlockedIncrement(&told) <= 12)
+                wl_log("allnet: connect port %u taken to %u", ntohs(in->sin_port), ntohs(port));
+            a = (const sockaddr *)&mapped;
+            in = &mapped;
+        }
+        if (in->sin_addr.s_addr == 0)
+        {
+            unsigned long titleIp = wl_allnet_artemis_ip();
+            if (titleIp)
+            {
+                int shopDb = wl_game_name() && (!strcmp(wl_game_name(), "initiald8") || !strcmp(wl_game_name(), "initiald7"));
+                rewritten = *in;
+                rewritten.sin_family = AF_INET;
+                rewritten.sin_addr.s_addr = titleIp;
+                if (!rewritten.sin_port)
+                    rewritten.sin_port = htons(shopDb ? 51783 : 80);
+                static volatile LONG once;
+                if (InterlockedIncrement(&once) <= 4)
+                    wl_log("allnet: connect 0.0.0.0:0 -> Artemis :%u", ntohs(rewritten.sin_port));
+                a = (const sockaddr *)&rewritten;
+                len = (int)sizeof rewritten;
+            }
+        }
+    }
     sockaddr_in to;
     if (to_server(a, len, &to, "connect"))
         return oconnect(s, (const sockaddr *)&to, sizeof to);
@@ -621,6 +739,8 @@ static void respond(SOCKET c, int status, const char *headers, const char *body,
     send_all(c, body, n);
 }
 
+static int title_forward(const char *method, const char *path, const char *body, int n, unsigned char *out, int room);
+
 // ALL.Net's servlets: PowerOn, the authentication, and DownloadOrder, the network delivery's
 // question (nothing to download: uri=null)
 static void allnet_servlet(SOCKET c, const char *what, const char *body, int n, int dfi)
@@ -653,11 +773,56 @@ static void allnet_servlet(SOCKET c, const char *what, const char *body, int n, 
     wl_log("allnet: %s: %s", what, (char *)form);
     LeaveCriticalSection(&g_inflateLock);
 
-    char text[1024];
+    char text[2048];
     int tn;
     if (!strcmp(what, "PowerOn"))
     {
         title_from_options();
+        // Artemis: forward the decoded form (plain), patch empty Id8 uri, then DFI-wrap for the game.
+        if (title_artemis())
+        {
+            unsigned char ans[2048];
+            int an = title_forward("POST", "/sys/servlet/PowerOn", (const char *)form, len, ans, sizeof ans - 1);
+            if (an > 0)
+            {
+                ans[an] = 0;
+                char *p = (char *)ans;
+                while (an > 0 && (p[an - 1] == '\n' || p[an - 1] == '\r'))
+                    p[--an] = 0;
+                char *u = strstr(p, "uri=");
+                int uriEmpty = !u || u[4] == '&' || u[4] == 0;
+                char *h = strstr(p, "host=");
+                int hostEmpty = !h || h[5] == '&' || h[5] == 0;
+                if (uriEmpty || hostEmpty)
+                {
+                    char fixed[2048];
+                    if (uriEmpty)
+                    {
+                        char *stat = strstr(p, "stat=");
+                        char *amp = stat ? strchr(stat, '&') : NULL;
+                        if (amp)
+                            snprintf(fixed, sizeof fixed, "%.*s&uri=http://%s/%s", (int)(amp - p), p, g_titleUri, amp);
+                        else if (stat)
+                            snprintf(fixed, sizeof fixed, "%s&uri=http://%s/", p, g_titleUri);
+                        else
+                            snprintf(fixed, sizeof fixed, "uri=http://%s/&%s", g_titleUri, p);
+                    }
+                    else
+                        snprintf(fixed, sizeof fixed, "%s", p);
+                    if (hostEmpty || !strstr(fixed, "host=") || (strstr(fixed, "host=") && strstr(fixed, "host=")[5] == '&'))
+                    {
+                        size_t L = strlen(fixed);
+                        snprintf(fixed + L, sizeof fixed - L, "&host=%s", g_titleUri);
+                    }
+                    tn = snprintf(text, sizeof text, "%s\n", fixed);
+                }
+                else
+                    tn = snprintf(text, sizeof text, "%s\n", p);
+                wl_log("allnet: PowerOn from Artemis (%d bytes), answered %d", an, tn);
+                goto poweron_send;
+            }
+            wl_log("allnet: PowerOn Artemis forward failed, local answer");
+        }
         // The PC's own time zone and time
         TIME_ZONE_INFORMATION tz;
         DWORD dst = GetTimeZoneInformation(&tz);
@@ -683,6 +848,7 @@ static void allnet_servlet(SOCKET c, const char *what, const char *body, int n, 
                       "utc_time=%04u-%02u-%02uT%02u:%02u:%02uZ&setting=1&res_ver=3&token=%s\n",
                       uri, host, bias < 0 ? '-' : '+', labs(bias) / 60, labs(bias) % 60, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
                       t.wSecond, token);
+    poweron_send:;
     }
     else
         tn = snprintf(text, sizeof text, "stat=1&serial=%s&uri=null\n", serial);
@@ -1657,6 +1823,11 @@ void wl_allnet_allow_artemis(void)
     wl_system_allow_check(artemis_address);
 }
 
+unsigned long wl_allnet_artemis_ip(void)
+{
+    return title_artemis() ? aime_artemis_ip() : 0;
+}
+
 // In the game: its title server here (LOCAL), or Artemis (TITLE_SERVER=ARTEMIS); connections to :80
 void wl_allnet_game(void)
 {
@@ -1696,6 +1867,16 @@ void wl_allnet_start(unsigned gateway)
     wl_log("allnet: amdaemon's imports taken: DnsQuery_A %d, DnsQueryEx %d, getaddrinfo %d, connect %d, WSAConnect %d, BCryptGenerateSymmetricKey %d; the "
            "shop's router at %s",
            dnsA, dnsEx, gai, con, wsaCon, key, g_router);
+    // The billing's own libcurl (Initial D 8's alpb) resolves and connects by itself
+    HMODULE curl = GetModuleHandleW(L"libcurl.dll");
+    if (curl)
+    {
+        int cgai = wl_patch_iat(curl, "WS2_32.dll", (const char *)(ULONG_PTR)52, (void *)allnet_gethostbyname, (void **)&ogethostbyname) ||
+                   wl_patch_iat(curl, "WS2_32.dll", "gethostbyname", (void *)allnet_gethostbyname, (void **)&ogethostbyname);
+        int ccon = wl_patch_iat(curl, "WS2_32.dll", (const char *)(ULONG_PTR)4, (void *)allnet_connect, (void **)&oconnect) ||
+                   wl_patch_iat(curl, "WS2_32.dll", "connect", (void *)allnet_connect, (void **)&oconnect);
+        wl_log("allnet: libcurl's imports taken: names %d, connect %d", cgai, ccon);
+    }
     HANDLE t = CreateThread(NULL, 0, server_thread, NULL, 0, NULL);
     if (t)
         CloseHandle(t);
