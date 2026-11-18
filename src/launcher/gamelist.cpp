@@ -104,6 +104,12 @@ const WlKnownGame g_wlKnownGames[] = {
      "(option CABINET) ; ALL.Net, Aime et le serveur de titre joués sur ce PC : partie invité (course, résultats, game "
      "over), retour de force par la carte du volant sur COM1. Reste le serveur de matching (GAME SERVER BAD, pas de "
      "course en réseau)."), WL_FEATURE_PARTLY, WL_FEATURE_NO},
+    {"Initial D THE ARCADE", "idac", "", {L"GameProject-Win64-Shipping.exe"}, {0}, {L"..\\..\\..\\..\\AMDaemon\\amdaemon.exe"}, 0,
+     L"launch=Cabinet ABSLOG=\"..\\..\\..\\..\\..\\Userdata\\GameProject.log\" -Master -UserDir=\"..\\..\\..\\Userdata\" -NotInstalled -UNATTENDED",
+     WL_N("Sega ALLS (64 bits)"), "2021", WL_GAME_PARTLY,
+     WL_N("Plateforme ALLS (amdaemon), carte d'E/S IO4, levier en H, lecteur Aime (COM3), carte moteur 838-15069 (COM1 : couple, "
+          "vibration, amortisseur), lampes (COM2) ; en ligne sur ArcServer ou ARTEMiS (TITLE_SERVER). À essayer."),
+     WL_FEATURE_YES, WL_FEATURE_NO},
     {"Wangan Midnight Maximum Tune 6", "wmmt6", "", {L"wmn6r.exe"}, {0xC4B9C773}, {NULL}, 0, NULL, WL_N("Namco System ES3X (64 bits)"), "2018", WL_GAME_PARTLY,
      WL_N("Clé HASP (identifiant 2808), carte JVS Namco, terminal de salle joué, lecteur Banapass sans carte, hors ligne (sans "
      "ALL.Net) : course en mode Story. Retour de force par la carte du volant sur COM1, une fois STEERING POWER mis à ON "

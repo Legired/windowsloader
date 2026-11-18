@@ -128,6 +128,7 @@ add_library(wl_hook SHARED
     src/hook/inputs.cpp
     src/hook/agent.cpp
     src/hook/camera.cpp
+    src/hook/nfcreader.cpp
     src/hook/mfcamera.cpp
     src/hook/link.cpp
     src/hook/game.cpp
@@ -183,8 +184,8 @@ find_package(SDL3 CONFIG REQUIRED)
 if(WL_D3D8TO9)
     target_compile_definitions(wl_hook PRIVATE WL_D3D8TO9)
 endif()
-target_link_libraries(wl_hook PRIVATE minhook ${WL_D3D8TO9} SDL3::SDL3-static dxguid user32 advapi32 gdi32 winmm ole32 oleaut32 imm32 version setupapi hid shell32 uuid ws2_32 dxgi dwmapi opengl32 delayimp)
+target_link_libraries(wl_hook PRIVATE minhook ${WL_D3D8TO9} SDL3::SDL3-static dxguid user32 advapi32 gdi32 winmm ole32 oleaut32 imm32 version setupapi hid shell32 uuid ws2_32 dxgi dwmapi opengl32 winscard delayimp)
 # The settings menu's OpenGL (menu.cpp): opengl32.dll loaded only by a game that uses it
 if(MSVC)
-    target_link_options(wl_hook PRIVATE /DELAYLOAD:opengl32.dll)
+    target_link_options(wl_hook PRIVATE /DELAYLOAD:opengl32.dll /DELAYLOAD:winscard.dll)
 endif()

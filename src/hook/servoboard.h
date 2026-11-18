@@ -18,6 +18,14 @@
 // Daytona, Ford Racing, GRID and DiRT) are played by their games' modules.
 void wl_servoboard_register(const char *port);
 
+// The ALLS motor board 838-15069 as THE ARCADE drives it (segatools' board/ffb.c, public domain): 80
+// on/off, 84 the torque (direction, force: 00 to the right, as the servoboard's), 85 a rumble (its
+// strength 0..127, its period 0..40), 86 a damper (0..40). The rumble and the damper are played by the
+// wheel itself (ffb.h's vibration, damper and spring), each under its gain (0 to 2: 1 as the game
+// asks); spring: the damper's share given as a pull to the centre too, as a cabinet's wheel has.
+// Called before the game opens the port
+void wl_servoboard_838_15069(double constant, double rumble, double damper, double spring);
+
 // K.O. Drive's and Sonic's power-on tests turn the wheel each way with the motor and stop on an
 // error (K.O. Drive 1001; Sonic looks for the board on the next port) unless the wheel went. Once
 // asked for, from the board's reset to the gain set at the test's end, the wheel is the one the

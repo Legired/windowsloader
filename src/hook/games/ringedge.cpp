@@ -40,6 +40,7 @@
 #include "lang.h"
 #include "link.h"
 #include "log.h"
+#include "nfcreader.h"
 #include "outputs.h"
 #include "pcp.h"
 #include "vdev.h"
@@ -2486,6 +2487,7 @@ static const WlGameOption g_id8Options[] = {
      WL_N("Les 20 chiffres de ta carte. Insert pose ta carte Initial D dans le lecteur : ses donnÃ©es sont sur ArcServer (copie dans le "
           "dossier du jeu, cards\\). Sans carte encore, achÃ¨te-en une dans le jeu : elle sera gardÃ©e sous ce numÃ©ro."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
+    WL_CARD_READER_OPTIONS,
 };
 
 static const WlGameOption g_creditOptions[] = {

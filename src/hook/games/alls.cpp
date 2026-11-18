@@ -25,6 +25,12 @@
 // The network services the cabinet reaches, ALL.Net, Aime and the game's title server, are played
 // on this PC (allnet.cpp). The launcher starts the game with -launch=MiniCabinet and amdaemon with
 // its settings for a cabinet alone (launcher.cpp).
+// Initial D THE ARCADE (SDGT, x64, Unreal Engine 4) the same way, as segatools' idachook has it
+// (Unlicense; its devices and values, not its code): DAC\AMDaemonmdaemon.exe and
+// DAC\WindowsNoEditor\GameProject\Binaries\Win64\GameProject-Win64-Shipping.exe; the IO4 board
+// with an H shifter, the Aime reader on COM3 (837-15286, or 837-15396 with DIP switch 2), the motor
+// board 838-15069 on COM1, the LED board 837-15070 on COM2; its DIP switches and free play in
+// AMFS\sysfile.dat; its IndRun.dll plugin given the cabinet's computer, user and Windows.
 
 #include <windows.h>
 #include <winioctl.h>
@@ -34,6 +40,7 @@
 
 #include "display.h"
 #include "servoboard.h"
+#include "settings.h"
 #include "game.h"
 #include "link.h"
 #include "hooks.h"
@@ -41,6 +48,7 @@
 #include "jvs.h"
 #include "lang.h"
 #include "log.h"
+#include "nfcreader.h"
 #include "outputs.h"
 #include "vdev.h"
 #include "vhid.h"
@@ -61,8 +69,13 @@ struct AllsGame
 static const AllsGame g_games[] = {
     {L"Todoroki-Win64-Shipping.exe", "swdc", "Sega World Drivers Championship", "SDDS", "ACA4", "ALLS MX2.1", 0, "COM3", "837-15396", 0x94},
     {L"InitialD0_DX11_Nu.exe", "idz", "Initial D Arcade Stage Zero", "SDDF", "AAV2", "Nu 1.1", 1, "COM10", "837-15286", 0x92},
+    {L"GameProject-Win64-Shipping.exe", "idac", "Initial D THE ARCADE", "SDGT", "ACA4", "ALLS MX2.1", 0, "COM3", "837-15286", 0x92},
 };
 static const AllsGame *g_game;
+#define IS_IDAC (g_game == &g_games[2])
+// THE ARCADE's reader, as its DIP switch 2 (the cabinet's type) gives it: SWDC's 837-15396 (firmware
+// 94, update_15396_6728_94.bin) when on, Initial D Zero's 837-15286 (92) when off
+static int g_idacGen3;
 
 static wchar_t g_root[MAX_PATH]; // the copy's folder, where game.bat is (Nu: the game's)
 
@@ -379,10 +392,18 @@ static int input_raw(int i)
     return s && s->writer ? (int)s->raw[i] : wl_input_get(&g_table[i]);
 }
 
+static int g_idacIo4; // THE ARCADE's switches (idac_io4_input)
+static void idac_io4_input(unsigned char *r);
+
 static void io4_input(unsigned char *r, int length)
 {
     if (length < 64)
         return;
+    if (g_idacIo4)
+    {
+        idac_io4_input(r);
+        return;
+    }
     r[0] = 0x01;
     put16(r + 1, (unsigned)input_raw(IN_STEERING));
     put16(r + 3, (unsigned)input_raw(IN_GAS));
@@ -548,6 +569,57 @@ static void idz_jvs_state(WlJvsState *s)
     s->analog[0] = (unsigned short)input_raw(IDZ_STEERING);
     s->analog[1] = (unsigned short)input_raw(IDZ_GAS);
     s->analog[2] = (unsigned short)input_raw(IDZ_BRAKE);
+}
+
+// Initial D THE ARCADE's IO4 (segatools' games/idachook/io4.c): player 1's switches as SWDC's (Test
+// bit 9, Start 7, Service 6, up, down, left, right 5 to 2, the view 1), the H shifter on player 2's
+// bits 5 to 2 as Initial D Zero's (1 up and left...), the wheel and the pedals on ADCs 0 to 2, each
+// 16 bits
+static WlInput g_idacInputs[IDZ_COUNT] = {
+    {"Steering", "P1_Steer", WL_INPUT_AXIS, 0, 0xFFFF, 0x8000},
+    {"Accelerator", "P1_Gas", WL_INPUT_ANALOG, 0, 0xFFFF, 0},
+    {"Brake", "P1_Brake", WL_INPUT_ANALOG, 0, 0xFFFF, 0},
+    {"Coin", "P1_Coin", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Test", "Test", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Service", "P1_Service", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Start", "P1_Start", WL_INPUT_SWITCH, 0, 1, 0},
+    {"ViewChange", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Up", "SelectUp", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Down", "SelectDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Left", "SelectLeft", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Right", "SelectRight", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear1", "Gear1", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear2", "Gear2", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear3", "Gear3", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear4", "Gear4", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear5", "Gear5", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear6", "Gear6", WL_INPUT_SWITCH, 0, 1, 0},
+    {"GearUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
+    {"GearDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
+};
+
+static void idac_io4_input(unsigned char *r)
+{
+    r[0] = 0x01;
+    put16(r + 1, (unsigned)input_raw(IDZ_STEERING));
+    put16(r + 3, (unsigned)input_raw(IDZ_GAS));
+    put16(r + 5, (unsigned)input_raw(IDZ_BRAKE));
+    int coin = input_raw(IDZ_COIN);
+    if (coin && !g_coinWas)
+        InterlockedIncrement(&g_coins);
+    g_coinWas = coin;
+    put16(r + 25, (unsigned)(g_coins << 8));
+    static const struct
+    {
+        int input, bit;
+    } map[] = {{IDZ_TEST, 9}, {IDZ_START, 7}, {IDZ_SERVICE, 6}, {IDZ_UP, 5}, {IDZ_DOWN, 4}, {IDZ_LEFT, 3}, {IDZ_RIGHT, 2}, {IDZ_VIEW, 1}};
+    unsigned p1 = 0;
+    for (int i = 0; i < (int)(sizeof map / sizeof map[0]); i++)
+        if (input_raw(map[i].input))
+            p1 |= 1u << map[i].bit;
+    put16(r + 29, p1);
+    put16(r + 31, (unsigned)(idz_shifter() >> 8)); // Initial D Zero's JVS bits 13 to 10 are IO4's 5 to 2
+    r[33] = (unsigned char)g_io4Status;
 }
 
 static WlJvsBoard g_idzJvs = {"\\\\.\\mxjvs", "SEGA ENTERPRISES,LTD.;I/O BD JVS;837-14572;Ver1.00;2005/10", 2, 2, 2, 8, 10, 20, idz_jvs_state, NULL};
@@ -906,6 +978,12 @@ static unsigned char aime_firmware(void)
     if (found >= 0)
         return (unsigned char)found;
     found = g_game->aimeFirmware;
+    if (IS_IDAC)
+    {
+        found = g_idacGen3 ? 0x94 : 0x92;
+        wl_log("aime: reader firmware version %02x (THE ARCADE, %s)", found, g_idacGen3 ? "837-15396" : "837-15286");
+        return (unsigned char)found;
+    }
     wchar_t pattern[MAX_PATH];
     swprintf(pattern, MAX_PATH, L"%s\\update_*.bin", g_root);
     WIN32_FIND_DATAW f;
@@ -931,6 +1009,86 @@ static unsigned char aime_firmware(void)
     return (unsigned char)found;
 }
 
+// The real reader's card, when CARD_READER chose one; a FeliCa answered as an Amusement IC card: its
+// PMm (segatools' iccard/felica.c, public domain), system code 88B4
+static WlNfcCard g_aimeReal;
+static const unsigned char g_aicPmm[8] = {0x00, 0xF1, 0x00, 0x00, 0x00, 0x01, 0x43, 0x00};
+
+// 71: the card's IDm (8 bytes), then a FeliCa frame (its length, the command, ...); the answer the
+// same way, the command + 1, the IDm after it but for a poll. As segatools' felica.c answers: poll
+// (00) the IDm and PMm (and the system code asked for), the system codes (0C), a read (06: block 82
+// the IDm and 00 78 00..., the others zeros), a write (08) and the AIC's A4 accepted
+static void aime_felica(const unsigned char *r, int n, int felica)
+{
+    const unsigned char *p = r + 5, *f = p + 8;
+    if (!felica || n < 10 || f[0] < 2 || 8 + f[0] > n || memcmp(p, g_aimeReal.idm, 8))
+    {
+        aime_answer(r, 1, NULL, 0);
+        return;
+    }
+    int code = f[1], len = f[0];
+    unsigned char a[250];
+    int k = 1;
+    a[k++] = (unsigned char)(code + 1);
+    if (code != 0x00)
+    {
+        if (len < 10 || memcmp(f + 2, g_aimeReal.idm, 8))
+        {
+            aime_answer(r, 1, NULL, 0);
+            return;
+        }
+        memcpy(a + k, g_aimeReal.idm, 8);
+        k += 8;
+    }
+    switch (code)
+    {
+    case 0x00: // poll: system code, request code, time slot
+        memcpy(a + k, g_aimeReal.idm, 8);
+        memcpy(a + k + 8, g_aicPmm, 8);
+        k += 16;
+        if (len >= 5 && f[4] == 0x01)
+        {
+            a[k++] = 0x88;
+            a[k++] = 0xB4;
+        }
+        break;
+    case 0x0C: // the system codes
+        a[k++] = 1;
+        a[k++] = 0x88;
+        a[k++] = 0xB4;
+        break;
+    case 0x06: // read without encryption: services (count, codes), blocks (count, 2 bytes each)
+    {
+        int at = 10, services = at < len ? f[at] : 0;
+        at += 1 + services * 2;
+        int blocks = at < len ? f[at] : 0;
+        at++;
+        a[k++] = 0, a[k++] = 0; // status
+        a[k++] = (unsigned char)blocks;
+        for (int i = 0; i < blocks && k + 16 <= (int)sizeof a; i++, at += 2)
+        {
+            int b = at + 1 < len ? f[at + 1] : 0;
+            memset(a + k, 0, 16);
+            if (b == 0x82)
+            {
+                memcpy(a + k, g_aimeReal.idm, 8);
+                a[k + 9] = 0x78;
+            }
+            k += 16;
+        }
+        break;
+    }
+    case 0x08: // write without encryption
+        a[k++] = 0, a[k++] = 0;
+        break;
+    default: // A4, the AIC's own
+        a[k++] = 0;
+        break;
+    }
+    a[0] = (unsigned char)k;
+    aime_answer(r, 0, a, k);
+}
+
 static void aime_request(const unsigned char *r, int length)
 {
     int addr = r[1], cmd = r[3], n = length > 4 ? r[4] : 0;
@@ -951,8 +1109,25 @@ static void aime_request(const unsigned char *r, int length)
     }
     static const unsigned char none = 0;
     unsigned char block[16] = {0};
-    aime_card_id();
-    int present = aime_card_held();
+    // The card: the emulated one (Insert / P1_Card), or the one on the PC's real reader (CARD_READER,
+    // nfcreader.h): a MIFARE Aime or Banapass as the emulated one, its UID and its access code; a
+    // FeliCa as an Amusement IC card (its IDm, the AIC PMm), answered through 71 below
+    int present, felica = 0;
+    if (wl_nfc_mode() != WL_NFC_EMULATED)
+    {
+        present = wl_nfc_card(&g_aimeReal);
+        felica = present && g_aimeReal.type == WL_NFC_FELICA;
+        if (present && !felica)
+        {
+            memcpy(g_aimeUid, g_aimeReal.uid + (g_aimeReal.uidLength >= 7 ? 3 : 0), 4);
+            memcpy(g_aimeBcd, g_aimeReal.access, 10);
+        }
+    }
+    else
+    {
+        aime_card_id();
+        present = aime_card_held();
+    }
     switch (cmd)
     {
     case 0x62: // reset
@@ -966,10 +1141,20 @@ static void aime_request(const unsigned char *r, int length)
     }
         break;
     case 0x32: // hardware version
-        aime_answer(r, 0, g_game->aimeHardware, (int)strlen(g_game->aimeHardware));
+    {
+        const char *hardware = IS_IDAC && g_idacGen3 ? "837-15396" : g_game->aimeHardware;
+        aime_answer(r, 0, hardware, (int)strlen(hardware));
+    }
         break;
-    case 0x42: // poll: MIFARE when Insert / P1_Card is held
-        if (present)
+    case 0x42: // poll: MIFARE when Insert / P1_Card is held (or a real card is on the reader)
+        if (felica)
+        {
+            unsigned char poll[19] = {1, 0x20, 0x10};
+            memcpy(poll + 3, g_aimeReal.idm, 8);
+            memcpy(poll + 11, g_aicPmm, 8);
+            aime_answer(r, 0, poll, 19);
+        }
+        else if (present)
         {
             unsigned char poll[7] = {1, 0x10, 4, g_aimeUid[0], g_aimeUid[1], g_aimeUid[2], g_aimeUid[3]};
             aime_answer(r, 0, poll, 7);
@@ -980,9 +1165,11 @@ static void aime_request(const unsigned char *r, int length)
     case 0x52: // a card's block (UID + block number in the request)
     {
         int blockNo = n >= 5 ? r[9] : 0;
-        if (present)
+        if (present && !felica)
         {
-            if (blockNo == 0)
+            if (wl_nfc_mode() != WL_NFC_EMULATED && g_aimeReal.blocksRead && blockNo < 3) // the real card's own blocks
+                memcpy(block, g_aimeReal.blocks[blockNo], 16);
+            else if (blockNo == 0)
             {
                 memcpy(block, g_aimeUid, 4);
                 block[4] = (unsigned char)(g_aimeUid[0] ^ g_aimeUid[1] ^ g_aimeUid[2] ^ g_aimeUid[3]);
@@ -998,6 +1185,9 @@ static void aime_request(const unsigned char *r, int length)
     }
     case 0x61: // hex data
         aime_answer(r, n == 0x2B ? 0x20 : 0, NULL, 0);
+        break;
+    case 0x71: // a FeliCa command passed to the card
+        aime_felica(r, n, felica);
         break;
     default: // 40/41 radio on/off, 43 select, 50/51/54/55 keys, 60 update mode...
         aime_answer(r, 0, NULL, 0);
@@ -1598,6 +1788,7 @@ static const WlGameOption g_swdcOptions[] = {
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, aime_access_apply},
+    WL_CARD_READER_OPTIONS,
     {"LINK", WL_N("Link en LAN (adresses des PC)"),
      WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "
           "Vide : la borne reste seule. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),
@@ -1621,6 +1812,60 @@ static const WlGameOption g_idzOptions[] = {
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, aime_access_apply},
+    WL_CARD_READER_OPTIONS,
+};
+
+// Initial D THE ARCADE's: the game's language, its cabinet (the DIP switches), its server, its card,
+// its motor's effects and its IndRun.dll's patches
+static const WlOptionChoice g_idacCultures[] = {
+    {"JA", WL_N("Japonais")},
+    {"EN", WL_N("Anglais")},
+    {NULL, NULL},
+};
+
+static const WlOptionChoice g_idacCabinets[] = {
+    {"DZERO", WL_N("Borne Initial D Zero (lecteur Aime 837-15286)")},
+    {"SWDC", WL_N("Borne SWDC (lecteur Aime 837-15396)")},
+    {NULL, NULL},
+};
+
+static const WlGameOption g_idacOptions[] = {
+    {"CULTURE", WL_N("Langue du jeu"), WL_N("Les textes du jeu (-culture=ja ou en). Pris au prochain lancement."), WL_OPTION_CHOICE, g_idacCultures, 0,
+     0, "JA", 1, NULL},
+    {"LANGUAGE", WL_N("Langue des messages d'amdaemon"), WL_N("Les écrans d'erreur et d'avertissement de la plateforme."), WL_OPTION_CHOICE,
+     g_languages, 0, 0, "ENGLISH", 1, NULL},
+    {"CABINET_TYPE", WL_N("Type de borne (DIP 2)"),
+     WL_N("Le meuble que le jeu croit avoir, et son lecteur de cartes : celui d'Initial D Zero ou celui de SWDC. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_idacCabinets, 0, 0, "DZERO", 1, NULL},
+    {"FREE_PLAY", WL_N("Jeu gratuit"), WL_N("Décoché : une partie par pièce. Écrit dans le sysfile.dat d'AMFS. Pris au prochain lancement."),
+     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
+    {"TITLE_SERVER", WL_N("Serveur"),
+     WL_N("ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : ALL.Net, Aime :22345, le titre et le matching sur "
+          "l'hôte ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
+    {"TITLE_HOST", WL_N("Hôte du serveur"),
+     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+    {"TITLE_PORT", WL_N("Port du serveur"), WL_N("Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 0, aime_access_apply},
+    WL_CARD_READER_OPTIONS,
+    {"FFB_CONSTANT", WL_N("Force du volant (couple)"),
+     WL_N("Le couple que la carte moteur demande, en % (100 : comme le jeu le demande). Pris au prochain lancement."), WL_OPTION_INT, NULL,
+     0, 200, "100", 1, NULL},
+    {"FFB_RUMBLE", WL_N("Vibrations"), WL_N("Les vibrations de la route et des chocs, en %. Pris au prochain lancement."), WL_OPTION_INT, NULL, 0,
+     200, "100", 1, NULL},
+    {"FFB_DAMPER", WL_N("Amortissement"), WL_N("La résistance du volant à sa rotation, en %. Pris au prochain lancement."), WL_OPTION_INT, NULL,
+     0, 200, "100", 1, NULL},
+    {"FFB_CENTERING", WL_N("Rappel au centre"),
+     WL_N("Avec l'amortissement, le volant ramené au centre comme sur une borne, en %. 0 : pas de rappel. Pris au prochain lancement."),
+     WL_OPTION_INT, NULL, 0, 200, "100", 1, NULL},
+    {"INDRUN_PATCH", WL_N("Patchs d'IndRun.dll (fichier spike)"),
+     WL_N("Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. "
+          "Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
 
 static void amdaemon_settings(void)
@@ -1947,6 +2192,383 @@ static void idz_trace_hook(void)
         wl_hook_code(exe + 0xFBF40, (void *)idz_trace2, &original2, "the game's emptied printf (copied to windowsloader's log)");
 }
 
+// ------------------------------------------------------------------------------
+// Initial D THE ARCADE
+// ------------------------------------------------------------------------------
+
+// The copy's DAC folder: the first one up from the program holding AMDaemon\amdaemon.exe and the game
+static int idac_root(const wchar_t *exePath)
+{
+    wcsncpy_s(g_root, MAX_PATH, exePath, _TRUNCATE);
+    for (int up = 0; up < 6; up++)
+    {
+        wchar_t *slash = wcsrchr(g_root, L'\\');
+        if (!slash)
+            return 0;
+        *slash = 0;
+        wchar_t daemon[MAX_PATH], game[MAX_PATH];
+        swprintf(daemon, MAX_PATH, L"%s\\AMDaemon\\amdaemon.exe", g_root);
+        swprintf(game, MAX_PATH, L"%s\\WindowsNoEditor\\GameProject\\Binaries\\Win64\\%s", g_root, g_games[2].exe);
+        if (GetFileAttributesW(daemon) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(game) != INVALID_FILE_ATTRIBUTES)
+            return 1;
+    }
+    return 0;
+}
+
+static unsigned idac_crc32(const unsigned char *p, size_t n)
+{
+    unsigned crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++)
+    {
+        crc ^= p[i];
+        for (int k = 0; k < 8; k++)
+            crc = crc & 1 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+    }
+    return ~crc;
+}
+
+// The cabinet's DIP switches and free play, in AMFS\sysfile.dat (0x6000 bytes), as segatools'
+// platform/system.c writes them (public domain): the credit block (CRC-32 of its 508 bytes after
+// it, then 6 bytes, free play at +10) at 0 and 0x3000, the DIP switches' block (+8 the switches) at
+// 0x2800 and 0x5800. THE ARCADE's switches: 1 the shop's delivery server (on), 2 the cabinet's type
+// (on: SWDC's), 3 a single seat (on), 4 and 5 the seat's number. amdaemon makes the file at its first
+// start: written from the next one
+#define SYSFILE_BLOCK 512
+static void idac_sysfile(void)
+{
+    wchar_t path[MAX_PATH];
+    swprintf(path, MAX_PATH, L"%s\\AMDaemon\\amfs\\sysfile.dat", g_root);
+    HANDLE f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+    {
+        wl_log("idac: no AMFS sysfile.dat yet (amdaemon makes it at its first start): the DIP switches and free play from the next one");
+        return;
+    }
+    static unsigned char data[0x6000];
+    DWORD n = 0;
+    if (!ReadFile(f, data, sizeof data, &n, NULL) || n != sizeof data)
+    {
+        wl_log("idac: AMFS sysfile.dat is not 0x6000 bytes: left as it is");
+        CloseHandle(f);
+        return;
+    }
+    unsigned char dip = 0x01 | 0x04 | (g_idacGen3 ? 0x02 : 0); // delivery server, single seat, the cabinet
+    int freePlay = wl_game_option_bool("FREE_PLAY");
+    unsigned char *credit = data, *dips = data + 0x2800;
+    credit[10] = (unsigned char)(freePlay ? 1 : 0);
+    dips[8] = dip;
+    unsigned c = idac_crc32(credit + 4, SYSFILE_BLOCK - 4), d = idac_crc32(dips + 4, SYSFILE_BLOCK - 4);
+    memcpy(credit, &c, 4);
+    memcpy(dips, &d, 4);
+    memcpy(data + 0x3000, credit, SYSFILE_BLOCK);
+    memcpy(data + 0x5800, dips, SYSFILE_BLOCK);
+    SetFilePointer(f, 0, NULL, FILE_BEGIN);
+    DWORD w = 0;
+    WriteFile(f, data, sizeof data, &w, NULL);
+    CloseHandle(f);
+    wl_log("idac: AMFS sysfile.dat: DIP switches %02x (delivery server, %s cabinet, single seat), free play %s", dip, g_idacGen3 ? "SWDC" : "Initial D Zero",
+           freePlay ? "on" : "off");
+}
+
+static void idac_cabinet_option(void)
+{
+    char v[32];
+    wl_game_option("CABINET_TYPE", v, sizeof v);
+    g_idacGen3 = !_stricmp(v, "SWDC");
+}
+
+// In amdaemon: its settings for a cabinet alone, the cabinet's switches
+static void idac_daemon_settings(void)
+{
+    idac_cabinet_option();
+    amdaemon_settings();
+    idac_sysfile();
+}
+
+// IndRun.dll (the game's plugin, GameProject\Plugins\IndRun) looks at the PC it runs on: answered as
+// a cabinet's, as segatools' games/idachook/indrun.c answers (its values): the computer
+// ACAE01A99999999, the user AppUser, Windows 10 1809, the current folder X, no mouse buttons, no other
+// process. Its version's own patches, segatools' spike file (patch_memory_nop module rva count,
+// patch_memory_data module rva hex), applied once it is loaded
+static BOOL(WINAPI *oidac_GetComputerNameW)(LPWSTR, LPDWORD);
+static BOOL WINAPI idac_GetComputerNameW(LPWSTR name, LPDWORD size)
+{
+    static const wchar_t serial[] = L"ACAE01A99999999";
+    DWORD n = (DWORD)wcslen(serial);
+    if (!name || !size || *size <= n)
+    {
+        if (size)
+            *size = n + 1;
+        SetLastError(ERROR_BUFFER_OVERFLOW);
+        return FALSE;
+    }
+    wcscpy_s(name, *size, serial);
+    *size = n;
+    return TRUE;
+}
+
+static BOOL(WINAPI *oidac_GetUserNameW)(LPWSTR, LPDWORD);
+static BOOL WINAPI idac_GetUserNameW(LPWSTR name, LPDWORD size)
+{
+    static const wchar_t user[] = L"AppUser";
+    DWORD n = (DWORD)wcslen(user) + 1;
+    if (!name || !size || *size < n)
+    {
+        if (size)
+            *size = n;
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    wcscpy_s(name, *size, user);
+    *size = n;
+    return TRUE;
+}
+
+static DWORD(WINAPI *oidac_GetCurrentDirectoryW)(DWORD, LPWSTR);
+static DWORD WINAPI idac_GetCurrentDirectoryW(DWORD length, LPWSTR buffer)
+{
+    if (!buffer || length < 2)
+        return 2;
+    wcscpy_s(buffer, length, L"X");
+    return 1;
+}
+
+static BOOL(WINAPI *oidac_GetVersionExW)(LPOSVERSIONINFOW);
+static BOOL WINAPI idac_GetVersionExW(LPOSVERSIONINFOW v)
+{
+    BOOL ok = oidac_GetVersionExW(v);
+    if (ok)
+    {
+        v->dwMajorVersion = 10;
+        v->dwMinorVersion = 0;
+        v->dwBuildNumber = 17763;
+    }
+    return ok;
+}
+
+static BOOL(WINAPI *oidac_VerifyVersionInfoW)(LPOSVERSIONINFOEXW, DWORD, DWORDLONG);
+static BOOL WINAPI idac_VerifyVersionInfoW(LPOSVERSIONINFOEXW v, DWORD mask, DWORDLONG condition)
+{
+    BOOL ok = oidac_VerifyVersionInfoW(v, mask, condition);
+    return v && v->dwBuildNumber == 17763 ? TRUE : ok;
+}
+
+static BOOL(WINAPI *oidac_K32EnumProcesses)(DWORD *, DWORD, LPDWORD);
+static BOOL WINAPI idac_K32EnumProcesses(DWORD *ids, DWORD size, LPDWORD needed)
+{
+    if (needed)
+        *needed = 0;
+    return TRUE;
+}
+
+static int(WINAPI *oidac_GetSystemMetrics)(int);
+static int WINAPI idac_GetSystemMetrics(int index)
+{
+    return index == SM_CMOUSEBUTTONS ? 0 : oidac_GetSystemMetrics(index);
+}
+
+// The cabinet's answers in a module's imports (the game's, IndRun.dll's); the current folder in
+// IndRun.dll's only (the game's own paths stay its own)
+static void idac_cabinet_imports(HMODULE m, int indrun)
+{
+    void *was;
+    int n = 0;
+    n += wl_patch_iat(m, "kernel32.dll", "GetComputerNameW", (void *)idac_GetComputerNameW, oidac_GetComputerNameW ? &was : (void **)&oidac_GetComputerNameW);
+    n += wl_patch_iat(m, "kernel32.dll", "GetVersionExW", (void *)idac_GetVersionExW, oidac_GetVersionExW ? &was : (void **)&oidac_GetVersionExW);
+    n += wl_patch_iat(m, "kernel32.dll", "VerifyVersionInfoW", (void *)idac_VerifyVersionInfoW,
+                      oidac_VerifyVersionInfoW ? &was : (void **)&oidac_VerifyVersionInfoW);
+    n += wl_patch_iat(m, "kernel32.dll", "K32EnumProcesses", (void *)idac_K32EnumProcesses, oidac_K32EnumProcesses ? &was : (void **)&oidac_K32EnumProcesses);
+    n += wl_patch_iat(m, "advapi32.dll", "GetUserNameW", (void *)idac_GetUserNameW, oidac_GetUserNameW ? &was : (void **)&oidac_GetUserNameW);
+    n += wl_patch_iat(m, "user32.dll", "GetSystemMetrics", (void *)idac_GetSystemMetrics, oidac_GetSystemMetrics ? &was : (void **)&oidac_GetSystemMetrics);
+    if (indrun)
+        n += wl_patch_iat(m, "kernel32.dll", "GetCurrentDirectoryW", (void *)idac_GetCurrentDirectoryW,
+                          oidac_GetCurrentDirectoryW ? &was : (void **)&oidac_GetCurrentDirectoryW);
+    wl_log("idac: %s: %d of its imports given the cabinet's answers (computer, user, Windows%s)", indrun ? "IndRun.dll" : "the game", n,
+           indrun ? ", current folder" : "");
+}
+
+// The spike file's patches of IndRun.dll
+static void idac_spike(HMODULE indrun)
+{
+    char file[WL_OPTION_VALUE_SIZE];
+    wl_game_option("INDRUN_PATCH", file, sizeof file);
+    wchar_t path[MAX_PATH] = L"";
+    if (file[0])
+    {
+        wchar_t w[MAX_PATH];
+        MultiByteToWideChar(CP_UTF8, 0, file, -1, w, MAX_PATH);
+        if (w[0] && w[1] == L':')
+            wcscpy_s(path, MAX_PATH, w);
+        else
+            swprintf(path, MAX_PATH, L"%s\\AMDaemon\\%s", g_root, w);
+    }
+    else
+    {
+        wchar_t pattern[MAX_PATH];
+        swprintf(pattern, MAX_PATH, L"%s\\AMDaemon\\indrun*.txt", g_root);
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pattern, &fd);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            swprintf(path, MAX_PATH, L"%s\\AMDaemon\\%s", g_root, fd.cFileName);
+            FindClose(h);
+        }
+    }
+    if (!path[0])
+    {
+        wl_log("idac: no IndRun.dll patches (no indrun*.txt beside amdaemon, INDRUN_PATCH empty)");
+        return;
+    }
+    FILE *f = _wfopen(path, L"r");
+    if (!f)
+    {
+        wl_log("idac: IndRun.dll's patches %S cannot be read", path);
+        return;
+    }
+    unsigned char *base = (unsigned char *)indrun;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    unsigned long long size = nt->OptionalHeader.SizeOfImage;
+    char line[512];
+    int done = 0, skipped = 0;
+    while (fgets(line, sizeof line, f))
+    {
+        char module[256], hex[256];
+        long long rva = 0;
+        int count = 0;
+        unsigned char bytes[128];
+        int n = 0;
+        if (sscanf(line, "patch_memory_nop %255s %lli %i", module, &rva, &count) == 3)
+        {
+            if (count > 0 && count <= (int)sizeof bytes)
+                memset(bytes, 0x90, (n = count));
+        }
+        else if (sscanf(line, "patch_memory_data %255s %lli %255s", module, &rva, hex) == 3)
+        {
+            for (int i = 0; hex[i * 2] && hex[i * 2 + 1] && n < (int)sizeof bytes; i++)
+            {
+                unsigned v;
+                if (sscanf(hex + i * 2, "%2x", &v) != 1)
+                    break;
+                bytes[n++] = (unsigned char)v;
+            }
+        }
+        else
+            continue;
+        if (_stricmp(module, "indrun.dll") || n <= 0 || rva <= 0 || (unsigned long long)rva + n > size)
+        {
+            skipped++;
+            continue;
+        }
+        DWORD old;
+        if (VirtualProtect(base + rva, n, PAGE_EXECUTE_READWRITE, &old))
+        {
+            memcpy(base + rva, bytes, n);
+            VirtualProtect(base + rva, n, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), base + rva, n);
+            done++;
+        }
+    }
+    fclose(f);
+    wl_log("idac: IndRun.dll patched from %S: %d patches applied, %d skipped", path, done, skipped);
+}
+
+static void idac_indrun_loaded(HMODULE m)
+{
+    static volatile LONG once;
+    if (!m || InterlockedExchange(&once, 1))
+        return;
+    idac_cabinet_imports(m, 1);
+    idac_spike(m);
+}
+
+// The game loads its plugins by LoadLibraryW / LoadLibraryExW (its own imports): IndRun.dll seen there
+static int ends_with_indrun(LPCWSTR name)
+{
+    size_t n = name ? wcslen(name) : 0;
+    return n >= 10 && !_wcsicmp(name + n - 10, L"IndRun.dll");
+}
+
+static HMODULE(WINAPI *oidac_LoadLibraryW)(LPCWSTR);
+static HMODULE WINAPI idac_LoadLibraryW(LPCWSTR name)
+{
+    HMODULE m = oidac_LoadLibraryW(name);
+    if (m && ends_with_indrun(name))
+        idac_indrun_loaded(m);
+    return m;
+}
+
+static HMODULE(WINAPI *oidac_LoadLibraryExW)(LPCWSTR, HANDLE, DWORD);
+static HMODULE WINAPI idac_LoadLibraryExW(LPCWSTR name, HANDLE file, DWORD flags)
+{
+    HMODULE m = oidac_LoadLibraryExW(name, file, flags);
+    if (m && ends_with_indrun(name) && !(flags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE)))
+        idac_indrun_loaded(m);
+    return m;
+}
+
+// In the game, once the settings are read: the motor's effects under their options
+static void idac_game_settings(void)
+{
+    idac_cabinet_option();
+    wl_servoboard_838_15069(wl_game_option_int("FFB_CONSTANT") / 100.0, wl_game_option_int("FFB_RUMBLE") / 100.0,
+                            wl_game_option_int("FFB_DAMPER") / 100.0, wl_game_option_int("FFB_CENTERING") / 100.0);
+}
+
+static void idac_setup(int daemon)
+{
+    // The copy's drives as segatools' [vfs] has them in AMDaemon: E: amfs, Y: AppData
+    drive("E:", L"AMDaemon\\amfs");
+    drive("Y:", L"AMDaemon\\AppData");
+    wl_hooks_add(g_driveHooks, sizeof g_driveHooks / sizeof g_driveHooks[0]);
+    static const unsigned char mac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, 0x05};
+    wl_netenv_fake(0xC0A8AC0B, 0xC0A8AC01, mac);
+    g_table = g_idacInputs;
+    g_tableCount = IDZ_COUNT;
+    g_idacIo4 = 1;
+    wl_inputs_set_table(g_idacInputs, IDZ_COUNT);
+    wl_allnet_allow_artemis(); // the title server, its matching and echo servers on the local network
+    if (daemon)
+    {
+        wl_allnet_start(0xC0A8AC01);
+        system_property();
+        wl_system_virtual_dll("$amvideo", g_amvideo, 4);
+        wl_vdev_register(&g_keychip);
+        wl_vdev_register(&g_hwmon);
+        wl_hooks_add(g_daemonHooks, sizeof g_daemonHooks / sizeof g_daemonHooks[0]);
+        wl_vhid_register(&g_io4);
+        InitializeCriticalSection(&g_aimeLock);
+        wl_vdev_register(&g_aime);
+        wl_vdev_label("COM3", WL_N("Lecteur de cartes Aime"));
+        return;
+    }
+    // The game's boards: the motor (838-15069, its own reading of 85 and 86) on COM1, the LEDs on COM2
+    wl_servoboard_register("COM1");
+    wl_vdev_label("COM1", WL_N("Carte moteur du volant (838-15069)"));
+    InitializeCriticalSection(&g_ledLock);
+    wl_vdev_register(&g_led);
+    wl_vdev_label("COM2", WL_N("Carte des lampes (837-15070)"));
+    static const WlRegValue ports[] = {{"\\Device\\Serial0", REG_SZ, "COM1", 0}, {"\\Device\\Serial1", REG_SZ, "COM2", 0}};
+    wl_registry_add_key("HARDWARE\\DEVICEMAP", NULL, 0);
+    wl_registry_add_key("HARDWARE\\DEVICEMAP\\SERIALCOMM", ports, 2);
+    static const char *lampNames[IO4_LAMPS];
+    for (int i = 0; i < IO4_LAMPS; i++)
+        lampNames[i] = g_io4LampNames[i] ? wl_tr(g_io4LampNames[i]) : NULL;
+    wl_outputs_name_lamps(WL_N("la carte d'E/S IO4 837-15257, via amdaemon"), lampNames, IO4_LAMPS);
+    CloseHandle(CreateThread(NULL, 0, inputs_writer, NULL, 0, NULL));
+    // IndRun.dll: the cabinet's answers, its patches, once the game loads it
+    HMODULE exe = GetModuleHandleW(NULL);
+    idac_cabinet_imports(exe, 0);
+    int a = wl_patch_iat(exe, "kernel32.dll", "LoadLibraryW", (void *)idac_LoadLibraryW, (void **)&oidac_LoadLibraryW);
+    int b = wl_patch_iat(exe, "kernel32.dll", "LoadLibraryExW", (void *)idac_LoadLibraryExW, (void **)&oidac_LoadLibraryExW);
+    wl_log("idac: the game's plugin loads watched for IndRun.dll: LoadLibraryW %d, LoadLibraryExW %d", a, b);
+    idac_indrun_loaded(GetModuleHandleW(L"IndRun.dll"));
+    // ALL.Net's title server (allnet.cpp), and the names the game looks up itself (its echo and matching
+    // servers, *.sega-initiald.net) on the server
+    wl_allnet_game();
+    wl_allnet_game_names();
+    wl_system_loopback_broadcast(1);
+}
+
 // Sega Nu's Initial D Arcade Stage Zero: amdaemon with the JVS board, the game with its controls,
 // the shop's server box (ServerBoxD8_Nu_x64.exe, the cabinets' link to the game's online server)
 static void nu_setup(int daemon, int box)
@@ -2020,6 +2642,8 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
     g_game = NULL;
     if (daemon || box || !_wcsicmp(base, g_games[1].exe))
         g_game = nu_root(exePath) ? &g_games[1] : NULL;
+    if (!g_game && (daemon || !_wcsicmp(base, g_games[2].exe)) && idac_root(exePath))
+        g_game = &g_games[2];
     if (!g_game && (daemon || !_wcsicmp(base, g_games[0].exe)) && find_root(exePath))
         g_game = &g_games[0];
     if (!g_game)
@@ -2028,6 +2652,14 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
     *title = g_game->title;
     wl_log("game: %s (Sega %s), %s", *title, g_game->nu ? "Nu" : "ALLS",
            daemon ? "amdaemon.exe, the platform's service" : box ? "the shop's server box" : "the game");
+    if (IS_IDAC)
+    {
+        wl_game_set_boards("Controls on USB I/O board, Sega 837-15257 \"IO4\", H shifter (amdaemon)", "Motor board: Sega 838-15069 (COM1, the game)");
+        wl_game_set_options(g_idacOptions, (int)(sizeof g_idacOptions / sizeof g_idacOptions[0]));
+        wl_game_on_settings(daemon ? idac_daemon_settings : idac_game_settings);
+        idac_setup(daemon);
+        return 1;
+    }
     if (g_game->nu)
     {
         wl_game_set_boards("Controls on JVS board, Sega 837-14572, JVS 3.0 (mxjvs driver, amdaemon)", "Motor board: (the game)");

@@ -57,6 +57,7 @@
 #include "game.h"
 #include "hooks.h"
 #include "log.h"
+#include "nfcreader.h"
 #include "settings.h"
 #include "vdev.h"
 
@@ -122,10 +123,16 @@ static void blank_card(void)
 // ------------------------------------------------------------------------------
 // The player's access code and ArcServer
 // ------------------------------------------------------------------------------
+// The real reader's card's access code, when CARD_READER chose one (nfcreader.h): the card put on it
+static char g_realCode[24];
+
 static void access_code(char *out, size_t size)
 {
     char raw[64];
-    wl_settings_get(SECTION, "AIME_ACCESS_CODE", "", raw, sizeof raw);
+    if (g_realCode[0])
+        snprintf(raw, sizeof raw, "%s", g_realCode);
+    else
+        wl_settings_get(SECTION, "AIME_ACCESS_CODE", "", raw, sizeof raw);
     size_t n = 0;
     for (const char *p = raw; *p && n + 1 < size && n < 20; p++)
         if (*p >= '0' && *p <= '9')
@@ -356,8 +363,27 @@ static DWORD WINAPI insert_thread(LPVOID)
 static DWORD WINAPI key_thread(LPVOID)
 {
     int was = 0;
+    wl_nfc_set_section(SECTION);
     for (;;)
     {
+        // A real card (CARD_READER): put on the PC's reader, it is put in the unit as Insert puts the
+        // emulated one, under its access code (an Aime's, or made of a FeliCa's IDm as ArcServer does)
+        if (wl_nfc_mode() != WL_NFC_EMULATED)
+        {
+            static unsigned last;
+            WlNfcCard c;
+            if (wl_nfc_card(&c) && c.serial != last && !g_cardInside && InterlockedExchange(&g_insertHeld, 1) == 0)
+            {
+                last = c.serial;
+                char digits[21];
+                wl_nfc_access_digits(&c, digits);
+                snprintf(g_realCode, sizeof g_realCode, "%s", digits);
+                wl_log("card unit: real card %s on the reader: put in", digits);
+                CloseHandle(CreateThread(NULL, 0, insert_thread, NULL, 0, NULL));
+            }
+            Sleep(100);
+            continue;
+        }
         int held = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
         if (held && !was && !g_cardInside && InterlockedExchange(&g_insertHeld, 1) == 0)
             CloseHandle(CreateThread(NULL, 0, insert_thread, NULL, 0, NULL));
