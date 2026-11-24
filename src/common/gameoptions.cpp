@@ -141,6 +141,15 @@ static const WlOptionChoice g_idacCabinets[] = {
     {NULL, NULL},
 };
 
+static const WlOptionChoice g_idacSeats[] = {
+    {"S", WL_N("Seul (une borne)")},
+    {"1", WL_N("Siège 1")},
+    {"2", WL_N("Siège 2")},
+    {"3", WL_N("Siège 3")},
+    {"4", WL_N("Siège 4")},
+    {NULL, NULL},
+};
+
 static const WlGameOption g_idacOptions[] = {
     {"CULTURE", WL_N("Langue du jeu"), WL_N("Les textes du jeu (-culture=ja ou en). Pris au prochain lancement."), WL_OPTION_CHOICE, g_idacCultures, 0,
      0, "JA", 1, NULL},
@@ -149,6 +158,10 @@ static const WlGameOption g_idacOptions[] = {
     {"CABINET_TYPE", WL_N("Type de borne (DIP 2)"),
      WL_N("Le meuble que le jeu croit avoir, et son lecteur de cartes : celui d'Initial D Zero ou celui de SWDC. Pris au prochain lancement."),
      WL_OPTION_CHOICE, g_idacCabinets, 0, 0, "DZERO", 1, NULL},
+    {"SEAT", WL_N("Siège (DIP 1, 3, 4 et 5)"),
+     WL_N("Seul : une borne sans les autres. 1 à 4 : sa place dans le magasin, chaque PC la sienne ; le siège 1 sert aussi de serveur de "
+          "livraison. Écrit dans le sysfile.dat d'AMFS. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_idacSeats, 0, 0, "S", 1, NULL},
     {"FREE_PLAY", WL_N("Jeu gratuit"), WL_N("Décoché : une partie par pièce. Écrit dans le sysfile.dat d'AMFS. Pris au prochain lancement."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
     {"TITLE_SERVER", WL_N("Serveur"),

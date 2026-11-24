@@ -2136,7 +2136,12 @@ static void idac_sysfile(void)
         CloseHandle(f);
         return;
     }
-    unsigned char dip = 0x01 | 0x04 | (g_idacGen3 ? 0x02 : 0); // delivery server, single seat, the cabinet
+    // SEAT, as segatools' seat configurations set them: alone, 1 (DIP 1, the delivery server), 2 (DIP 4),
+    // 3 (DIP 5), 4 (DIP 4 and 5); DIP 2 the cabinet
+    char seat[8];
+    wl_game_option("SEAT", seat, sizeof seat);
+    unsigned char dip = seat[0] == '1' ? 0x01 : seat[0] == '2' ? 0x08 : seat[0] == '3' ? 0x10 : seat[0] == '4' ? 0x18 : 0x01 | 0x04;
+    dip |= g_idacGen3 ? 0x02 : 0;
     int freePlay = wl_game_option_bool("FREE_PLAY");
     unsigned char *credit = data, *dips = data + 0x2800;
     credit[10] = (unsigned char)(freePlay ? 1 : 0);
@@ -2150,8 +2155,8 @@ static void idac_sysfile(void)
     DWORD w = 0;
     WriteFile(f, data, sizeof data, &w, NULL);
     CloseHandle(f);
-    wl_log("idac: AMFS sysfile.dat: DIP switches %02x (delivery server, %s cabinet, single seat), free play %s", dip, g_idacGen3 ? "SWDC" : "Initial D Zero",
-           freePlay ? "on" : "off");
+    wl_log("idac: AMFS sysfile.dat: DIP switches %02x (%s cabinet, seat %s), free play %s", dip, g_idacGen3 ? "SWDC" : "Initial D Zero",
+           dip & 0x04 ? "alone" : seat, freePlay ? "on" : "off");
 }
 
 static void idac_cabinet_option(void)
