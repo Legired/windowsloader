@@ -288,6 +288,19 @@ static const WlGameOption g_mkdxOptions[] = {
 };
 
 
+// Wangan Midnight 6: Wangan 5's, and its Banapass reader (bngrw.dll, as Mario Kart DX 1.18's): the
+// emulated card or a real one (nfcreader.h)
+static const WlGameOption g_wmmt6Options[] = {
+    {"HOLD_GEAR", WL_N("Garder le rapport"),
+     WL_N("Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."), WL_OPTION_BOOL, NULL, 0, 0, "false", 0, NULL},
+    {"CABINET", WL_N("Numéro de la borne (link)"),
+     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
+          "dans le fichier)."),
+     WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
+    MKDX_CARD_OPTIONS,
+    WL_CARD_READER_OPTIONS,
+};
+
 static const WlGameOption g_amauthdOptions[] = {
     MKDX_AUTH_OPTION,
 };
@@ -465,6 +478,7 @@ static const struct
     TABLE(fordracing),
     TABLE(gticlub3),
     TABLE(wmmt5),
+    TABLE(wmmt6),
     TABLE(mkdx),
     TABLE(mkdx105),
     TABLE(credit),
@@ -513,7 +527,7 @@ const char *wl_game_options_table_of(const char *name, const char *version)
         {"daytona3nse", NULL, "daytona"},
         {"wmmt5", NULL, "wmmt5"},
         {"wmmt5dxp", NULL, "wmmt5"},
-        {"wmmt6", NULL, "wmmt5"},
+        {"wmmt6", NULL, "wmmt6"},
         // taito.cpp: the links of 2 and 4 cabinets
         {"chasehq2", NULL, "link2"},
         {"d1gp", NULL, "link2"},
