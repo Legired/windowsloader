@@ -1351,8 +1351,9 @@ static int recv_all(SOCKET c, unsigned char *p, int n)
 // it gives, -1 for a card it does not know, -2 when it could not be asked. Only these commands go
 // there: hello and campaigns stay on this PC (forwarded, amdaemon closed the reader, "Aime under
 // maintenance"), and each goes on a connection of its own.
-static int aime_artemis_user(const unsigned char *q, int length)
+static int aime_artemis_user(const unsigned char *q, int length, unsigned char *answer, int *answerLength)
 {
+    *answerLength = 0;
     unsigned long ip = title_artemis() ? aime_artemis_ip() : 0;
     if (!ip || length < 0x30 || length > 0x200)
         return -2;
@@ -1377,7 +1378,11 @@ static int aime_artemis_user(const unsigned char *q, int length)
         int n = a[6] | a[7] << 8;
         if (n >= 0x24 && n <= (int)sizeof a && n % 16 == 0 && !recv_all(s, packet + 16, n - 16) &&
             !aes_ecb(0, packet + 16, n - 16, a + 16))
+        {
             memcpy(&uid, a + 0x20, 4);
+            memcpy(answer, a, n);
+            *answerLength = n;
+        }
     }
     closesocket(s);
     return uid;
@@ -1423,23 +1428,50 @@ static int aime_answer(const unsigned char *q, unsigned char *a)
     a[6] = (unsigned char)length, a[7] = (unsigned char)(length >> 8);
     a[8] = 1;                       // status: done
     memcpy(a + 10, q + 10, 6 + 4 + 12); // the game, the shop, the keychip
-    if (cmd == 0x04 || cmd == 0x05 || cmd == 0x0F || cmd == 0x11)
+    int forwarded = 0;
+    if (cmd == 0x01 || cmd == 0x02 || cmd == 0x04 || cmd == 0x05 || cmd == 0x0F || cmd == 0x11)
     {
         // The card's aime_user is Artemis's (TITLE_SERVER=ARTEMIS); without Artemis, user 7 for every
         // card, as before. A card Artemis does not know: -1, and amdaemon then registers it (05).
-        int length = q[6] | q[7] << 8;
-        int uid = aime_artemis_user(q, length);
+        // Artemis's whole answer is passed on: a FeliCa's lookup (01, 11) carries the access code
+        // Artemis makes of its IDm, which amdaemon then registers (05); kept at zero, it registered
+        // 00000000000000000000, which Artemis refuses
+        int qLength = q[6] | q[7] << 8, artemisLength = 0;
+        static unsigned char artemis[0x200];
+        int uid = aime_artemis_user(q, qLength, artemis, &artemisLength);
         int asked = uid != -2;
+        if (asked && artemisLength == length)
+        {
+            memcpy(a + 0x20, artemis + 0x20, length - 0x20);
+            a[8] = artemis[8]; // its status
+            forwarded = 1;
+        }
+        if (cmd == 0x01 || cmd == 0x02) // their body: the FeliCa's index, then its access code; no user id
+        {
+            if (forwarded)
+            {
+                char ac[21];
+                for (int i = 0; i < 10; i++)
+                    snprintf(ac + i * 2, 3, "%02X", a[0x24 + i]);
+                wl_log("allnet: aime: FeliCa %s cmd %02x -> access code %s (Artemis)", cmd == 0x02 ? "register" : "lookup", cmd, ac);
+            }
+            return length;
+        }
         if (!asked)
             uid = title_artemis() ? -1 : 7;
         int game = !memcmp(q + 10, "SDDS", 4) && uid > 0;
         if (game)
             uid += SWDC_USER_ID_BASE;
         memcpy(a + 0x20, &uid, 4);
-        wl_log("allnet: aime: %s cmd %02x -> user_id %d%s", cmd == 0x05 ? "register" : "lookup", cmd, uid,
-               !asked ? (title_artemis() ? " (Artemis Aimedb did not answer)" : "") : game ? " (Artemis's + SWDC base)" : " (Artemis)");
+        char ac[21] = "";
+        if (cmd == 0x11 && forwarded)
+            for (int i = 0; i < 10; i++)
+                snprintf(ac + i * 2, 3, "%02X", a[0x2C + i]);
+        wl_log("allnet: aime: %s cmd %02x -> user_id %d%s%s%s", cmd == 0x05 ? "register" : "lookup", cmd, uid,
+               !asked ? (title_artemis() ? " (Artemis Aimedb did not answer)" : "") : game ? " (Artemis's + SWDC base)" : " (Artemis)",
+               ac[0] ? ", access code " : "", ac);
     }
-    if (cmd == 0x11)
+    if (cmd == 0x11 && !forwarded)
         memset(a + 0x24, 0xFF, 8); // its relations: -1
     return length;
 }
