@@ -400,6 +400,77 @@ static int pcsc_read(SCARDCONTEXT ctx, const char *reader, DWORD readerState, Wl
     return 1;
 }
 
+// The ACR122U and a FeliCa: its own polling finds the card, loses it at once and finds it again, many
+// times a second (each time its beep, its LED and Windows' chime for a card put in). FeliCa is taken
+// out of the reader's automatic polling (Set PICC Operating Parameter, FF 00 51: bit 4 FeliCa 424
+// kbps, bit 3 212 kbps) and windowsloader polls it itself through the reader's PN532 while no other
+// card is on the reader. The setting is not given back at the program's end (winscard called while
+// the DLL unloads could hang the process); whether the reader keeps it once unplugged is not checked:
+// the log gives the former value
+static char g_acrReader[256];
+static int g_acrPicc = -1; // the setting found, -1 none changed
+
+// A pseudo-APDU to the ACR122U itself (its own connection, CCID escape): 1 when it answered
+static int acr122_escape(SCARDCONTEXT ctx, const char *reader, const BYTE *cmd, DWORD n, BYTE *out, DWORD room, DWORD *got)
+{
+    SCARDHANDLE h;
+    DWORD protocol = 0;
+    *got = 0;
+    if (SCardConnectA(ctx, reader, SCARD_SHARE_DIRECT, 0, &h, &protocol) != SCARD_S_SUCCESS)
+        return 0;
+    LONG r = SCardControl(h, ACR122_ESCAPE, cmd, n, out, room, got);
+    SCardDisconnect(h, SCARD_LEAVE_CARD);
+    return r == SCARD_S_SUCCESS;
+}
+
+// 1 when windowsloader polls FeliCa itself on this reader
+static int acr122_setup(SCARDCONTEXT ctx, const char *reader)
+{
+    if (!contains_i(reader, "ACR122"))
+        return 0;
+    static const BYTE get[5] = {0xFF, 0x00, 0x50, 0x00, 0x00};
+    BYTE a[16];
+    DWORD got;
+    if (!acr122_escape(ctx, reader, get, sizeof get, a, sizeof a, &got) || got < 2 || a[0] != 0x90)
+    {
+        wl_log("nfc: the ACR122U's polling setting cannot be read (got %lu bytes): FeliCa left to its own polling", (unsigned long)got);
+        return 0;
+    }
+    int old = a[1];
+    // The PN532's passive activation tried once per poll: an InListPassiveTarget with no card answers at once
+    static const BYTE retries[11] = {0xFF, 0x00, 0x00, 0x00, 0x06, 0xD4, 0x32, 0x05, 0xFF, 0x01, 0x01};
+    acr122_escape(ctx, reader, retries, sizeof retries, a, sizeof a, &got);
+    if (old & 0x18)
+    {
+        BYTE set[5] = {0xFF, 0x00, 0x51, (BYTE)(old & ~0x18), 0x00};
+        if (!acr122_escape(ctx, reader, set, sizeof set, a, sizeof a, &got) || got < 2 || a[0] != 0x90)
+        {
+            wl_log("nfc: the ACR122U's polling setting cannot be changed: FeliCa left to its own polling");
+            return 0;
+        }
+        snprintf(g_acrReader, sizeof g_acrReader, "%s", reader);
+        g_acrPicc = old;
+    }
+    wl_log("nfc: ACR122U: FeliCa out of its own polling (setting %02X -> %02X), polled by windowsloader every 300 ms", old, old & ~0x18);
+    return 1;
+}
+
+// A FeliCa on the ACR122U, asked through its PN532, then released
+static int acr122_felica(SCARDCONTEXT ctx, const char *reader, WlNfcCard *c)
+{
+    SCARDHANDLE h;
+    DWORD protocol = 0;
+    if (SCardConnectA(ctx, reader, SCARD_SHARE_DIRECT, 0, &h, &protocol) != SCARD_S_SUCCESS)
+        return 0;
+    int ok = pcsc_felica_direct(h, 0, 1, c);
+    static const BYTE release[8] = {0xFF, 0x00, 0x00, 0x00, 0x03, 0xD4, 0x52, 0x00};
+    BYTE a[16];
+    DWORD got;
+    SCardControl(h, ACR122_ESCAPE, release, sizeof release, a, sizeof a, &got);
+    SCardDisconnect(h, SCARD_LEAVE_CARD);
+    return ok;
+}
+
 static DWORD WINAPI pcsc_thread(LPVOID)
 {
     SCARDCONTEXT ctx = 0;
@@ -448,9 +519,10 @@ static DWORD WINAPI pcsc_thread(LPVOID)
         rs.szReader = name;
         rs.dwCurrentState = SCARD_STATE_UNAWARE;
         int read = 0, tries = 0;
+        int ownFelica = acr122_setup(ctx, name), felicaHeld = 0;
         for (;;)
         {
-            r = SCardGetStatusChangeA(ctx, read ? 1000 : 300, &rs, 1);
+            r = SCardGetStatusChangeA(ctx, read && !ownFelica ? 1000 : 300, &rs, 1);
             if (r != SCARD_S_SUCCESS && r != SCARD_E_TIMEOUT)
                 break; // the reader gone, the service stopped: looked for again
             if (r == SCARD_S_SUCCESS)
@@ -460,12 +532,31 @@ static DWORD WINAPI pcsc_thread(LPVOID)
                 {
                     if (tries >= 20 && !read)
                         wl_log("nfc: the card taken off the reader, never read (%d tries)", tries);
-                    publish(NULL);
+                    if (!felicaHeld)
+                        publish(NULL);
                     read = 0;
                     tries = 0;
-                    continue;
                 }
             }
+            // No card the reader sees itself: a FeliCa looked for by windowsloader (ACR122U)
+            if (ownFelica && !(rs.dwCurrentState & SCARD_STATE_PRESENT))
+            {
+                WlNfcCard c;
+                if (acr122_felica(ctx, name, &c))
+                {
+                    publish(&c);
+                    felicaHeld = 1;
+                }
+                else if (felicaHeld)
+                {
+                    publish(NULL); // kept 3 s more (publish), as a card the reader lost
+                    felicaHeld = 0;
+                }
+                continue;
+            }
+            if (!(rs.dwCurrentState & SCARD_STATE_PRESENT))
+                continue;
+            felicaHeld = 0;
             // A card there (a mute one too: a FeliCa the reader cannot open is asked through its PN532),
             // tried again every 300 ms until read; its first try told in detail, then each 20th
             if ((rs.dwCurrentState & SCARD_STATE_PRESENT) && !read)
