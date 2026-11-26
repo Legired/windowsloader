@@ -194,17 +194,23 @@ static int contains_i(const char *text, const char *part)
     return n == 0;
 }
 
-// An APDU: 1 when the card answered 90 00, its data's length in *n
-static int pcsc_apdu(SCARDHANDLE h, DWORD protocol, const BYTE *cmd, DWORD length, BYTE *out, DWORD *n)
+// The card's tries are logged in detail for its first read only (g_pcscVerbose): a card the reader
+// sees and windowsloader cannot read says why
+static int g_pcscVerbose;
+
+// An APDU: 1 when the card answered 90 00, its data's length in *n; *sw the status words (or the
+// error's code when the transmission failed)
+static int pcsc_apdu_sw(SCARDHANDLE h, DWORD protocol, const BYTE *cmd, DWORD length, BYTE *out, DWORD *n, unsigned *sw)
 {
     BYTE buf[264];
     DWORD got = sizeof buf;
     SCARD_IO_REQUEST pci; // SCARD_PCI_T0/T1 are winscard.dll's data, which its delayed load cannot give
     pci.dwProtocol = protocol == SCARD_PROTOCOL_T0 ? SCARD_PROTOCOL_T0 : SCARD_PROTOCOL_T1;
     pci.cbPciLength = sizeof pci;
-    if (SCardTransmit(h, &pci, cmd, length, NULL, buf, &got) != SCARD_S_SUCCESS || got < 2)
-        return 0;
-    if (buf[got - 2] != 0x90 || buf[got - 1] != 0x00)
+    LONG r = SCardTransmit(h, &pci, cmd, length, NULL, buf, &got);
+    if (sw)
+        *sw = r != SCARD_S_SUCCESS ? (unsigned)r : got >= 2 ? (unsigned)(buf[got - 2] << 8 | buf[got - 1]) : 0;
+    if (r != SCARD_S_SUCCESS || got < 2 || buf[got - 2] != 0x90 || buf[got - 1] != 0x00)
         return 0;
     if (out && n)
     {
@@ -213,6 +219,11 @@ static int pcsc_apdu(SCARDHANDLE h, DWORD protocol, const BYTE *cmd, DWORD lengt
         *n = k;
     }
     return 1;
+}
+
+static int pcsc_apdu(SCARDHANDLE h, DWORD protocol, const BYTE *cmd, DWORD length, BYTE *out, DWORD *n)
+{
+    return pcsc_apdu_sw(h, protocol, cmd, length, out, n, NULL);
 }
 
 // A MIFARE Classic's sector 0 with one key and one key type (60 A, 61 B)
@@ -233,18 +244,81 @@ static int pcsc_mifare_sector0(SCARDHANDLE h, DWORD protocol, const unsigned cha
     return 1;
 }
 
+// A FeliCa polled through the ACR122U's own PN532 (its pseudo-APDU FF 00 00 00 Lc, the PN532's
+// InListPassiveTarget at 212 then 424 kbps, system code FFFF): its answer D5 4B, one target, its
+// POL_RES (length, 01, IDm, PMm), then 90 00. Over the card's connection (h, SCardTransmit), or the
+// reader's own one (SCARD_SHARE_DIRECT: SCardControl, the CCID escape) when the card refuses one
+#define ACR122_ESCAPE SCARD_CTL_CODE(3500)
+static int pcsc_felica_direct(SCARDHANDLE h, DWORD protocol, int direct, WlNfcCard *c)
+{
+    for (int rate = 1; rate <= 2; rate++)
+    {
+        BYTE cmd[14] = {0xFF, 0x00, 0x00, 0x00, 0x09, 0xD4, 0x4A, 0x01, (BYTE)rate, 0x00, 0xFF, 0xFF, 0x01, 0x00};
+        BYTE a[64];
+        DWORD got = 0;
+        LONG r;
+        if (direct)
+            r = SCardControl(h, ACR122_ESCAPE, cmd, sizeof cmd, a, sizeof a, &got);
+        else
+        {
+            SCARD_IO_REQUEST pci;
+            pci.dwProtocol = protocol == SCARD_PROTOCOL_T0 ? SCARD_PROTOCOL_T0 : SCARD_PROTOCOL_T1;
+            pci.cbPciLength = sizeof pci;
+            got = sizeof a;
+            r = SCardTransmit(h, &pci, cmd, sizeof cmd, NULL, a, &got);
+        }
+        if (g_pcscVerbose)
+        {
+            if (r != SCARD_S_SUCCESS)
+                wl_log("nfc:   FeliCa poll at %d kbps through the reader's PN532 (%s): error %08lX%s", rate == 1 ? 212 : 424,
+                       direct ? "escape" : "card link", (unsigned long)r,
+                       direct && (unsigned long)r == 0x80100016UL ? " (Windows' own CCID driver: escape commands off, ACS's driver needed)" : "");
+            else
+                wl_log_hex(rate == 1 ? "nfc:   FeliCa poll 212 kbps answered" : "nfc:   FeliCa poll 424 kbps answered", a, got);
+        }
+        // D5 4B nb tg len 01 IDm(8) PMm(8) ... 90 00
+        if (r == SCARD_S_SUCCESS && got >= 22 && a[0] == 0xD5 && a[1] == 0x4B && a[2] >= 1 && a[5] == 0x01)
+        {
+            memset(c, 0, sizeof *c);
+            c->type = WL_NFC_FELICA;
+            memcpy(c->idm, a + 6, 8);
+            memcpy(c->pmm, a + 14, 8);
+            memcpy(c->uid, c->idm, 8);
+            c->uidLength = 8;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // The card just put on the reader: 1 when read
-static int pcsc_read(SCARDCONTEXT ctx, const char *reader, WlNfcCard *c)
+static int pcsc_read(SCARDCONTEXT ctx, const char *reader, DWORD readerState, WlNfcCard *c)
 {
     SCARDHANDLE h;
     DWORD protocol = 0;
-    if (SCardConnectA(ctx, reader, SCARD_SHARE_SHARED, SCARD_PROTOCOL_T0 | SCARD_PROTOCOL_T1, &h, &protocol) != SCARD_S_SUCCESS)
-        return 0;
+    memset(c, 0, sizeof *c);
+    LONG r = SCardConnectA(ctx, reader, SCARD_SHARE_SHARED, SCARD_PROTOCOL_T0 | SCARD_PROTOCOL_T1, &h, &protocol);
+    if (r != SCARD_S_SUCCESS)
+    {
+        if (g_pcscVerbose)
+            wl_log("nfc: a card on the reader (state %08lX), its connection refused: %08lX%s; trying the reader's own FeliCa poll",
+                   (unsigned long)readerState, (unsigned long)r,
+                   (unsigned long)r == 0x80100066UL ? " (unresponsive card)" : (unsigned long)r == 0x8010000BUL ? " (sharing violation)" : "");
+        // A card the reader cannot open itself (a FeliCa the ACR122U leaves mute): its PN532 asked
+        DWORD unused = 0;
+        if (SCardConnectA(ctx, reader, SCARD_SHARE_DIRECT, 0, &h, &unused) != SCARD_S_SUCCESS)
+            return 0;
+        int ok = pcsc_felica_direct(h, 0, 1, c);
+        SCardDisconnect(h, SCARD_LEAVE_CARD);
+        return ok;
+    }
     BYTE atr[40];
     char readerName[256];
     DWORD atrLength = sizeof atr, state = 0, nameLength = sizeof readerName;
     if (SCardStatusA(h, readerName, &nameLength, &state, &protocol, atr, &atrLength) != SCARD_S_SUCCESS)
         atrLength = 0;
+    if (g_pcscVerbose)
+        wl_log_hex("nfc: a card on the reader, its ATR", atr, atrLength);
     // PC/SC part 3: the storage card's standard and name after the RID A0 00 00 03 06
     int standard = -1, name = -1;
     for (DWORD i = 0; i + 7 < atrLength; i++)
@@ -254,21 +328,27 @@ static int pcsc_read(SCARDCONTEXT ctx, const char *reader, WlNfcCard *c)
             name = atr[i + 6] << 8 | atr[i + 7];
             break;
         }
+    int felica = standard == 0x11 || name == 0x003B;
     static const BYTE getUid[5] = {0xFF, 0xCA, 0x00, 0x00, 0x00};
     BYTE uid[16];
     DWORD n = sizeof uid;
-    memset(c, 0, sizeof *c);
-    if (!pcsc_apdu(h, protocol, getUid, sizeof getUid, uid, &n) || n == 0)
+    unsigned sw = 0;
+    if (!pcsc_apdu_sw(h, protocol, getUid, sizeof getUid, uid, &n, &sw) || n == 0 || (felica && n != 8))
     {
+        if (g_pcscVerbose)
+            wl_log("nfc:   its ID (FF CA 00 00 00): %s %04X, %lu bytes%s", sw > 0xFFFF ? "error" : "status", sw, (unsigned long)n,
+                   felica ? " (a FeliCa: its IDm through the reader's PN532)" : "");
+        // a FeliCa (or a card whose kind the ATR does not say) asked through the reader's PN532
+        int ok = pcsc_felica_direct(h, protocol, 0, c);
         SCardDisconnect(h, SCARD_LEAVE_CARD);
-        return 0;
+        return ok;
     }
     c->uidLength = n < sizeof c->uid ? (int)n : (int)sizeof c->uid;
     memcpy(c->uid, uid, c->uidLength);
-    if (standard == 0x11 || name == 0x003B || (standard < 0 && n == 8))
+    if (felica || (standard < 0 && n == 8))
     {
         c->type = WL_NFC_FELICA;
-        memcpy(c->idm, uid, n >= 8 ? 8 : n);
+        memcpy(c->idm, uid, 8);
         static const BYTE getPmm[5] = {0xFF, 0xCA, 0x01, 0x00, 0x00}; // some readers (Sony's) give the PMm
         BYTE pmm[16];
         DWORD k = sizeof pmm;
@@ -293,6 +373,8 @@ static int pcsc_read(SCARDCONTEXT ctx, const char *reader, WlNfcCard *c)
                 else
                     SCardReconnect(h, SCARD_SHARE_SHARED, SCARD_PROTOCOL_T0 | SCARD_PROTOCOL_T1, SCARD_RESET_CARD, &protocol);
             }
+            if (!c->blocksRead && g_pcscVerbose)
+                wl_log("nfc:   a MIFARE whose sector 0 opens with neither the Aime's nor the Banapass's key: its access code made of its ID");
         }
     }
     SCardDisconnect(h, SCARD_LEAVE_CARD);
@@ -346,7 +428,7 @@ static DWORD WINAPI pcsc_thread(LPVOID)
         memset(&rs, 0, sizeof rs);
         rs.szReader = name;
         rs.dwCurrentState = SCARD_STATE_UNAWARE;
-        int read = 0;
+        int read = 0, tries = 0;
         for (;;)
         {
             r = SCardGetStatusChangeA(ctx, read ? 1000 : 300, &rs, 1);
@@ -358,20 +440,27 @@ static DWORD WINAPI pcsc_thread(LPVOID)
                 if (!(rs.dwEventState & SCARD_STATE_PRESENT))
                 {
                     publish(NULL);
+                    if (tries && !read)
+                        wl_log("nfc: the card taken off the reader, never read (%d tries)", tries);
                     read = 0;
+                    tries = 0;
                     continue;
                 }
-                if (rs.dwEventState & SCARD_STATE_MUTE)
-                    continue;
             }
+            // A card there (a mute one too: a FeliCa the reader cannot open is asked through its PN532),
+            // tried again every 300 ms until read; its first try told in detail, then each 20th
             if ((rs.dwCurrentState & SCARD_STATE_PRESENT) && !read)
             {
                 WlNfcCard c;
-                if (pcsc_read(ctx, name, &c))
+                g_pcscVerbose = tries == 0;
+                if (pcsc_read(ctx, name, rs.dwCurrentState, &c))
                 {
                     publish(&c);
                     read = 1;
                 }
+                else if (++tries % 20 == 0)
+                    wl_log("nfc: the card on the reader still unread after %d tries (state %08lX)", tries, (unsigned long)rs.dwCurrentState);
+                g_pcscVerbose = 0;
             }
         }
         publish(NULL);
