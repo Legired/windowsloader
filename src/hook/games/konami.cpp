@@ -18,6 +18,7 @@
 // time it talks to the board. Its update drives E:\UP and F:\UP are the copy's EUP and FUP.
 
 #include <windows.h>
+#include <mmsystem.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -267,6 +268,27 @@ static void lamps_hook(void)
     }
 }
 
+// The frame's threads meet by polling: the main thread starts a worker (+0x523260) and waits for
+// it with Sleep(1) until it is done, the worker (+0x522930) waits for the start likewise. With
+// Windows' default timer each Sleep(1) lasts 15.6 ms: a frame then took about two of them, 25 to 29
+// frames a second instead of 60 (the cabinet's logs, at any resolution and either PRESENT), the
+// game slowed while its clock and the others' cars were not. The timer at 1 ms for the whole run;
+// Windows 11 may otherwise ignore it for a window it judges hidden (the GDI copy's), hence the
+// power throttling's IGNORE_TIMER_RESOLUTION turned off for the process.
+static void timer_resolution(void)
+{
+    MMRESULT r = timeBeginPeriod(1);
+    typedef BOOL(WINAPI * SetInfo)(HANDLE, int, LPVOID, DWORD);
+    SetInfo set = (SetInfo)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+    struct
+    {
+        ULONG Version, ControlMask, StateMask;
+    } throttling = {1, 0x4 /* PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION */, 0};
+    BOOL kept = set && set(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &throttling, sizeof throttling);
+    wl_log("gti club 3: timer at 1 ms (timeBeginPeriod %s, kept when hidden %s)", r == TIMERR_NOERROR ? "ok" : "failed",
+           kept ? "yes" : "no");
+}
+
 static int exists(const wchar_t *dir, const wchar_t *name)
 {
     wchar_t path[MAX_PATH];
@@ -306,6 +328,7 @@ int wl_game_konami(const wchar_t *exePath, const char **name, const char **title
     wl_files_redirect("F:\\UP", to);
     wl_inputs_set_table(g_inputs, IN_COUNT);
     lamps_hook();
+    timer_resolution();
     wl_display_set_internal_supported(1);
     wl_game_use_options("gticlub3");
     wl_game_on_settings(gti_settings);
