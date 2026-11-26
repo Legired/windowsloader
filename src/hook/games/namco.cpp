@@ -1498,6 +1498,22 @@ static int WSAAPI amauth_getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA 
     return r;
 }
 
+// The game looks the shop's router up itself too (its ALL.Net check, step 3: a traceroute to
+// tenporouter.loc). A PC whose hosts file names it (10.69.69.254) passed; elsewhere the name was not
+// found, the check ended (last_lib_error 103) and the game stayed offline with an empty title server.
+// Its getaddrinfo is AMAuthd's above; its gethostbyname (ws2_32 #52) the same routers to AUTH_SERVER
+static struct hostent *(WSAAPI *ogame_gethostbyname)(const char *);
+static struct hostent *WSAAPI game_gethostbyname(const char *name)
+{
+    const char *server = auth_server();
+    if (name && server[0] && (!_stricmp(name, "tenporouter.loc") || !_stricmp(name, "bbrouter.loc") || !_stricmp(name, "nbgi.loc")))
+    {
+        wl_log("namco: gethostbyname \"%s\" as %s", name, server);
+        return ogame_gethostbyname(server);
+    }
+    return ogame_gethostbyname(name);
+}
+
 // One hop, 1 ms, to any address: the shop's router and naominet.jp behind it
 static BOOL WINAPI amauth_GetRTTAndHopCount(ULONG to, ULONG *hops, ULONG maxHops, ULONG *rtt)
 {
@@ -2925,6 +2941,10 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
     wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "IcmpSendEcho", (void *)cabinet_IcmpSendEcho, &was);
     if (v118) // its ALL.Net check's traceroute to 10.69.69.254 (45 s of time-outs): one hop, at once
         wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "GetRTTAndHopCount", (void *)amauth_GetRTTAndHopCount, &was);
+    // Its own lookups of the shop's router (tenporouter.loc...), as AMAuthd's: found without a hosts file
+    if (!wl_patch_iat((HMODULE)exe, "WS2_32.dll", "getaddrinfo", (void *)amauth_getaddrinfo, (void **)&oamauth_getaddrinfo))
+        wl_log("namco: getaddrinfo not in the import table: the shop's router left to the PC's DNS");
+    patch_ws2((HMODULE)exe, 52, "gethostbyname", (void *)game_gethostbyname, (void **)&ogame_gethostbyname);
     if (v118)
     {
         wl_hook_code(exe + 0x4B17B0, (void *)cabinet_key, &was, "the cabinet's security key (MK_AGP3_FINAL.exe+0x4b17b0)");
