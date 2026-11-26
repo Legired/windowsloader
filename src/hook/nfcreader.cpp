@@ -133,20 +133,39 @@ void wl_nfc_chip_hex(const WlNfcCard *card, char out[33])
     out[32] = 0;
 }
 
+// A card the reader lost is kept 3 s, as the emulated card after Insert: the ACR122U loses a FeliCa
+// and finds it again many times a second (its link dropped by its own polling), and amdaemon, which
+// polls twice a second then reads, saw it gone each time. The same card found again within them is
+// the one kept; another one replaces it
+#define CARD_HOLD_MS 3000
+static DWORD g_leftAt; // when the reader lost the card kept, 0 while it is on it
+
+// The card held gone for good once its 3 s are past (under the lock)
+static void card_expire(void)
+{
+    if (g_present && g_leftAt && GetTickCount() - g_leftAt >= CARD_HOLD_MS)
+    {
+        g_present = 0;
+        g_leftAt = 0;
+        wl_log("nfc: card taken off the reader");
+    }
+}
+
 // The card now on the reader, NULL for none
 static void publish(WlNfcCard *c)
 {
     AcquireSRWLockExclusive(&g_lock);
+    card_expire();
     if (!c)
     {
-        if (g_present)
-            wl_log("nfc: card taken off the reader");
-        g_present = 0;
+        if (g_present && !g_leftAt)
+            g_leftAt = GetTickCount() | 1;
     }
     else
     {
         card_finish(c);
         int same = g_present && g_card.type == c->type && g_card.uidLength == c->uidLength && !memcmp(g_card.uid, c->uid, c->uidLength);
+        g_leftAt = 0;
         if (!same)
         {
             g_serial++;
@@ -439,9 +458,9 @@ static DWORD WINAPI pcsc_thread(LPVOID)
                 rs.dwCurrentState = rs.dwEventState & ~SCARD_STATE_CHANGED;
                 if (!(rs.dwEventState & SCARD_STATE_PRESENT))
                 {
-                    publish(NULL);
-                    if (tries && !read)
+                    if (tries >= 20 && !read)
                         wl_log("nfc: the card taken off the reader, never read (%d tries)", tries);
+                    publish(NULL);
                     read = 0;
                     tries = 0;
                     continue;
@@ -452,7 +471,10 @@ static DWORD WINAPI pcsc_thread(LPVOID)
             if ((rs.dwCurrentState & SCARD_STATE_PRESENT) && !read)
             {
                 WlNfcCard c;
-                g_pcscVerbose = tries == 0;
+                AcquireSRWLockShared(&g_lock);
+                int held = g_present; // the card kept, lost and found again by the reader: its tries quiet
+                ReleaseSRWLockShared(&g_lock);
+                g_pcscVerbose = tries == 0 && !held;
                 if (pcsc_read(ctx, name, rs.dwCurrentState, &c))
                 {
                     publish(&c);
@@ -916,10 +938,11 @@ int wl_nfc_card(WlNfcCard *card)
     InitOnceExecuteOnce(&once, nfc_start, NULL, NULL);
     if (g_mode == WL_NFC_EMULATED)
         return 0;
-    AcquireSRWLockShared(&g_lock);
+    AcquireSRWLockExclusive(&g_lock);
+    card_expire();
     int present = g_present;
     if (present && card)
         *card = g_card;
-    ReleaseSRWLockShared(&g_lock);
+    ReleaseSRWLockExclusive(&g_lock);
     return present;
 }
