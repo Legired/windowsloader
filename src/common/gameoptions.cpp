@@ -79,6 +79,20 @@ static const WlOptionChoice g_titleServers[] = {
     {NULL, NULL},
 };
 
+// The emulated Sega servoboard's strength for this game (servoboard.cpp): its full strength, and this
+// game's own gain, the default for its torques as measured on the cabinet
+static const char g_sbFullLabel[] = WL_N("Carte moteur à pleine force");
+static const char g_sbFullHelp[] = WL_N("Coché : la carte moteur émulée donne toute sa force, quel que soit le plafond que le jeu lui "
+                                        "règle (la moitié sur une vraie borne récente, trop peu pour une carte Model 2/3 par "
+                                        "BackForceFeeder ou un volant du commerce). Décoché : comme njz3. Pris au prochain lancement.");
+static const char g_sbGainLabel[] = WL_N("Force du volant (couple et vibrations)");
+static const char g_sbGainHelp[] = WL_N("La force du couple et des vibrations de la carte moteur pour ce jeu, en %, avant les gains de "
+                                        "[ForceFeedback] et la Force de controls.ini (le ressort et l'amortissement n'en dépendent "
+                                        "pas). Le journal note le couple le plus fort que le jeu demande. Pris au prochain lancement.");
+#define WL_SERVOBOARD_OPTIONS(gain)                                                                \
+    {"FFB_FULL", g_sbFullLabel, g_sbFullHelp, WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL, NULL},  \
+    {"FFB_GAIN", g_sbGainLabel, g_sbGainHelp, WL_OPTION_INT, NULL, 0, 400, gain, 1, NULL, NULL}
+
 static const WlGameOption g_swdcOptions[] = {
     {"CABINET", WL_N("Type de borne"),
      WL_N("Cabinet : la borne complète, avec son tableau de bord (les boutons du volant, la vitesse) et sa carte LED, et leurs sorties "
@@ -101,6 +115,7 @@ static const WlGameOption g_swdcOptions[] = {
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
+    WL_SERVOBOARD_OPTIONS("100"),
     {"LINK", WL_N("Link en LAN (adresses des PC)"),
      WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "
           "Vide : la borne reste seule. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),
@@ -125,6 +140,7 @@ static const WlGameOption g_idzOptions[] = {
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
+    WL_SERVOBOARD_OPTIONS("300"),
 };
 
 // Initial D THE ARCADE's: the game's language, its cabinet (the DIP switches), its server, its card,
@@ -179,14 +195,14 @@ static const WlGameOption g_idacOptions[] = {
     WL_CARD_READER_OPTIONS,
     {"FFB_CONSTANT", WL_N("Force du volant (couple)"),
      WL_N("Le couple que la carte moteur demande, en % (100 : comme le jeu le demande). Pris au prochain lancement."), WL_OPTION_INT, NULL,
-     0, 200, "100", 1, NULL},
+     0, 400, "100", 1, NULL},
     {"FFB_RUMBLE", WL_N("Vibrations"), WL_N("Les vibrations de la route et des chocs, en %. Pris au prochain lancement."), WL_OPTION_INT, NULL, 0,
-     200, "100", 1, NULL},
+     400, "100", 1, NULL},
     {"FFB_DAMPER", WL_N("Amortissement"), WL_N("La résistance du volant à sa rotation, en %. Pris au prochain lancement."), WL_OPTION_INT, NULL,
-     0, 200, "100", 1, NULL},
+     0, 400, "100", 1, NULL},
     {"FFB_CENTERING", WL_N("Rappel au centre"),
      WL_N("Avec l'amortissement, le volant ramené au centre comme sur une borne, en %. 0 : pas de rappel. Pris au prochain lancement."),
-     WL_OPTION_INT, NULL, 0, 200, "100", 1, NULL},
+     WL_OPTION_INT, NULL, 0, 400, "100", 1, NULL},
     {"INDRUN_PATCH", WL_N("Patchs d'IndRun.dll (fichier spike)"),
      WL_N("Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. "
           "Pris au prochain lancement."),
@@ -340,6 +356,7 @@ static const WlGameOption g_id8Options[] = {
           "dossier du jeu, cards\\). Sans carte encore, achète-en une dans le jeu : elle sera gardée sous ce numéro."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     WL_CARD_READER_OPTIONS,
+    WL_SERVOBOARD_OPTIONS("100"),
 };
 // ringedge.cpp's
 static const WlGameOption g_creditOptions[] = {

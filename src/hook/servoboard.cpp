@@ -31,9 +31,11 @@
 
 #include <windows.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "ffb.h"
+#include "game.h"
 #include "log.h"
 #include "outputs.h"
 #include "servoboard.h"
@@ -201,12 +203,52 @@ static ULONGLONG g_pageStart;
 static ULONGLONG g_lastFrame;
 static double g_qpcPerSecond;
 
+// The game's options for its board (gameoptions.cpp, WL_SERVOBOARD_OPTIONS), read at the first frame,
+// once the settings are known:
+// - FFB_FULL: the board at its full strength, 81's cap and 83's gain left at 127 whatever the game
+//   sets. A real board's half (Initial D Zero sets 81 40 40 and never 83: 64 of 127) moves a cabinet's
+//   strong motor; through a Model 2/3 drive board (BackForceFeeder) or a shop's wheel it is too weak;
+// - FFB_GAIN: this game's share of the torque, a page and the sine, in percent (the spring and the
+//   damper left to [ForceFeedback]'s gains): a game whose torques stay small (Initial D Zero: 34 of
+//   127 at most) brought to the wheel's range.
+// A game without them (their table has none): the board as njz3's, 100 %.
+static int g_optionsRead, g_full;
+static double g_gameGain = 1;
+static int g_strongest; // the strongest torque the game asked, logged as it grows (to set FFB_GAIN)
+
+static void read_options(void) // under g_fxLock
+{
+    if (g_optionsRead)
+        return;
+    g_optionsRead = 1;
+    g_full = wl_game_option_bool("FFB_FULL");
+    char v[16];
+    wl_game_option("FFB_GAIN", v, sizeof v);
+    int gain = v[0] ? atoi(v) : 100;
+    g_gameGain = (gain < 0 ? 0 : gain > 400 ? 400 : gain) / 100.0;
+    wl_log("servoboard: %s, the game's gain %.0f%% (its options FFB_FULL, FFB_GAIN)", g_full ? "full strength (81 and 83 left at 127)" : "81's cap and 83's gain as the game sets them",
+           g_gameGain * 100);
+}
+
 // The board's output for a level on 127: a fraction of its strength
 static double board_out(double level)
 {
-    double x = level * g_gain / 127.0;
-    x = x > g_cap ? g_cap : x < -g_cap ? -g_cap : x;
+    int gain = g_full ? 127 : g_gain, cap = g_full ? 127 : g_cap;
+    double x = level * gain / 127.0;
+    x = x > cap ? cap : x < -cap ? -cap : x;
     return x / 127.0;
+}
+
+// A torque asked, for the log: its strongest so far, at each step of 4
+static void note_torque(int t)
+{
+    int a = t < 0 ? -t : t;
+    if (a >= g_strongest + 4)
+    {
+        g_strongest = a;
+        wl_log("servoboard: strongest torque so far %d of 127 (%.0f%% of the wheel with FFB_GAIN %.0f%%, before [ForceFeedback] and FFB_Strength)", a,
+               board_out(a) * g_gameGain * 100, g_gameGain * 100);
+    }
 }
 
 // The page's torque now, around 0; the page ended: -1 in g_page
@@ -252,6 +294,8 @@ static void play_15069(void) // under g_fxLock
     double spring = on ? g_damperLevel / 40.0 * g_gain15069[3] : 0;
     spring = spring > 1 ? 1 : spring;
     rumble = rumble > 1 ? 1 : rumble;
+    if (on)
+        note_torque(g_torque);
     wl_ffb_set_parts(on ? g_torque / 127.0 * g_gain15069[0] : 0, 0, 0, 0);
     wl_ffb_set_conditions(spring, 0, spring, damper > 1 ? 1 : damper);
     wl_ffb_set_vibration(rumble, 10 + g_rumblePeriod * 4);
@@ -269,10 +313,11 @@ static void play(void) // under g_fxLock
     {
         int t = g_torque + page_torque();
         t = t > 127 ? 127 : t < -127 ? -127 : t;
+        note_torque(t);
         if (!(g_shortMode && GetTickCount64() - g_lastFrame > SHORT_MODE_MS))
-            torque = board_out(t);
+            torque = board_out(t) * g_gameGain;
         if (g_sineFrequency && g_sineAmplitude)
-            sine = board_out(g_sineAmplitude);
+            sine = board_out(g_sineAmplitude) * g_gameGain;
         if (g_springOn && g_springStiffness)
         {
             spring = board_out(g_springStiffness);
@@ -300,6 +345,7 @@ static DWORD WINAPI effects_thread(LPVOID unused)
 static void effects(const unsigned char *f, int value)
 {
     EnterCriticalSection(&g_fxLock);
+    read_options();
     g_lastFrame = GetTickCount64();
     int v1 = f[1] & 0x7F, v2 = f[2] & 0x7F;
     switch (f[0])
