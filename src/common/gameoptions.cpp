@@ -115,6 +115,10 @@ static const WlGameOption g_swdcOptions[] = {
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
+    {"FREE_PLAY", WL_N("Jeu gratuit"),
+     WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
+          "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
+     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
     WL_SERVOBOARD_OPTIONS("100"),
     {"LINK", WL_N("Link en LAN (adresses des PC)"),
      WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "
@@ -140,6 +144,10 @@ static const WlGameOption g_idzOptions[] = {
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
+    {"FREE_PLAY", WL_N("Jeu gratuit"),
+     WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
+          "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
+     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
     WL_SERVOBOARD_OPTIONS("300"),
 };
 
@@ -356,6 +364,10 @@ static const WlGameOption g_id8Options[] = {
           "dossier du jeu, cards\\). Sans carte encore, achète-en une dans le jeu : elle sera gardée sous ce numéro."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     WL_CARD_READER_OPTIONS,
+    {"FREE_PLAY", WL_N("Jeu gratuit"),
+     WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
+          "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
+     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
     WL_SERVOBOARD_OPTIONS("100"),
 };
 // ringedge.cpp's

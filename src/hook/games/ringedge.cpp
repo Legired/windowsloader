@@ -66,7 +66,7 @@ struct RingGame
     int freeWheelTest; // the servoboard's power-on test wants the wheel to turn (servoboard.h)
     int linkUp;        // the network card's link: Sonic wants it (query_nic_status 0) to ask its address
     const char *saveDrive; // a drive of the cabinet's, the game's folder here (Sonic's Y:\ssr_save.bin)
-    int freePlayOption;    // the option FREE_PLAY (eeprom_system)
+    int freePlayOption;    // the option FREE_PLAY (eeprom_system); 2: only in a record the game wrote
 };
 
 static const RingGame *g_game;
@@ -323,8 +323,13 @@ static void eeprom_system(HANDLE file)
     int free = wl_game_option_bool("FREE_PLAY");
     if (!record_read(file, r, RECORD))
     {
-        if (!free)
-            return; // the game writes its own
+        // The game writes its own (Initial D 6, 7 and 8: their values, not Sonic's: free play at the next start)
+        if (!free || g_game->freePlayOption == 2)
+        {
+            if (free)
+                wl_log("eeprom: no AM_SYSDATA_CREDIT yet (the game writes it): free play from the next start");
+            return;
+        }
         memcpy(r, g_creditDefault, sizeof r);
     }
     if (r[0x0A] != free)
@@ -2642,16 +2647,16 @@ static void kod_settings(void)
 
 static const RingGame g_games[] = {
     {{L"id6_dump_.exe", L"InitialD6_GLW_RE_SBUU.exe"}, NULL, NULL, "initiald6", "Initial D Arcade Stage 6 AA", "SBUU",
-     L"SBUU_Table.dat", "AAL", "NEC", "RingEdge", 1, "COM4", NULL, g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0, 1, NULL, 0},
+     L"SBUU_Table.dat", "AAL", "NEC", "RingEdge", 1, "COM4", NULL, g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0, 1, NULL, 2},
     // Initial D 7 and 8: the same cabinet as 6, the JVS board through the \\.\mxjvs driver (error
     // 6401 otherwise), the card unit through picodaemon.exe (cardrw.cpp); the decrypted executables
     // first (Initial D 8's _dumped_ lacks the manifest of the VC 2008 runtime: the redumped first)
     {{L"InitialD7_GLW_RE_SBYD_dumped_.exe", L"InitialD7_GLW_RE_SBYD.exe"}, NULL, L"SBYD_Table.dat", "initiald7", "Initial D Arcade Stage 7 AAX",
      "SBYD", L"SBYD_Table.dat", "AAL", "NEC", "RingEdge", 0x100, "\\\\.\\mxjvs", "COM4", g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0,
-     1, NULL, 0}, // link up, as Initial D 8 (the same ALL.Net library)
+     1, NULL, 2}, // link up, as Initial D 8 (the same ALL.Net library)
     {{L"InitialD8_GLW_RE_SBZZ_redumped_.exe", L"InitialD8_GLW_RE_SBZZ_redumped4k_.exe", L"InitialD8_GLW_RE_SBZZ_dumped_.exe"}, NULL,
      L"SBZZ_Table.dat", "initiald8", "Initial D Arcade Stage 8 Infinity", "SBZZ", L"SBZZ_Table.dat", "AAL", "NEC", "RingEdge", 0x100, "\\\\.\\mxjvs",
-     "COM4", g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0, 1, NULL, 0}, // link up: ALL.Net's LINK_UP phase
+     "COM4", g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0, 1, NULL, 2}, // link up: ALL.Net's LINK_UP phase
     {{L"M-DriveR_RingWide.exe", L"M-DriveR_RingWide 1080P.exe", L"M-DriveR_RingWide original.exe"}, L"TestMode.exe", NULL, "kodrive", "K.O. Drive",
      "SBXA", L"..\\fs\\table\\SBXA_Table.dat", "AAM", "Supermicro", "RingWide", 1, "\\\\.\\mxjvs", "COM4", g_kodInputs, KOD_COUNT,
      g_kodSwitches, COUNT(g_kodSwitches), 1, 0, NULL, 0},

@@ -2159,6 +2159,76 @@ static void idac_sysfile(void)
            dip & 0x04 ? "alone" : seat, freePlay ? "on" : "off");
 }
 
+// SWDC's free play (its option FREE_PLAY), in its AMFS\sysfile.dat's credit block as THE ARCADE's
+// above (amdaemon's system test menu sets it there too); the DIP switches left as they are
+static void swdc_sysfile(void)
+{
+    wchar_t path[MAX_PATH];
+    swprintf(path, MAX_PATH, L"%s\\AMFS\\sysfile.dat", g_root);
+    HANDLE f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+    {
+        wl_log("swdc: no AMFS sysfile.dat yet (amdaemon makes it at its first start): free play from the next one");
+        return;
+    }
+    static unsigned char data[0x6000];
+    DWORD n = 0;
+    int freePlay = wl_game_option_bool("FREE_PLAY");
+    if (!ReadFile(f, data, sizeof data, &n, NULL) || n != sizeof data)
+        wl_log("swdc: AMFS sysfile.dat is not 0x6000 bytes: left as it is");
+    else if (data[10] != (freePlay ? 1 : 0))
+    {
+        data[10] = (unsigned char)(freePlay ? 1 : 0);
+        unsigned c = idac_crc32(data + 4, SYSFILE_BLOCK - 4);
+        memcpy(data, &c, 4);
+        memcpy(data + 0x3000, data, SYSFILE_BLOCK);
+        SetFilePointer(f, 0, NULL, FILE_BEGIN);
+        DWORD w = 0;
+        WriteFile(f, data, sizeof data, &w, NULL);
+        wl_log("swdc: AMFS sysfile.dat: free play %s", freePlay ? "on" : "off");
+    }
+    CloseHandle(f);
+}
+
+// Initial D Zero's free play (its option FREE_PLAY), in the Nu's EEPROM (wl_eeprom.bin) as its system
+// test menu sets it: the credit record at 0x40 (0x50 bytes, a CRC-32 of the others first, a copy at
+// 0x840; TeknoParrot's EEPROM_0x00000040.bin), free play at +10 as in RingEdge's and ALLS's credit
+// records. A blank record (amdaemon not started yet) is left to amdaemon: free play from the next start
+#define NU_CREDIT 0x40
+#define NU_CREDIT_SIZE 0x50
+static void nu_free_play(void)
+{
+    unsigned char r[NU_CREDIT_SIZE];
+    DWORD n = 0;
+    int freePlay = wl_game_option_bool("FREE_PLAY");
+    if (!nv_io(&g_eepromNv, r, sizeof r, &n, NU_CREDIT, 0) || n != sizeof r || *(const unsigned *)r != idac_crc32(r + 4, sizeof r - 4) ||
+        !*(const unsigned *)r)
+    {
+        wl_log("idz: no credit record in wl_eeprom.bin yet (amdaemon writes it at its first start): free play from the next one");
+        return;
+    }
+    if (r[10] == (freePlay ? 1 : 0))
+        return;
+    r[10] = (unsigned char)(freePlay ? 1 : 0);
+    unsigned c = idac_crc32(r + 4, sizeof r - 4);
+    memcpy(r, &c, 4);
+    nv_io(&g_eepromNv, r, sizeof r, &n, NU_CREDIT, 1);
+    nv_io(&g_eepromNv, r, sizeof r, &n, NU_CREDIT + 0x800, 1);
+    wl_log("idz: EEPROM credit record: free play %s", freePlay ? "on" : "off");
+}
+
+static void swdc_daemon_settings(void)
+{
+    amdaemon_settings();
+    swdc_sysfile();
+}
+
+static void nu_daemon_settings(void)
+{
+    amdaemon_settings();
+    nu_free_play();
+}
+
 static void idac_cabinet_option(void)
 {
     char v[32];
@@ -2556,7 +2626,7 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
         wl_game_use_options("idz");
         wl_game_option_hooks("AIME_ACCESS_CODE", aime_access_apply, NULL);
         if (daemon)
-            wl_game_on_settings(amdaemon_settings);
+            wl_game_on_settings(nu_daemon_settings);
         nu_setup(daemon, box);
         return 1;
     }
@@ -2566,7 +2636,7 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
     wl_game_use_options("swdc");
     wl_game_option_hooks("AIME_ACCESS_CODE", aime_access_apply, NULL);
     if (daemon)
-        wl_game_on_settings(amdaemon_settings);
+        wl_game_on_settings(swdc_daemon_settings);
     drive("D:", L"D");
     drive("E:", L"AMFS");
     drive("Y:", L"Y");
