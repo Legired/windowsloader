@@ -150,12 +150,17 @@ static int ini_override(const char *file, const char *section, const char *key, 
     return 1;
 }
 
-// The analogue ranges follow the cabinet's calibration, so the full travel of a controller
-// covers what the game expects
+// The analogue ranges follow the calibration the game itself reads, so the full travel of a
+// controller covers what it expects: [CalibrationData] of Rally\config.ini, 0 to 255 for the keys
+// missing there (the game's own defaults). Not ShellData\ShellData.ini's: a copy whose ShellData
+// says 39..211 and whose config.ini has none had its brake held at 16 % at rest (42 of 255), the
+// accelerator doing nothing and the brake reversing (a cabinet, 1 December 2026)
 static void read_calibration(const wchar_t *gameDir)
 {
     wchar_t ini[MAX_PATH];
-    swprintf(ini, MAX_PATH, L"%s..\\ShellData\\ShellData.ini", gameDir);
+    swprintf(ini, MAX_PATH, L"%sconfig.ini", gameDir);
+    g_inputs[IN_STEERING].rawLow = g_inputs[IN_ACCEL].rawLow = g_inputs[IN_BRAKE].rawLow = 0;
+    g_inputs[IN_STEERING].rawHigh = g_inputs[IN_ACCEL].rawHigh = g_inputs[IN_BRAKE].rawHigh = 255;
     struct
     {
         int input;
