@@ -2025,6 +2025,8 @@ static const RtKnown g_known[] = {
     {"fnfsc", "The Fast and the Furious SuperCars", 0xB01B9D7D, 0x400000, FAM_SUPERCARS, NULL},
     {"fnfsb2", "The Fast and the Furious Super Bikes 2", 0x66E8AD40, 0x400000, FAM_SUPERBIKES2, NULL},
     {"dirtydrivin", "Dirty Drivin'", 0xA933D4E5, 0x400000, FAM_DIRTYDRIVIN, NULL},
+    // the TeknoParrot collection's copy (2025): the same program, every fix's bytes where this one has them
+    {"dirtydrivin", "Dirty Drivin'", 0x2163043D, 0x400000, FAM_DIRTYDRIVIN, NULL},
     {"cars", "Cars", 0xE0444E25, 0x400000, FAM_CARS, NULL},
     {"batman", "Batman", 0x0F66E24E, 0x12d0000, FAM_BATMAN, NULL},
     {"snocross", "Winter X Games SnoCross", 0x873E033B, 0x400000, FAM_SNOCROSS, NULL},

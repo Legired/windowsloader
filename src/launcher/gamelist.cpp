@@ -134,7 +134,7 @@ const WlKnownGame g_wlKnownGames[] = {
     {"H2Overdrive", "h2overdrive", "", {L"sdaemon.exe"}, {0x30E58AB0}, {NULL}, 0, NULL, "Raw Thrills PC", "2009", WL_GAME_PLAYS,
      WL_N("Bateau. Carte JAMMA USB de Raw Thrills ; force et ressort du volant lus dans le jeu. Étalonnage de la manette des gaz au premier lancement (avant : accélérateur, arrière : frein). En course, BOOST (Nitro ou Start) au départ."),
      WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
-    {"Dirty Drivin'", "dirtydrivin", "1.14", {L"sdaemon.exe"}, {0xA933D4E5}, {NULL}, 0, L"-WinPC -Windowed -r 1360x768", "Raw Thrills PC", "2011", WL_GAME_PLAYS,
+    {"Dirty Drivin'", "dirtydrivin", "1.14", {L"sdaemon.exe"}, {0xA933D4E5, 0x2163043D}, {NULL}, 0, L"-WinPC -Windowed -r 1360x768", "Raw Thrills PC", "2011", WL_GAME_PLAYS,
      WL_N("Clavier de développement et monnayeur du jeu ; force du volant lue dans le jeu ; écran virtuel 1360x768, image sans multiéchantillonnage ; le d3d9.dll de son dossier (un autre chargeur) laissé de côté. Long chargement (2 à 3 min)."),
      WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
     {"Cars", "cars", "", {L"sdaemon.exe"}, {0xE0444E25}, {NULL}, 0, NULL, "Raw Thrills PC", "2012", WL_GAME_PLAYS,
