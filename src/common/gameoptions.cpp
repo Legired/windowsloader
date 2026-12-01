@@ -148,7 +148,7 @@ static const WlGameOption g_idzOptions[] = {
      WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
           "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
-    WL_SERVOBOARD_OPTIONS("300"),
+    WL_SERVOBOARD_OPTIONS("100"),
 };
 
 // Initial D THE ARCADE's: the game's language, its cabinet (the DIP switches), its server, its card,

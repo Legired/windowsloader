@@ -209,8 +209,9 @@ static double g_qpcPerSecond;
 //   sets. A real board's half (Initial D Zero sets 81 40 40 and never 83: 64 of 127) moves a cabinet's
 //   strong motor; through a Model 2/3 drive board (BackForceFeeder) or a shop's wheel it is too weak;
 // - FFB_GAIN: this game's share of the torque, a page and the sine, in percent (the spring and the
-//   damper left to [ForceFeedback]'s gains): a game whose torques stay small (Initial D Zero: 34 of
-//   127 at most) brought to the wheel's range.
+//   damper left to [ForceFeedback]'s gains). Initial D Zero's torques reach 104 of 127 in a race (a
+//   cabinet's log), and its menus centre the wheel themselves with up to 28: above 100 % that loop
+//   swings the wheel left and right, so 100 % for it as for the others.
 // A game without them (their table has none): the board as njz3's, 100 %.
 static int g_optionsRead, g_full;
 static double g_gameGain = 1;
