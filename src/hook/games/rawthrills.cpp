@@ -78,6 +78,7 @@
 #include "lang.h"
 #include "link.h"
 #include "log.h"
+#include "rtprofiles.h"
 #include "vdev.h"
 #include "vscreen.h"
 #include "wlshared.h"
@@ -1671,7 +1672,7 @@ static WlInput g_carsInputs[RIO_COUNT] = {
     {"Chatter", "Overtake", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
-static WlInput g_batmanInputs[RIO_COUNT - 1] = {
+static WlInput g_batmanInputs[RIO_COUNT] = {
     {"Steering", "P1_Steer", WL_INPUT_AXIS, 0, 4095, 2048},
     {"Accelerator", "P1_Gas", WL_INPUT_ANALOG, 0, 4095, 0},
     {"Brake", "P1_Brake", WL_INPUT_ANALOG, 0, 4095, 0},
@@ -1684,6 +1685,7 @@ static WlInput g_batmanInputs[RIO_COUNT - 1] = {
     {"Fire", "Action", WL_INPUT_SWITCH, 0, 1, 0},
     {"View", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
     {"Handbrake", "Handbrake", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0}, // not on the board: the Aime card (rtprofiles.cpp)
 };
 
 static WlInput *g_rio;
@@ -1781,7 +1783,7 @@ static int __cdecl husb_read(void *, int, char *bytes, int size, int)
 {
     Sleep(4); // the board reports continuously
     int down[0x13] = {0};
-    for (int i = 0; i < RIO_COUNT - g_rioBatman; i++)
+    for (int i = 0; i < RIO_COUNT; i++)
         if (g_rioSwitch[i] >= 0 && wl_input_get(&g_rio[i]))
             down[g_rioSwitch[i]] = 1;
     if (wl_input_get(&g_rio[RIO_BRAKE]) > 4095 / 3)
@@ -1812,8 +1814,12 @@ static int __cdecl husb_read(void *, int, char *bytes, int size, int)
         // Batman reads two keypad nibbles after them (0xF released): its key's own digit 0-9, 10 *,
         // 11 # (seen in its switch test), not keypad_key()'s order (1-9, *, 0, #)
         static const unsigned char digit[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 11};
-        unsigned char k = keypad_key();
-        p[17] = (unsigned char)(((k == KEYPAD_NONE ? 0x0f : digit[k]) << 4) | 0x0f);
+        unsigned char k = keypad_key(), d = k == KEYPAD_NONE ? 0x0f : digit[k];
+        // the PIN an Aime card types for the player
+        char typed = wl_rtprofiles_key();
+        if (typed)
+            d = typed == '*' ? 10 : typed == '#' ? 11 : (unsigned char)(typed - '0');
+        p[17] = (unsigned char)((d << 4) | 0x0f);
     }
     int n = size < 0 ? 0 : size > 64 ? 64 : size;
     memcpy(bytes, packet, n);
@@ -1975,6 +1981,31 @@ static float no_force(void)
     return 0.0f;
 }
 
+// Where a PIN can be typed: its wrapper's state 1 (+0x1c9c180) with its mode (+0x1c9c4e4) "Stage"
+// (the mission's choice: "use keypad to sign in", a key opens the PIN) or "Pin" (its entry; "Name"
+// follows for a new profile), as the wrapper's own drawing of the PIN tells it (+0x13f0da0)
+static const unsigned BATMAN_UI_STATE = 0x1c9c180, BATMAN_UI_MODE = 0x1c9c4e4;
+
+static int batman_pin_mode(void)
+{
+    __try
+    {
+        const char *mode = (const char *)at(BATMAN_UI_MODE);
+        if (*(volatile int *)at(BATMAN_UI_STATE) != 1)
+            return 0;
+        return !strcmp(mode, "Pin") ? 2 : !strcmp(mode, "Stage") ? 1 : 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0;
+    }
+}
+
+static int batman_card_held(void)
+{
+    return held(g_batmanInputs, RIO_B4);
+}
+
 static int install_batman(void)
 {
     const Site *sites[] = {&BATMAN_CHECK, &BATMAN_CHECK_CALL};
@@ -1986,7 +2017,7 @@ static int install_batman(void)
     int ffb = site_ok(&BATMAN_FORCE_READ);
     if (!ffb)
         wl_log("rawthrills: %s: unexpected code reading its wheel force: no force", g_title);
-    rio_install(g_batmanInputs, RIO_COUNT - 1, 1, ffb ? batman_force : no_force);
+    rio_install(g_batmanInputs, RIO_COUNT, 1, ffb ? batman_force : no_force);
     return 1;
 }
 
@@ -2179,6 +2210,8 @@ static void rt_prefs_read(unsigned char *data, DWORD size, unsigned long long of
 static void rt_settings(void)
 {
     int linked = wl_link_settings(GetModuleHandleW(NULL));
+    if (g_family == FAM_BATMAN)
+        wl_rtprofiles_start("batman", batman_pin_mode, batman_card_held);
     if (g_family == FAM_CARS)
         wl_files_read_filter("save_settings.txt", cars_settings_read);
     if (!linked)
@@ -2328,7 +2361,9 @@ int wl_game_rawthrills(const wchar_t *exePath, const char **name, const char **t
     }
     if (!ok)
         wl_log("game: %s: its board not emulated (see above)", *title);
-    if (k->family != FAM_DIRTYDRIVIN)
+    if (k->family == FAM_BATMAN)
+        wl_game_use_options("batman"); // the link, the Aime card, ArcServer
+    else if (k->family != FAM_DIRTYDRIVIN)
         wl_game_use_options("link8");
     wl_game_on_settings(rt_settings);
     // a change of its settings (the link, the machine ID) taken at a reboot of the cabinet: the game started again

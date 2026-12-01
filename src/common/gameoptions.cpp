@@ -42,6 +42,24 @@ const WlOptionChoice g_wlCameraChoicesBase[] = {
         "CAMERA_PICTURE", g_wlCameraPictureLabel, g_wlCameraPictureHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL                              \
     }
 
+// The real card reader (src/hook/nfcreader.cpp, nfcreader.h): its options in every card game's table
+const char g_wlNfcLabel[] = WL_N("Lecteur de cartes");
+const char g_wlNfcHelp[] =
+    WL_N("Émulé : la carte des options du jeu, posée par Insert (ou P1_Card). Les autres : une vraie carte (Aime, Banapass, FeliCa) "
+         "posée sur un vrai lecteur du PC : PC/SC (ACR122U, Sony RC-S300 ou RC-S380...), une carte PN532 sur un port série, ou un "
+         "lecteur Aime de Sega (ou Arduino) sur un port série. Pris au prochain lancement.");
+const char g_wlNfcDeviceLabel[] = WL_N("Nom du lecteur ou port série");
+const char g_wlNfcDeviceHelp[] =
+    WL_N("PC/SC : une partie du nom du lecteur (ACR122), vide pour le premier trouvé. PN532 et lecteur Sega : son port, COM5 (COM5:38400 "
+         "pour une autre vitesse que 115200). Pris au prochain lancement.");
+const WlOptionChoice g_wlNfcChoices[] = {
+    {"EMULATED", WL_N("Carte émulée (Insert)")},
+    {"PCSC", WL_N("Vrai lecteur PC/SC")},
+    {"PN532", WL_N("Vrai lecteur PN532 (port série)")},
+    {"SEGA", WL_N("Vrai lecteur Aime de Sega (port série)")},
+    {NULL, NULL},
+};
+
 // The screen told to a game that refuses a small one (src/hook/vscreen.cpp, vscreen.h)
 static const char g_vscreenLabel[] = WL_N("Écran annoncé au jeu");
 static const char g_vscreenHelp[] =
@@ -338,6 +356,21 @@ static const WlGameOption g_link4Options[] = {LINK_OPTION(4)};
 static const WlGameOption g_link2Options[] = {LINK_OPTION(2)};
 static const WlGameOption g_link8Options[] = {LINK_OPTION(8)};
 
+// rawthrills.cpp's Batman: its players' profiles opened by an Aime card (its PIN typed for the
+// player), kept on ArcServer
+static const WlGameOption g_batmanOptions[] = {
+    LINK_OPTION(8),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : au choix de la mission, le jeu "
+          "ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"),
+     WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
+          "profils restent sur ce PC. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+};
+
 #define TABLE(id) {#id, g_##id##Options, (int)(sizeof g_##id##Options / sizeof g_##id##Options[0])}
 static const struct
 {
@@ -371,6 +404,7 @@ static const struct
     TABLE(link4),
     TABLE(link2),
     TABLE(link8),
+    TABLE(batman),
 };
 
 const WlGameOption *wl_game_options_table(const char *id, int *count)
@@ -417,7 +451,6 @@ const char *wl_game_options_table_of(const char *name, const char *version)
         {"nicktoons", NULL, "link8"},
         {"h2overdrive", NULL, "link8"},
         {"cars", NULL, "link8"},
-        {"batman", NULL, "link8"},
         {"snocross", NULL, "link8"},
     };
     if (!name)

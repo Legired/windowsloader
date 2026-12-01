@@ -456,6 +456,7 @@ static const struct
     {"ShiftNitro", WL_N("Nitro (levier)")},
     {"Action", WL_N("Action")},
     {"EntryKey", WL_N("Clé d'entrée NESYS (mettre / retirer)")},
+    {"P1_Card", WL_N("Carte Aime (poser)")},
     {"SelectUp", WL_N("Choix : haut")},
     {"SelectDown", WL_N("Choix : bas")},
     {"SelectLeft", WL_N("Choix : gauche")},

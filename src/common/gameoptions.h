@@ -71,3 +71,9 @@ int wl_game_option_widget(const WlGameOption *o, char *value, const WlOptionChoi
 // The camera's texts and its first two choices (auto, the still picture)
 extern const char g_wlCameraLabel[], g_wlCameraHelp[], g_wlCameraPictureLabel[], g_wlCameraPictureHelp[];
 extern const WlOptionChoice g_wlCameraChoicesBase[];
+
+// The real card reader's options (nfcreader.h), their texts in gameoptions.cpp
+extern const char g_wlNfcLabel[], g_wlNfcHelp[], g_wlNfcDeviceLabel[], g_wlNfcDeviceHelp[];
+extern const WlOptionChoice g_wlNfcChoices[];
+
+#define WL_CARD_READER_OPTIONS                                                                                              {"CARD_READER", g_wlNfcLabel, g_wlNfcHelp, WL_OPTION_CHOICE, g_wlNfcChoices, 0, 0, "EMULATED", 1, NULL},                {                                                                                                                           "CARD_READER_DEVICE", g_wlNfcDeviceLabel, g_wlNfcDeviceHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL                }
