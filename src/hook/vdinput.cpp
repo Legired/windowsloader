@@ -378,12 +378,17 @@ class VirtualEffect : public IDirectInputEffect
             // One axis: the sign along X (polar: 9000 is +X, 27000 is -X), taken as the way the
             // force pushes (see above)
             LONG d = e->rglDirection[0];
+            int was = m_dir;
             if (e->dwFlags & DIEFF_POLAR)
                 m_dir = d > 0 && d < 18000 ? 1 : d > 18000 ? -1 : 0;
             else if (e->dwFlags & DIEFF_SPHERICAL)
                 m_dir = d < 9000 || d > 27000 ? 1 : -1;
             else
                 m_dir = d > 0 ? 1 : d < 0 ? -1 : 0;
+            static int changes;
+            if (m_dir != was && changes++ < 200)
+                wl_log("dinput \"%s\": %s effect %p direction %d (raw %ld, flags 0x%lx, %lu axes)", g_joy->name, effect_name(m_guid), (void *)this, m_dir, d,
+                       e->dwFlags, e->cAxes);
         }
         if ((flags & DIEP_TYPESPECIFICPARAMS) && e->lpvTypeSpecificParams)
         {
@@ -564,6 +569,17 @@ static void ffb_update(unsigned short x)
     LeaveCriticalSection(&g_effectsLock);
     double k = g_actuators ? -(double)g_deviceGain / 10000.0 / 10000.0 : 0;
     wl_ffb_set_parts((parts[1] + parts[2]) * k, parts[4] * k, parts[5] * k, parts[3] * k);
+    // Twice a second (the first 600 times) while a force is played: the wheel and the force by kind,
+    // as windowsloader plays it (> 0 to the left): whether the game's forces bring the wheel back
+    static DWORD next;
+    static int told;
+    double c = (parts[1] + parts[2]) * k, p = parts[3] * k, s = parts[4] * k;
+    if (told < 600 && now >= next && (c || p || s))
+    {
+        next = now + 500;
+        told++;
+        wl_log("dinput ffb: wheel %+.2f (> 0 right), constant %+.3f, periodic %+.3f, spring %+.3f (> 0 to the left)", pos / 10000.0, c, p, s);
+    }
 }
 
 // DirectInput 7's devices (legacy) have the same methods at the same places as DirectInput 8's,

@@ -177,9 +177,8 @@ static const WlGameOption g_ssasrOptions[] = {
 };
 static const WlGameOption g_srcOptions[] = {
     {"DRIVE_DIP", WL_N("Puissance de la carte (interrupteurs)"),
-     WL_N("Les interrupteurs 1 à 3 de la carte moteur (celle de Sega Rally) : chaque cran ajoute 1 à la puissance de chaque couple (32 "
-          "le maximum du volant)."),
-     WL_OPTION_INT, NULL, 0, 7, "0", 0, NULL},
+     WL_N("Les interrupteurs de la carte moteur : chaque cran ajoute 4 à la puissance des effets."), WL_OPTION_INT, NULL, 0, 7, "0", 0,
+     NULL},
     {"PANEL_SPRING", WL_N("Ressort du panneau (%)"),
      WL_N("Le ressort mécanique du volant de la borne, qui le ramène au centre sans le moteur."), WL_OPTION_INT, NULL, 0, 100, "20", 0,
      NULL},

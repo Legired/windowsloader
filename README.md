@@ -521,6 +521,13 @@ device's page) and "Défaut" (the device's inputs of that action as a new `contr
 "Réinitialiser..." does the same for all the device's actions. Below the devices: what the game gets of each of its inputs (the value its board reads), and
 the dead zones and other `[Config]` options. Every change is written to `controls.ini` and taken at once.
 
+A game can have its own bindings for some actions: a section named after its section and the
+game's short name (`--list-games`' second column), `[Driving.swdc]` for Sega World Drivers
+Championship, whose keys replace `[Driving]`'s for that game only (the others still come from
+`[Driving]`). For a cabinet button that one game uses for something else: `ViewChange` on another
+button for the games whose colour buttons are `View1` to `View4`. The menu's controls page shows
+and changes the common sections only.
+
 A real Sega 837-15257 "IO4" I/O board on USB (VID 0CA3, PID 0021) is one more controller: "SEGA
 IO4 837-15257" in the devices, a `JOY<n>` bound and captured as the others (its GUID in
 `[ControllerGUIDs]` to give it a player). Its 8 ADCs are axes 0 to 7 (0x0000 to 0xFFFF, a wheel at

@@ -24,6 +24,7 @@
 
 #include "controls.h"
 #include "ffb.h"
+#include "game.h"
 #include "hooks.h"
 #include "inputs.h"
 #include "io4in.h"
@@ -260,11 +261,23 @@ static void read_binding(const char *section, const char *action, Binding *b)
     memset(b, 0, sizeof *b);
     if (!action)
         return;
-    wchar_t ws[64], wk[96], wv[1024];
+    wchar_t ws[96], wk[96], wv[1024];
     char v[3 * 1024]; // 3 UTF-8 bytes at most per UTF-16 unit
-    MultiByteToWideChar(CP_UTF8, 0, section, -1, ws, 64);
     MultiByteToWideChar(CP_UTF8, 0, action, -1, wk, 96);
-    GetPrivateProfileStringW(ws, wk, L"", wv, 1024, g_ini);
+    // The game's own section first, [<section>.<game's short name>] ([Driving.swdc]): a key there
+    // replaces the section's for that game only (a cabinet's button another game uses for other
+    // things); the others from the section
+    char own[96];
+    snprintf(own, sizeof own, "%s.%s", section, wl_game_name());
+    MultiByteToWideChar(CP_UTF8, 0, own, -1, ws, 96);
+    GetPrivateProfileStringW(ws, wk, L"\x01", wv, 1024, g_ini);
+    if (wv[0] == 1 && !wv[1])
+    {
+        MultiByteToWideChar(CP_UTF8, 0, section, -1, ws, 96);
+        GetPrivateProfileStringW(ws, wk, L"", wv, 1024, g_ini);
+    }
+    else
+        wl_log("controls: [%s] %s: the game's own", own, action);
     wl_u8(wv, v, sizeof v);
 
     char *ctx = NULL;

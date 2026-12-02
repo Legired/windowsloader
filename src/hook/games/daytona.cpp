@@ -64,6 +64,7 @@
 #include "inputs.h"
 #include "lang.h"
 #include "log.h"
+#include "model2drive.h"
 #include "outputs.h"
 #include "segashell.h"
 #include "vdinput.h"
@@ -199,18 +200,8 @@ static void motor_byte(unsigned char b)
 // its src\soc\forcefeedback.cpp (+0x128c50) turns the command into the port's byte, a centring made
 // of constant forces a frame late which, with a cabinet's settings (GameData\config.ini [Wheel]
 // FORCE2_N 1, PERIOD1 0.1375: 0.86 at 14 % of the steering), swings a strong wheel from one side to
-// the other. Here the drive board itself is played, from that command and the wheel's position,
-// as sm2-emu plays Daytona USA's (its reading of the board's program, EPROM EPR-16488A: written
-// again for windowsloader from sm2-emu's description, github.com/dmanlfc/sm2-emu, Daniel Martin
-// (dmanlfc) and the sm2-emu contributors, GPL v3), with the cabinet's panel spring:
-//   0x        the forces on (0x0A, or a low nibble of 5 or more) or off
-//   1x        nothing; 20-27 hold: a brake against the wheel's movement; 28-2F nothing
-//   30-37     centring: dead within 2 steps of the board's 128 a side, full at 0x15
-//   38-3F     the same, dead within 7, full at 0x18
-//   40-47     uncentring: away from the centre; 50-57 to the left; 60-67 to the right
-//   7x        a boost of 2 to 9; 8x to Fx the board's own requests (no force)
-// The board's power follows its target by 1 a millisecond, at most 63, as a constant force (or a
-// brake when it has no side); the panel's spring is added. All the other way when the race says so
+// the other. Here the drive board itself is played, from that command and the wheel's position, as
+// sm2-emu plays Daytona USA's (model2drive.h), with the cabinet's panel spring. All the other way when the race says so
 // (its flag at +0x10 of its settings: the steering the game reads is turned over too). The command
 // and the lamps also go to the network outputs, as MAME sends Daytona USA's (RawDrive, RawLamps).
 // ------------------------------------------------------------------------------
@@ -266,141 +257,8 @@ static int mirrored_race(const BYTE *base)
     return read_dword(base + g_build->race, &p) && p && read_byte((const BYTE *)(UINT_PTR)p + 0x10, &b) && b;
 }
 
-enum
-{
-    SIDE_NONE,
-    SIDE_LEFT,
-    SIDE_RIGHT
-};
-
-struct DriveBoard
-{
-    int on, effect, boost;
-    int side, power, target;  // the output: a side, a power 0..255 (63 at most out)
-    double tick;              // milliseconds, the board's interrupts
-    double leftCentre;        // when the wheel last left the centre
-    double sinceCentre, away; // how long it has been at the centre, away from it
-    int atCentre, swings, swinging;
-};
-
-// On from the start: the copy is read once a frame and a 0x0A followed by an effect in the same
-// frame would be missed (Daytona Championship USA's own translation has no on and off)
-static DriveBoard g_board_ = {1};
-
-// The cabinet's panel spring, -1..1 (> 0 pushing left), from the wheel's deflection (-32767..32767,
-// > 0 to the right): nothing within 1500, then up to full at 15500
-static double panel_spring(double deflection, double full)
-{
-    double a = deflection < 0 ? -deflection : deflection;
-    double f = a <= 1500 ? 0 : a >= 15500 ? full : full * (a - 1500) / 14000;
-    return deflection > 0 ? f : -f;
-}
-
-static void board_byte(DriveBoard *b, BYTE c)
-{
-    switch (c & 0xF0)
-    {
-    case 0x00:
-        b->on = c == 0x0A || (c & 7) >= 5;
-        if (!b->on)
-            b->boost = 0;
-        break;
-    case 0x70:
-        b->boost = ((c & 0x0E) >> 1) + 2;
-        break;
-    case 0x10:
-    case 0x20:
-    case 0x30:
-    case 0x40:
-    case 0x50:
-    case 0x60:
-        b->effect = c;
-        break;
-    default: // the board's requests: no force
-        break;
-    }
-}
-
-// A centring spring's power: dead within dead steps, full at full
-static int spring_power(const DriveBoard *b, int off, int dead, int full)
-{
-    int force = 2 * (b->effect & 7) + 4 * g_dip, slope = force >= 0x1E ? 3 : 2;
-    if (off >= full)
-        return force;
-    int p = slope * (off - dead) - b->boost;
-    return p < 0 ? 0 : p > force ? force : p;
-}
-
-// The wheel through the centre: ten quick swings and the springs let go, until it rests
-static void track_swings(DriveBoard *b, int centre, double ms)
-{
-    if (centre)
-    {
-        if (!b->atCentre)
-        {
-            double out = b->tick - b->leftCentre;
-            b->swings = out >= 0x31 && out <= 0x125 ? b->swings + 1 : 0;
-            if (b->swings >= 10)
-                b->swinging = 1;
-            b->sinceCentre = 0;
-        }
-        b->sinceCentre += ms;
-        b->away = 0;
-        if (b->sinceCentre >= 0x62)
-            b->swinging = b->swings = 0;
-    }
-    else
-    {
-        if (b->atCentre)
-            b->leftCentre = b->tick;
-        b->away += ms;
-        if (b->away >= (b->swinging ? 0x5B9 : 0x125))
-            b->swinging = b->swings = 0;
-    }
-    b->atCentre = centre;
-}
-
-// One step of the board, ms milliseconds after the last: its side and target, then its power
-static void board_step(DriveBoard *b, int counts, double ms, int breakaway)
-{
-    b->tick += ms;
-    int off = counts < 0 ? -counts : counts;
-    if (off > 128)
-        off = 128;
-    int side = counts >= 3 ? SIDE_RIGHT : counts <= -3 ? SIDE_LEFT : SIDE_NONE;
-    int base = off / 16 + breakaway + b->boost, n = b->effect & 7, dip = 4 * g_dip;
-    int newSide = SIDE_NONE, target = 0;
-    track_swings(b, side == SIDE_NONE, ms);
-    int e = b->effect & 0xF8;
-    if (!b->on || (b->effect & 0xF0) == 0x10)
-        ;
-    else if (e == 0x20)
-        target = 2 * n + dip + base; // the hold: a brake, no side
-    else if ((e == 0x30 || e == 0x38) && !b->swinging)
-    {
-        int dead = e == 0x30 ? 2 : 7, full = e == 0x30 ? 0x15 : 0x18;
-        if (off > dead)
-        {
-            newSide = counts > 0 ? SIDE_LEFT : SIDE_RIGHT; // to the centre
-            target = spring_power(b, off, dead, full) + base;
-        }
-        else if (off >= 1)
-            newSide = b->side, target = breakaway; // the centre: the side kept
-    }
-    else if (e == 0x40)
-        newSide = side == SIDE_RIGHT ? SIDE_RIGHT : SIDE_LEFT, target = 2 * n + dip + base + 10;
-    else if (e == 0x50 || e == 0x60)
-        newSide = e == 0x50 ? SIDE_LEFT : SIDE_RIGHT, target = 2 * n + dip + base + 10;
-    if ((e == 0x40 || e == 0x50 || e == 0x60) && b->side != SIDE_NONE && newSide != b->side)
-        b->power = 0; // a push the other way starts again from nothing
-    b->side = newSide;
-    b->target = target < 0 ? 0 : target > 255 ? 255 : target;
-    int step = (int)(ms + 0.5);
-    if (b->power < b->target)
-        b->power = b->power + step > b->target ? b->target : b->power + step;
-    else if (b->power > b->target)
-        b->power = b->power - step < b->target ? b->target : b->power - step;
-}
+// On from the start (wl_m2_board_init)
+static WlM2Board g_board_;
 
 static DWORD WINAPI board_thread(LPVOID)
 {
@@ -410,7 +268,8 @@ static DWORD WINAPI board_thread(LPVOID)
     LARGE_INTEGER freq, last, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&last);
-    double lastDeflection = 0, sent = 0;
+    double sent = 0;
+    wl_m2_board_init(&g_board_);
     for (;;)
     {
         Sleep(4);
@@ -443,31 +302,10 @@ static DWORD WINAPI board_thread(LPVOID)
                                                                          : steering->rawRest - steering->rawLow;
         double deflection = half > 0 ? (raw - steering->rawRest) * 32767.0 / half : 0;
         int mirrored = mirrored_race(base);
-        double seen = mirrored ? -deflection : deflection;
-        int counts = (int)(seen * 128 / 32767);
-        // The panel spring at full strength (the board's power 63 is 1): PANEL_SPRING percent of
-        // Sega Rally's strongest torque (32), which the board's start finds its breakaway against
-        double panelFull = 32.0 / 63 * g_panel / 100;
-        int breakaway = (int)ceil(panel_spring(16 * 32767.0 / 128, panelFull) * 63 - 1e-9) - 1;
-        if (breakaway < 0)
-            breakaway = 0;
-        board_byte(&g_board_, command);
-        board_step(&g_board_, counts, ms, breakaway);
-        int power = g_board_.power > 0x3F ? 0x3F : g_board_.power;
-        double torque = 0, brake = 0;
-        if (g_board_.side != SIDE_NONE)
-            torque = power / 63.0 * (g_board_.side == SIDE_LEFT ? 1 : -1) * (mirrored ? -1 : 1);
-        else if (power > 0)
-        {
-            // A brake against the movement: the axis's change in a frame of the game (57.5 Hz)
-            double v = ms > 0 ? (deflection - lastDeflection) * (1000.0 / 57.5245) / ms : 0;
-            v = v < -1024 ? -1024 : v > 1024 ? 1024 : v;
-            brake = power / 63.0 * v / 1024;
-        }
-        lastDeflection = deflection;
+        double torque, spring, brake;
+        wl_m2_board_play(&g_board_, command, deflection, mirrored, ms, g_dip, g_panel, &torque, &spring, &brake);
         // Sent when it changes by 256 in 32767 at least, or reaches or leaves 0 (sm2-emu's way):
         // the brake's noise does not flood the wheel's driver
-        double spring = panel_spring(deflection, panelFull);
         double out = torque + brake + spring;
         if (fabs(out - sent) * 32767 >= 256 || (out == 0) != (sent == 0))
         {

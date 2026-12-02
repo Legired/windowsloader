@@ -26,6 +26,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <winioctl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,6 +42,7 @@
 #include "lang.h"
 #include "link.h"
 #include "log.h"
+#include "model2drive.h"
 #include "vscreen.h"
 #include "outputs.h"
 #include "pcp.h"
@@ -680,46 +682,56 @@ static unsigned short src_shifter(void)
     return bits[gear - 1];
 }
 
-// Sega Racing Classic's drive board. The game keeps its one-byte command in its data (VA
-// 0x834C19, as FFBArcadePlugin's SegaRacingClassic.cpp reads it; the executable has a fixed base);
-// nothing sends it out here. It is Sega Rally Championship's board (Model 2, EPR-17891): the game
-// streams a torque each frame, and the board is played from that byte and the wheel's position,
-// as sm2-emu plays Sega Rally's (its reading of the board's program: written again for
-// windowsloader from sm2-emu's description, github.com/dmanlfc/sm2-emu, Daniel Martin (dmanlfc) and
-// the sm2-emu contributors, GPL v3), with the cabinet's panel spring (the same panel as Daytona
-// USA's: an AC motor and a power clutch):
-//   80-9F     a torque to the right, power (low 5 bits) + 1 out of 32
-//   C0-DF     a torque to the left, the same
-//   40-5F     a brake against the wheel's movement, the same power
-//   10-17     the torque chopped: off half the time and a quarter stronger the other half, its half
-//             period 2^(n+1) of the board's milliseconds; 10 stops it
-//   00        no force
-//   the others: the board's own requests (a cabinet's logs: AD, BD, EF, F5 in the attract), no
-//   change
-// A power of 32 is the wheel's full force; DRIVE_DIP (the board's switches 1-3, 0..7) adds to every
-// power; a torque pushing the wheel away from the centre also gets the power the board's start-up
-// calibration finds against the panel spring (30 counts of 128 to the right, 32 to the left), at most
-// the spring's own force there: a PC wheel has no gears to drag. The command also goes to the
-// network outputs, as MAME sends Sega Rally's (RawDrive).
-#define SRC_DRIVE_COMMAND 0x834C19
+// Sega Racing Classic's drive board and lamps: Daytona USA's Model 2 drive board, not Sega Rally's
+// (their commands have nothing in common). The game's I/O layer keeps a Model 2 cabinet's output word for each player at 0x834C18 + 4 * player (+0x416c70
+// writes it each frame; FFBArcadePlugin's SegaRacingClassic.cpp reads its byte at 0x834C19), never
+// sent out here. Player 1's byte 0 and byte 2 the lamps, byte 1 the drive board's port, each line inverted: the
+// command is that byte's complement. Its test menu's DRIVE BD TEST sends CLUTCH 20-27, CENTERING
+// 38-3F, UNCENTERING 40-47, ROLL LEFT 50-57, ROLL RIGHT 60-67 (its table at 0x6ed5bc), the race asks
+// 83 each frame: Daytona USA's board's commands, played as model2drive.h plays them (the cabinet's
+// panel spring, DRIVE_DIP and PANEL_SPRING as for Daytona Championship USA). The command and the
+// lamps also go to the network outputs (RawDrive, RawLamps). The board answers its requests on the
+// JVS board's switches, as the cabinet wires it (src_board_answer).
+#define SRC_OUTPUTS 0x834C18
 
 static volatile LONG g_srcSteering = 128;            // the wheel as the JVS board gives it, 0..255
 static volatile LONG g_srcDip, g_srcPanel = 20;      // [Game.src] DRIVE_DIP (0..7), PANEL_SPRING (percent)
+static volatile LONG g_srcKnown;                     // the known build: its outputs read
 
-// The panel spring, -1..1 (> 0 pushing left), from the wheel's deflection (-32767..32767, > 0 to
-// the right): nothing within 1500, then up to full at 15500
-static double src_panel_spring(double deflection, double full)
+// The lamps, as its OUTPUT TEST lights them one by one: player 1's byte 0 bits 2 to 7, byte 2 bits 0
+// to 5 the woofer's and the rear's LEDs (sent as lamps 8 to 13)
+static const char *g_srcLampNames[14] = {"-",           "-",           "Start",       "VR1",         "VR3",         "Leader",     "VR2",
+                                         "VR4",         "Woofer LED R", "Woofer LED G", "Woofer LED B", "Rear LED R", "Rear LED G", "Rear LED B"};
+
+static unsigned char src_command(void)
 {
-    double a = deflection < 0 ? -deflection : deflection;
-    double f = a <= 1500 ? 0 : a >= 15500 ? full : full * (a - 1500) / 14000;
-    return deflection > 0 ? f : -f;
+    return (unsigned char)~*(volatile const unsigned char *)(SRC_OUTPUTS + 1);
+}
+
+// The board's answer on player 1's and 2's switches (+0x435116 reads it): bit 0 player 1's switch 7
+// (JVS button 1), bit 1 player 2's, bits 2 and 3 the players' button 2, 4 and 5 button 3, 6 and 7
+// button 4, a closed switch a 0. To 83 the wheel's position (the race takes the wheel's centre from
+// the JVS board once the board reads 7D to 83 there, +0x4c42fc; the test menu's STEERING VOL), to
+// the others FF, all switches open as before (the game uses no other answer; the test menu's DIP
+// switches then read OFF)
+static void src_board_answer(WlJvsState *s, int steering)
+{
+    if (!g_srcKnown)
+        return;
+    unsigned char answer = src_command() == 0x83 ? (unsigned char)steering : 0xFF;
+    static const unsigned short buttons[4] = {0x0200, 0x0100, 0x0080, 0x0040}; // JVS buttons 1 to 4
+    for (int k = 0; k < 8; k++)
+        if (!(answer & (1 << k)))
+            s->player[k & 1] |= buttons[k >> 1];
 }
 
 static DWORD WINAPI src_board_thread(LPVOID)
 {
-    int effect = 0x00, chop = 0, logged = 0;
-    unsigned char last = 0;
-    double sent = 0, lastDeflection = 0, chopTime = 0;
+    WlM2Board board;
+    wl_m2_board_init(&board);
+    int lastCommand = -1, lastLamps = -1, logged = 0, told = 0;
+    DWORD lastWords[2] = {0xFFFFFFFF, 0xFFFFFFFF};
+    double sent = 0;
     LARGE_INTEGER freq, before, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&before);
@@ -729,8 +741,19 @@ static DWORD WINAPI src_board_thread(LPVOID)
         QueryPerformanceCounter(&now);
         double ms = (now.QuadPart - before.QuadPart) * 1000.0 / freq.QuadPart;
         before = now;
-        unsigned char c = *(volatile unsigned char *)SRC_DRIVE_COMMAND;
-        if (c != last)
+        DWORD words[2] = {*(volatile const DWORD *)SRC_OUTPUTS, *(volatile const DWORD *)(SRC_OUTPUTS + 4)};
+        // The words but the drive board's byte (logged below), each change (the first 200): the
+        // lamps, and whatever else the output test lights
+        if (told < 200 && ((words[0] & 0xFFFF00FF) != (lastWords[0] & 0xFFFF00FF) || words[1] != lastWords[1]))
+        {
+            told++;
+            wl_log("src: output words %08lx %08lx (lamps %02lx)", words[0], words[1], words[0] & 0xFF);
+        }
+        lastWords[0] = words[0];
+        lastWords[1] = words[1];
+        unsigned char c = (unsigned char)~(words[0] >> 8);
+        int lamps = (int)(words[0] & 0xFF) | (int)((words[0] >> 16) & 0x3F) << 8;
+        if (c != lastCommand)
         {
             wl_outputs_drive(&c, 1);
             if (logged < 300)
@@ -738,56 +761,22 @@ static DWORD WINAPI src_board_thread(LPVOID)
                 logged++;
                 wl_log("driveboard: command %02x", c);
             }
-            last = c;
+            lastCommand = c;
         }
-        // The command: a torque, a brake or nothing replaces the effect; 1x the chopping
-        if (c == 0x00 || (c & 0xE0) == 0x80 || (c & 0xE0) == 0xC0 || (c & 0xE0) == 0x40)
-            effect = c;
-        else if ((c & 0xF8) == 0x10)
-            chop = c & 7;
-
+        if (lamps != lastLamps)
+        {
+            wl_outputs_lamps((unsigned)lamps, 14);
+            lastLamps = lamps;
+        }
         double deflection = (g_srcSteering - 128) * 32767.0 / 128;
-        double panel = g_srcPanel / 100.0;
-        double force = 0, brake = 0;
-        int power = (effect & 0x1F) + 1 + g_srcDip;
-        if ((effect & 0xE0) == 0x80 || (effect & 0xE0) == 0xC0)
-        {
-            int left = (effect & 0xE0) == 0xC0;
-            double f = power / 32.0;
-            // Away from the centre: the calibration's power, at most the spring's there
-            if (left ? deflection <= 0 : deflection >= 0)
-            {
-                double calib = src_panel_spring((left ? 32 : 30) * 32767.0 / 128, panel);
-                double spring = src_panel_spring(deflection, panel);
-                f += (spring < 0 ? -spring : spring) < calib ? (spring < 0 ? -spring : spring) : calib;
-            }
-            if (chop)
-            {
-                double half = (double)(2 << chop); // the board's milliseconds
-                chopTime += ms;
-                if (half >= 8) // slower than this loop: on and off
-                    f = ((long long)(chopTime / half) & 1) ? 0 : f * 5 / 4;
-                else // faster: its mean
-                    f = f * 5 / 8;
-            }
-            force = left ? f : -f;
-        }
-        else if ((effect & 0xE0) == 0x40)
-        {
-            // A brake: against the wheel's movement, its full power at 1024 a frame (57.5 Hz)
-            double v = ms > 0 ? (deflection - lastDeflection) * (1000.0 / 57.5245) / ms : 0;
-            v = v < -1024 ? -1024 : v > 1024 ? 1024 : v;
-            brake = power / 32.0 * v / 1024;
-        }
-        lastDeflection = deflection;
-        double spring = src_panel_spring(deflection, panel);
-        double out = force + brake + spring;
-        out = out < -1 ? -1 : out > 1 ? 1 : out;
+        double torque, spring, brake;
+        wl_m2_board_play(&board, c, deflection, 0, ms, g_srcDip, g_srcPanel, &torque, &spring, &brake);
         // Sent when it changes by 256 in 32767 at least, or reaches or leaves 0
-        if ((out - sent) * 32767 >= 256 || (sent - out) * 32767 >= 256 || (out == 0) != (sent == 0))
+        double out = torque + brake + spring;
+        if (fabs(out - sent) * 32767 >= 256 || (out == 0) != (sent == 0))
         {
             sent = out;
-            wl_ffb_set_parts(force, spring, brake, 0);
+            wl_ffb_set_parts(torque, spring, brake, 0);
         }
     }
 }
@@ -810,10 +799,14 @@ static void src_drive_board(int steering)
     InterlockedExchange(&g_srcSteering, steering);
     if (InterlockedExchange(&started, 1))
         return;
-    if (!src_known_build("its drive board (the motor's command read in its memory)"))
+    if (!src_known_build("its drive board and lamps (its output words read in its memory)"))
         return;
-    wl_log("driveboard: Sega Rally's board (EPR-17891) played from the game's command at 0x%X", SRC_DRIVE_COMMAND);
+    wl_log("driveboard: Daytona USA's board (Model 2, EPR-16488A) played from the game's output word at 0x%X, its answers on the JVS "
+           "buttons 1 to 4",
+           SRC_OUTPUTS);
     wl_outputs_declare_drive();
+    wl_outputs_name_lamps(WL_N("la borne Model 2 (lampes)"), g_srcLampNames, 14);
+    InterlockedExchange(&g_srcKnown, 1);
     HANDLE t = CreateThread(NULL, 0, src_board_thread, NULL, 0, NULL);
     if (t)
         CloseHandle(t);
@@ -880,7 +873,10 @@ static void jvs_state(WlJvsState *s)
         wl_ffb_set_parts(0, 0, 0, g_lgsVibration ? (((GetTickCount() / 50) & 1) ? 0.25 : -0.25) : 0);
     }
     if (g_game->inputs == g_srcInputs)
+    {
         src_drive_board(steering);
+        src_board_answer(s, steering);
+    }
     s->analog[0] = (unsigned short)(steering << 8);
     s->analog[1] = (unsigned short)(wl_input_get(&in[IN_GAS]) << 8);
     s->analog[2] = (unsigned short)(wl_input_get(&in[IN_BRAKE]) << 8);
@@ -1489,7 +1485,7 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
     int lgs = g_game->inputs == g_lgsInputs;
     snprintf(controls, sizeof controls, "Controls on JVS board, Sega %s, JVS 3.0 (%s)", lgs ? "837-14895" : "837-14572",
              !strcmp(g_game->jvsPort, "\\\\.\\mxjvs") ? "mxjvs driver" : g_game->jvsPort);
-    wl_game_set_boards(controls, g_game->inputs == g_srcInputs ? "Motor board: Sega Rally's drive board (Model 2, EPR-17891), its command read in the game's data"
+    wl_game_set_boards(controls, g_game->inputs == g_srcInputs ? "Motor board: Daytona USA's drive board (Model 2, EPR-16488A), its commands read in the game's output word, its answers on the JVS buttons"
                                  : lgs                         ? "Motor board: none, the JVS board's vibration output played as a shake"
                                                                : "Motor board: Sega-like servoboard (COM1)");
     if (!strcmp(g_game->name, "ssasr"))
