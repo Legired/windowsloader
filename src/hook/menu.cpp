@@ -1347,6 +1347,16 @@ static void page_display(void)
     ImGui::TextDisabled("%s", wl_tr("Le jeu n'apprend pas que sa fenêtre a perdu la main, comme sur une borne. Décoché : certains jeux "
                                     "(Sega Rally 3, Battle Gear 4) se mettent en pause jusqu'à un clic sur leur fenêtre."));
     ImGui::PopTextWrapPos();
+    const char *vsyncs[WL_VSYNC_COUNT] = {wl_tr("Celle du jeu"), wl_tr("Toujours"), wl_tr("Jamais")};
+    int vsync = wl_display_vsync();
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    if (ImGui::Combo(wl_tr("Synchronisation verticale"), &vsync, vsyncs, WL_VSYNC_COUNT))
+        wl_display_set_vsync(vsync);
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", wl_tr("Toujours : chaque image attend le rafraîchissement de l'écran, même si le jeu n'en demande pas (plus "
+                                    "de déchirure, un jeu trop rapide tenu au rythme de l'écran). Direct3D 11 aussitôt, Direct3D 9 au "
+                                    "prochain lancement. Gardé par « Sauvegarder » (VSYNC)."));
+    ImGui::PopTextWrapPos();
     ImGui::Spacing();
 
     int w, h, sw, sh, current = -1;

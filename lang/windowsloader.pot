@@ -98,7 +98,7 @@ msgstr ""
 msgid "Octet du port parallèle"
 msgstr ""
 
-#: src/common/gameoptions.cpp:101 src/hook/menu.cpp:1839 src/launcher/picker.cpp:880
+#: src/common/gameoptions.cpp:101 src/hook/menu.cpp:1849 src/launcher/picker.cpp:880
 msgid "Retour de force"
 msgstr ""
 
@@ -167,7 +167,7 @@ msgstr ""
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). La borne 1 mène la course."
 msgstr ""
 
-#: src/common/gameoptions.cpp:204
+#: src/common/gameoptions.cpp:204 src/hook/menu.cpp:1350
 msgid "Celle du jeu"
 msgstr ""
 
@@ -340,7 +340,7 @@ msgstr ""
 msgid "Service"
 msgstr ""
 
-#: src/hook/menu.cpp:439 src/hook/menu.cpp:1509
+#: src/hook/menu.cpp:439 src/hook/menu.cpp:1519
 msgid "Quitter le jeu"
 msgstr ""
 
@@ -618,7 +618,7 @@ msgstr ""
 msgid "Liaisons : %s"
 msgstr ""
 
-#: src/hook/menu.cpp:975 src/hook/menu.cpp:1437
+#: src/hook/menu.cpp:975 src/hook/menu.cpp:1447
 msgid "Fermer"
 msgstr ""
 
@@ -630,11 +630,11 @@ msgstr ""
 msgid "Remettre les liaisons de ce périphérique par défaut ?"
 msgstr ""
 
-#: src/hook/menu.cpp:990 src/hook/menu.cpp:1516
+#: src/hook/menu.cpp:990 src/hook/menu.cpp:1526
 msgid "Oui"
 msgstr ""
 
-#: src/hook/menu.cpp:996 src/hook/menu.cpp:1522
+#: src/hook/menu.cpp:996 src/hook/menu.cpp:1532
 msgid "Non"
 msgstr ""
 
@@ -671,7 +671,7 @@ msgstr ""
 msgid "Périphériques"
 msgstr ""
 
-#: src/hook/menu.cpp:1136 src/hook/menu.cpp:1711
+#: src/hook/menu.cpp:1136 src/hook/menu.cpp:1721
 msgid "Nom"
 msgstr ""
 
@@ -882,311 +882,327 @@ msgstr ""
 msgid "Le jeu n'apprend pas que sa fenêtre a perdu la main, comme sur une borne. Décoché : certains jeux (Sega Rally 3, Battle Gear 4) se mettent en pause jusqu'à un clic sur leur fenêtre."
 msgstr ""
 
-#: src/hook/menu.cpp:1356 src/hook/menu.cpp:1372
+#: src/hook/menu.cpp:1350
+msgid "Toujours"
+msgstr ""
+
+#: src/hook/menu.cpp:1350
+msgid "Jamais"
+msgstr ""
+
+#: src/hook/menu.cpp:1353
+msgid "Synchronisation verticale"
+msgstr ""
+
+#: src/hook/menu.cpp:1356
+msgid "Toujours : chaque image attend le rafraîchissement de l'écran, même si le jeu n'en demande pas (plus de déchirure, un jeu trop rapide tenu au rythme de l'écran). Direct3D 11 aussitôt, Direct3D 9 au prochain lancement. Gardé par « Sauvegarder » (VSYNC)."
+msgstr ""
+
+#: src/hook/menu.cpp:1366 src/hook/menu.cpp:1382
 msgid "Native"
 msgstr ""
 
-#: src/hook/menu.cpp:1364
+#: src/hook/menu.cpp:1374
 msgid "Résolution interne"
 msgstr ""
 
-#: src/hook/menu.cpp:1380
+#: src/hook/menu.cpp:1390
 msgid ""
 "Taille de calcul et de rendu du jeu, avant l'aspect et le mode.\n"
 "Prise en compte au prochain lancement."
 msgstr ""
 
-#: src/hook/menu.cpp:1382
+#: src/hook/menu.cpp:1392
 msgid "Pas encore prise en charge pour ce jeu."
 msgstr ""
 
-#: src/hook/menu.cpp:1384
+#: src/hook/menu.cpp:1394
 #, c-format
 msgid "Rendu actuel : %dx%d (%s). Prise en compte au prochain lancement."
 msgstr ""
 
-#: src/hook/menu.cpp:1385
+#: src/hook/menu.cpp:1395
 msgid "réglages"
 msgstr ""
 
-#: src/hook/menu.cpp:1385
+#: src/hook/menu.cpp:1395
 msgid "réglage du jeu"
 msgstr ""
 
-#: src/hook/menu.cpp:1386
+#: src/hook/menu.cpp:1396
 msgid "Gardé par « Sauvegarder » dans [Display] du fichier de réglages."
 msgstr ""
 
-#: src/hook/menu.cpp:1398
+#: src/hook/menu.cpp:1408
 #, c-format
 msgid "Rien n'est sauvegardé : impossible d'écrire dans le dossier d'écriture %s"
 msgstr ""
 
-#: src/hook/menu.cpp:1406 src/hook/menu.cpp:1419 src/hook/menu.cpp:1661 src/launcher/picker.cpp:684
+#: src/hook/menu.cpp:1416 src/hook/menu.cpp:1429 src/hook/menu.cpp:1671 src/launcher/picker.cpp:684
 #, c-format
 msgid "Impossible d'écrire %s"
 msgstr ""
 
-#: src/hook/menu.cpp:1408
+#: src/hook/menu.cpp:1418
 msgid "Pas de jeu reconnu"
 msgstr ""
 
-#: src/hook/menu.cpp:1413
+#: src/hook/menu.cpp:1423
 msgid "Pas de fichier de réglages (lancé sans windowsloader.exe)"
 msgstr ""
 
-#: src/hook/menu.cpp:1419
+#: src/hook/menu.cpp:1429
 #, c-format
 msgid "Enregistré dans %s (ce jeu seulement)"
 msgstr ""
 
-#: src/hook/menu.cpp:1419
+#: src/hook/menu.cpp:1429
 #, c-format
 msgid "Enregistré dans %s"
 msgstr ""
 
-#: src/hook/menu.cpp:1428
+#: src/hook/menu.cpp:1438
 msgid "Sauvegarder"
 msgstr ""
 
-#: src/hook/menu.cpp:1433
+#: src/hook/menu.cpp:1443
 msgid "Sauvegarder pour ce jeu"
 msgstr ""
 
-#: src/hook/menu.cpp:1447
+#: src/hook/menu.cpp:1457
 #, c-format
 msgid "Réglages : %s"
 msgstr ""
 
-#: src/hook/menu.cpp:1459
+#: src/hook/menu.cpp:1469
 #, c-format
 msgid "%s est en pause."
 msgstr ""
 
-#: src/hook/menu.cpp:1476
+#: src/hook/menu.cpp:1486
 #, c-format
 msgid "Redirection d'écriture active, dossier : %s"
 msgstr ""
 
-#: src/hook/menu.cpp:1483 src/hook/menu.cpp:1955
+#: src/hook/menu.cpp:1493 src/hook/menu.cpp:1965
 msgid "Impossible d'écrire dans le dossier d'écriture"
 msgstr ""
 
-#: src/hook/menu.cpp:1485 src/hook/menu.cpp:1958
+#: src/hook/menu.cpp:1495 src/hook/menu.cpp:1968
 msgid "Rien n'est sauvegardé : les réglages et les sauvegardes des jeux sont lus dans les dossiers habituels et ne sont pas écrits."
 msgstr ""
 
-#: src/hook/menu.cpp:1496
+#: src/hook/menu.cpp:1506
 #, c-format
 msgid "%s, le fichier lu, est plus ancien que %s : les changements faits dans celui-ci depuis ne sont pas lus. Copiez-le par-dessus, ou modifiez celui du dossier d'écriture."
 msgstr ""
 
-#: src/hook/menu.cpp:1502
+#: src/hook/menu.cpp:1512
 msgid "Reprendre (Tab)"
 msgstr ""
 
-#: src/hook/menu.cpp:1507
+#: src/hook/menu.cpp:1517
 #, c-format
 msgid "Image %dx%d, fenêtre %ldx%ld."
 msgstr ""
 
-#: src/hook/menu.cpp:1512
+#: src/hook/menu.cpp:1522
 msgid "Quitter"
 msgstr ""
 
-#: src/hook/menu.cpp:1515
+#: src/hook/menu.cpp:1525
 msgid "Quitter le jeu ?"
 msgstr ""
 
-#: src/hook/menu.cpp:1562
+#: src/hook/menu.cpp:1572
 msgid "Cartes"
-msgstr ""
-
-#: src/hook/menu.cpp:1566
-#, c-format
-msgid "%s (%s du jeu)"
-msgstr ""
-
-#: src/hook/menu.cpp:1569 src/hook/menu.cpp:1571
-msgid "Émulée"
 msgstr ""
 
 #: src/hook/menu.cpp:1576
 #, c-format
+msgid "%s (%s du jeu)"
+msgstr ""
+
+#: src/hook/menu.cpp:1579 src/hook/menu.cpp:1581
+msgid "Émulée"
+msgstr ""
+
+#: src/hook/menu.cpp:1586
+#, c-format
 msgid "Vraie carte sur %s"
 msgstr ""
 
-#: src/hook/menu.cpp:1588
+#: src/hook/menu.cpp:1598
 msgid "Au prochain lancement. Émulée : windowsloader joue la carte. Un port du PC : le jeu parle à la vraie carte branchée dessus ([Emulation] EMULATE_JVS ou EMULATE_DRIVEBOARD = false, [Paths] JVS_PATH ou SERIAL_n_PATH)."
 msgstr ""
 
-#: src/hook/menu.cpp:1603 src/launcher/picker.cpp:705
+#: src/hook/menu.cpp:1613 src/launcher/picker.cpp:705
 #, c-format
 msgid "[%s] de %s, pour ce jeu seulement"
 msgstr ""
 
-#: src/hook/menu.cpp:1604
+#: src/hook/menu.cpp:1614
 msgid "(pas de fichier)"
 msgstr ""
 
-#: src/hook/menu.cpp:1608
+#: src/hook/menu.cpp:1618
 msgid "Aucune option pour ce jeu."
 msgstr ""
 
-#: src/hook/menu.cpp:1620
+#: src/hook/menu.cpp:1630
 msgid "(au prochain lancement)"
 msgstr ""
 
-#: src/hook/menu.cpp:1641
+#: src/hook/menu.cpp:1651
 msgid "Des changements ne prendront effet qu'au prochain lancement du jeu : enregistrez-les (« Sauvegarder » ou « Sauvegarder pour ce jeu »), puis relancez le jeu."
 msgstr ""
 
-#: src/hook/menu.cpp:1650
+#: src/hook/menu.cpp:1660
 msgid "Le serveur précédent s'arrête encore : réessayez dans un instant."
 msgstr ""
 
-#: src/hook/menu.cpp:1657 src/hook/menu.cpp:1765
+#: src/hook/menu.cpp:1667 src/hook/menu.cpp:1775
 msgid "Pas de fichier de réglages (lancé sans windowsloader.exe) : pour cette fois seulement"
 msgstr ""
 
-#: src/hook/menu.cpp:1659
+#: src/hook/menu.cpp:1669
 #, c-format
 msgid "[Outputs] OUTPUTS_NETWORK = %s, enregistré dans %s"
 msgstr ""
 
-#: src/hook/menu.cpp:1674
+#: src/hook/menu.cpp:1684
 msgid "Envoyer les sorties réseau (OUTPUTS_NETWORK)"
-msgstr ""
-
-#: src/hook/menu.cpp:1683
-#, c-format
-msgid "Sorties réseau actives : port TCP %d, %d client(s) connecté(s), début annoncé à 127.0.0.1:%d (UDP)."
-msgstr ""
-
-#: src/hook/menu.cpp:1686
-#, c-format
-msgid "Sorties réseau actives : port TCP %d, %d client(s) connecté(s)."
-msgstr ""
-
-#: src/hook/menu.cpp:1689
-#, c-format
-msgid "Sorties réseau : ouverture du port TCP %d..."
-msgstr ""
-
-#: src/hook/menu.cpp:1691
-#, c-format
-msgid "Sorties réseau coupées : le port TCP %d est déjà pris par un autre programme."
 msgstr ""
 
 #: src/hook/menu.cpp:1693
 #, c-format
-msgid "Sorties réseau coupées : le port TCP %d n'a pas pu être ouvert (erreur %d)."
-msgstr ""
-
-#: src/hook/menu.cpp:1695
-msgid "Sorties réseau coupées. Les valeurs ci-dessous sont celles que le jeu donne."
+msgid "Sorties réseau actives : port TCP %d, %d client(s) connecté(s), début annoncé à 127.0.0.1:%d (UDP)."
 msgstr ""
 
 #: src/hook/menu.cpp:1696
+#, c-format
+msgid "Sorties réseau actives : port TCP %d, %d client(s) connecté(s)."
+msgstr ""
+
+#: src/hook/menu.cpp:1699
+#, c-format
+msgid "Sorties réseau : ouverture du port TCP %d..."
+msgstr ""
+
+#: src/hook/menu.cpp:1701
+#, c-format
+msgid "Sorties réseau coupées : le port TCP %d est déjà pris par un autre programme."
+msgstr ""
+
+#: src/hook/menu.cpp:1703
+#, c-format
+msgid "Sorties réseau coupées : le port TCP %d n'a pas pu être ouvert (erreur %d)."
+msgstr ""
+
+#: src/hook/menu.cpp:1705
+msgid "Sorties réseau coupées. Les valeurs ci-dessous sont celles que le jeu donne."
+msgstr ""
+
+#: src/hook/menu.cpp:1706
 msgid "Lignes « nom = valeur » terminées par \\r, comme MAME (BackForceFeeder, MAMEHooker)."
 msgstr ""
 
-#: src/hook/menu.cpp:1712
+#: src/hook/menu.cpp:1722
 msgid "Type"
 msgstr ""
 
-#: src/hook/menu.cpp:1713
+#: src/hook/menu.cpp:1723
 msgid "Valeur"
 msgstr ""
 
-#: src/hook/menu.cpp:1714
+#: src/hook/menu.cpp:1724
 msgid "Description"
 msgstr ""
 
-#: src/hook/menu.cpp:1737
+#: src/hook/menu.cpp:1747
 msgid "Ce jeu n'envoie ni lampes ni carte moteur pour l'instant."
 msgstr ""
 
-#: src/hook/menu.cpp:1742
+#: src/hook/menu.cpp:1752
 #, c-format
 msgid "windowsloader %s %s (%d bits)"
 msgstr ""
 
-#: src/hook/menu.cpp:1743
+#: src/hook/menu.cpp:1753
 msgid "Benjamin Maurin - njz3, licence GPL v3."
 msgstr ""
 
-#: src/hook/menu.cpp:1745
+#: src/hook/menu.cpp:1755
 msgid "Avec :"
 msgstr ""
 
-#: src/hook/menu.cpp:1747
+#: src/hook/menu.cpp:1757
 msgid "MinHook, Tsuda Kageyu (BSD 2 clauses)"
 msgstr ""
 
-#: src/hook/menu.cpp:1750
+#: src/hook/menu.cpp:1760
 msgid "Conventions de linuxloader : controls.ini, menu Tab, mode agent."
 msgstr ""
 
-#: src/hook/menu.cpp:1755
+#: src/hook/menu.cpp:1765
 msgid "Langue"
 msgstr ""
 
-#: src/hook/menu.cpp:1758
+#: src/hook/menu.cpp:1768
 msgid "Langue de l'interface"
 msgstr ""
 
-#: src/hook/menu.cpp:1763
+#: src/hook/menu.cpp:1773
 #, c-format
 msgid "[Launcher] LANGUAGE = %s, enregistré dans %s"
 msgstr ""
 
-#: src/hook/menu.cpp:1771
+#: src/hook/menu.cpp:1781
 msgid "Les textes des jeux décrits au lancement (sorties réseau) changent de langue au prochain lancement. Une autre langue : un fichier lang\\<code>.po à côté du lanceur (voir README.md)."
 msgstr ""
 
-#: src/hook/menu.cpp:1777 src/launcher/picker.cpp:919
+#: src/hook/menu.cpp:1787 src/launcher/picker.cpp:919
 msgid "Journal"
 msgstr ""
 
-#: src/hook/menu.cpp:1786
+#: src/hook/menu.cpp:1796
 msgid "Écrire le journal (windowsloader.log)"
 msgstr ""
 
-#: src/hook/menu.cpp:1791
+#: src/hook/menu.cpp:1801
 #, c-format
 msgid "[Launcher] LOG = %s, enregistré dans %s : au prochain lancement"
 msgstr ""
 
-#: src/hook/menu.cpp:1794
+#: src/hook/menu.cpp:1804
 msgid "Pas de fichier de réglages (lancé sans windowsloader.exe) : non enregistré"
 msgstr ""
 
-#: src/hook/menu.cpp:1800
+#: src/hook/menu.cpp:1810
 msgid "Le journal, pour le débogage : à côté du lanceur, ou dans le dossier d'écriture quand il y en a un, refait à chaque lancement ; le précédent gardé dans windowsloader.old.log."
 msgstr ""
 
-#: src/hook/menu.cpp:1836
+#: src/hook/menu.cpp:1846
 msgid "Affichage"
 msgstr ""
 
-#: src/hook/menu.cpp:1837 src/launcher/picker.cpp:699
+#: src/hook/menu.cpp:1847 src/launcher/picker.cpp:699
 msgid "Options du jeu"
 msgstr ""
 
-#: src/hook/menu.cpp:1838
+#: src/hook/menu.cpp:1848
 msgid "Contrôles"
 msgstr ""
 
-#: src/hook/menu.cpp:1840
+#: src/hook/menu.cpp:1850
 msgid "Jeu"
 msgstr ""
 
-#: src/hook/menu.cpp:1841
+#: src/hook/menu.cpp:1851
 msgid "Sorties réseau"
 msgstr ""
 
-#: src/hook/menu.cpp:1842
+#: src/hook/menu.cpp:1852
 msgid "À propos"
 msgstr ""
 
@@ -1194,46 +1210,46 @@ msgstr ""
 msgid "la carte JVS"
 msgstr ""
 
-#: src/hook/outputs.cpp:655
+#: src/hook/outputs.cpp:657
 msgid "texte"
 msgstr ""
 
-#: src/hook/outputs.cpp:655
+#: src/hook/outputs.cpp:657
 msgid "Au début du jeu, et à chaque client qui se connecte : le nom court du jeu"
 msgstr ""
 
-#: src/hook/outputs.cpp:663
+#: src/hook/outputs.cpp:665
 #, c-format
 msgid "Lampes %d à %d de %s, la première sur le bit 7"
 msgstr ""
 
-#: src/hook/outputs.cpp:664
+#: src/hook/outputs.cpp:666
 msgid "octet (0-255)"
-msgstr ""
-
-#: src/hook/outputs.cpp:671
-#, c-format
-msgid "%s : sortie %d de %s"
 msgstr ""
 
 #: src/hook/outputs.cpp:673
 #, c-format
+msgid "%s : sortie %d de %s"
+msgstr ""
+
+#: src/hook/outputs.cpp:675
+#, c-format
 msgid "Sortie %d de %s (une lampe)"
 msgstr ""
 
-#: src/hook/outputs.cpp:678 src/hook/outputs.cpp:681
+#: src/hook/outputs.cpp:680 src/hook/outputs.cpp:683
 msgid "octets (0-255), un par ligne"
 msgstr ""
 
-#: src/hook/outputs.cpp:679
+#: src/hook/outputs.cpp:681
 msgid "Ce que le jeu envoie à la carte moteur Sega, tel quel (mode Raw, pour une servoboard)"
 msgstr ""
 
-#: src/hook/outputs.cpp:682
+#: src/hook/outputs.cpp:684
 msgid "Trames de servoboard Sega faites de la force du jeu : 80, 81, 83 une fois, puis 84 et le couple"
 msgstr ""
 
-#: src/hook/outputs.cpp:686
+#: src/hook/outputs.cpp:688
 msgid "Quand le jeu se termine"
 msgstr ""
 
@@ -1320,7 +1336,7 @@ msgstr ""
 msgid "la carte d'E/S IO4 837-15257, via amdaemon"
 msgstr ""
 
-#: src/hook/games/daytona.cpp:371 src/hook/games/ringedge.cpp:803
+#: src/hook/games/daytona.cpp:372 src/hook/games/ringedge.cpp:811
 msgid "la borne Model 2 (lampes)"
 msgstr ""
 

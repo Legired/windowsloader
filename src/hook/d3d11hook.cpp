@@ -473,9 +473,33 @@ static void gdi_copy(IDXGISwapChain *sc)
 // The frame out: by GDI into the window, the swap chain presenting into its hidden child at no
 // pace of its own (one composition of the screen per interval asked), or the game's Present.
 // The settings menu presents through it too.
+#ifndef DXGI_PRESENT_ALLOW_TEARING
+#define DXGI_PRESENT_ALLOW_TEARING 0x00000200UL // dxgi1_5.h
+#endif
+
 static HRESULT(STDMETHODCALLTYPE *oPresent)(IDXGISwapChain *, UINT, UINT);
 static HRESULT STDMETHODCALLTYPE present_out(IDXGISwapChain *sc, UINT sync, UINT flags)
 {
+    // [Display] VSYNC: the wait the game asks (logged when it changes, the first 10 times), or
+    // always one refresh (its tearing flag dropped: DXGI wants it with an interval of 0 only), or none
+    static UINT lastSync = 0xFFFFFFFF, lastFlags;
+    static int told;
+    if ((sync != lastSync || (flags & ~DXGI_PRESENT_TEST) != lastFlags) && told < 10)
+    {
+        told++;
+        wl_log("DXGI Present: the game's sync interval %u, flags 0x%x (VSYNC %s)", sync, flags,
+               wl_display_vsync() == WL_VSYNC_ON ? "ON" : wl_display_vsync() == WL_VSYNC_OFF ? "OFF" : "GAME");
+    }
+    lastSync = sync;
+    lastFlags = flags & ~DXGI_PRESENT_TEST;
+    int vsync = wl_display_vsync();
+    if (vsync == WL_VSYNC_ON && sync == 0)
+    {
+        sync = 1;
+        flags &= ~(UINT)DXGI_PRESENT_ALLOW_TEARING;
+    }
+    else if (vsync == WL_VSYNC_OFF)
+        sync = 0;
     if (!wl_display_gdi() || (flags & DXGI_PRESENT_TEST))
         return oPresent(sc, sync, flags);
     if (wl_display_gdi_due(!sync)) // a game that does not wait for the screen: not slowed down by the copy

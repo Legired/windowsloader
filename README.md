@@ -220,7 +220,11 @@ and runs on as on a cabinet; Sega Rally 3 and Battle Gear 4 Tuned paused then; `
 Windows does; also on the menu's display page), `MONITOR` (`AUTO`, the screen the window opens on;
 `1`, `2`…: Windows' display n, `\\.\DISPLAYn`), `WINDOW_VSYNC` (`true` by default; `false`: a
 Direct3D 9 game kept in a window presents without waiting for the screen, Windows' compositor still
-showing whole frames), `FRAME_STATS` (`true`: every 10 s the log tells where the time between two
+showing whole frames), `VSYNC` (`GAME` by default, the wait for the screen the game asks; `ON`:
+every frame waits for the screen's refresh even when the game asks none, against tearing and a game
+presenting faster than the screen, Direct3D 11's interval 0 made 1 and its tearing flag dropped,
+Direct3D 9's IMMEDIATE made ONE; `OFF`: no wait; Direct3D 11 at once, Direct3D 9 at the game's next
+start; also on the menu's display page; the log gives the interval the game asks), `FRAME_STATS` (`true`: every 10 s the log tells where the time between two
 frames goes: Present and its wait, the game's Sleep and waits and their callers, its CPU, the rest)
 and `FRAME_PROFILE` (`true`, with `FRAME_STATS`: the presenting thread sampled every millisecond, the
 modules and the game's code its CPU goes to, and the game's fiber switches), `DISPLAY_MODE` (`WINDOW`,

@@ -128,6 +128,8 @@ static HMONITOR chosen_monitor(void)
     return MonitorFromWindow(g_wnd, MONITOR_DEFAULTTOPRIMARY);
 }
 static int g_windowVsync = 1;      // [Display] WINDOW_VSYNC: a game in a window waits for the screen in its Present
+static volatile LONG g_vsync;      // [Display] VSYNC (WlVsync)
+static const char *const g_vsyncNames[WL_VSYNC_COUNT] = {"GAME", "ON", "OFF"};
 static volatile LONG g_showFrame;  // [Display] SHOW_FRAME: the frame's number in the window's title
 static volatile LONG g_keepActive = 1; // [Display] KEEP_ACTIVE: the game never told it lost the activation
 
@@ -209,6 +211,11 @@ static const char *g_defaults =
     "# screen's refresh (its interval IMMEDIATE); Windows' compositor still shows whole frames, at the\r\n"
     "# screen's rate. For a game held under 60 fps by its Present's wait. Default: true\r\n"
     "WINDOW_VSYNC = true\r\n"
+    "\r\n"
+    "# The wait for the screen's refresh. GAME: the one the game asks. ON: every frame waits for the\r\n"
+    "# screen even when the game asks none (no tearing, a game that presents too fast held to the screen's\r\n"
+    "# rate). OFF: no wait. Direct3D 11 at once, Direct3D 9 at the game's next start. Default: GAME\r\n"
+    "VSYNC = GAME\r\n"
     "\r\n"
     "[Input]\r\n"
     "# The settings menu's controls page numbers a joystick's buttons from 1, as Windows and vJoy do (true),\r\n"
@@ -376,6 +383,11 @@ void wl_display_load(void)
     g_windowVsync = wl_settings_get_bool("Display", "WINDOW_VSYNC", 1);
     if (!g_windowVsync)
         wl_log("display: WINDOW_VSYNC false: a game in a window presents without waiting for the screen");
+    wl_settings_get("Display", "VSYNC", "GAME", v, sizeof v);
+    g_vsync = name_index(g_vsyncNames, WL_VSYNC_COUNT, v, WL_VSYNC_GAME);
+    if (g_vsync != WL_VSYNC_GAME)
+        wl_log("display: VSYNC %s: %s", g_vsyncNames[g_vsync],
+               g_vsync == WL_VSYNC_ON ? "every frame waits for the screen" : "no frame waits for the screen");
     char mon[16];
     wl_settings_get("Display", "MONITOR", "AUTO", mon, sizeof mon);
     g_monitor = atoi(mon) > 0 ? atoi(mon) : 0;
@@ -412,6 +424,7 @@ int wl_display_save(const wchar_t *file)
     ok &= wl_settings_write(file, "Display", "DISPLAY_MODE", g_modeNames[g_modeChosen]);
     ok &= wl_settings_write(file, "Display", "SHOW_FRAME", g_showFrame ? "true" : "false");
     ok &= wl_settings_write(file, "Display", "KEEP_ACTIVE", g_keepActive ? "true" : "false");
+    ok &= wl_settings_write(file, "Display", "VSYNC", g_vsyncNames[g_vsync]);
     snprintf(n, sizeof n, "%d", g_nextW);
     ok &= wl_settings_write(file, "Display", "WIDTH", g_nextW > 0 ? n : "AUTO");
     snprintf(n, sizeof n, "%d", g_nextH);
@@ -481,6 +494,17 @@ void wl_display_set_crop(int position, int barrel, int center, int radius)
 int wl_display_window_vsync(void)
 {
     return g_windowVsync;
+}
+
+int wl_display_vsync(void)
+{
+    return (int)g_vsync;
+}
+
+void wl_display_set_vsync(int vsync)
+{
+    if (vsync >= 0 && vsync < WL_VSYNC_COUNT && InterlockedExchange(&g_vsync, vsync) != vsync)
+        wl_log("display: VSYNC %s (the menu)", g_vsyncNames[vsync]);
 }
 
 int wl_display_show_frame(void)
