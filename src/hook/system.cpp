@@ -2142,7 +2142,8 @@ static void WINAPI hExitProcess(UINT code)
 {
     char where[128];
     wl_log("ExitProcess(%u) [%s]", code, where_of(WL_CALLER, where, sizeof where));
-    if (g_exitCode && (code == 0 || code == 1))
+    // Whatever code the game gives (Sega Racing Classic: 113), but a crash's
+    if (g_exitCode && code < 0xC0000000u)
     {
         wl_log("  its exit code given as 0x%08lx: the launcher starts the program the game handed over to", (unsigned long)g_exitCode);
         code = (UINT)g_exitCode;

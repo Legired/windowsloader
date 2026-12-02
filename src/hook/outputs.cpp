@@ -575,6 +575,18 @@ void wl_outputs_declare_drive(void)
     g_driveDeclared = 1;
 }
 
+static volatile LONG g_lampsByModule;
+
+void wl_outputs_lamps_from_module(void)
+{
+    InterlockedExchange(&g_lampsByModule, 1);
+}
+
+int wl_outputs_lamps_by_module(void)
+{
+    return g_lampsByModule != 0;
+}
+
 void wl_outputs_name_lamps(const char *board, const char *const *names, int count)
 {
     if (board)

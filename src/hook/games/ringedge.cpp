@@ -809,6 +809,9 @@ static void src_drive_board(int steering)
            SRC_OUTPUTS);
     wl_outputs_declare_drive();
     wl_outputs_name_lamps(WL_N("la borne Model 2 (lampes)"), g_srcLampNames, 16);
+    // Its JVS board's general purpose outputs carry other bytes (83, DC...: BackForceFeeder got them
+    // between the lamps' bytes): RawLamps from the output word only
+    wl_outputs_lamps_from_module();
     InterlockedExchange(&g_srcKnown, 1);
     HANDLE t = CreateThread(NULL, 0, src_board_thread, NULL, 0, NULL);
     if (t)

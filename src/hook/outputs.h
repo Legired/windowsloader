@@ -31,6 +31,10 @@ int wl_outputs_error(void);   // the last start's error: WSA's (10048: the port 
 
 // A JVS general purpose output byte (lamps): byte 0 holds outputs 1 to 8 in bits 7 to 0
 void wl_outputs_gpo(int byteIndex, unsigned char value);
+// The game's module gives the lamps itself (Sega Racing Classic: its Model 2 latch's byte): the
+// JVS board's general purpose outputs (0x32, other things there) no longer sent as RawLamps
+void wl_outputs_lamps_from_module(void);
+int wl_outputs_lamps_by_module(void);
 // Bytes the game sends to a Sega drive board, in order
 void wl_outputs_drive(const unsigned char *bytes, size_t count);
 // The force of the other boards (wl_ffb_set's, -1..1, > 0 pushing left), sent as the Sega servo

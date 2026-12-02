@@ -223,8 +223,23 @@ static int answer(int b, const unsigned char *p, int n, unsigned char *r)
             int bytes = p[i++];
             if (board->output)
                 board->output(p + i, bytes);
-            for (int o = 0; o < bytes; o++)
-                wl_outputs_gpo(o, p[i + o]); // the lamps, for BackForceFeeder ([Outputs] OUTPUTS_NETWORK)
+            if (!wl_outputs_lamps_by_module())
+                for (int o = 0; o < bytes; o++)
+                    wl_outputs_gpo(o, p[i + o]); // the lamps, for BackForceFeeder ([Outputs] OUTPUTS_NETWORK)
+            else
+            {
+                // The lamps come from the game's module: what the game puts here only logged (each
+                // change, the first 20)
+                static unsigned last = 0xFFFFFFFFu;
+                static int told;
+                unsigned now = (bytes > 0 ? p[i] : 0) | (bytes > 1 ? p[i + 1] << 8 : 0) | (bytes > 2 ? p[i + 2] << 16 : 0);
+                if (now != last && told < 20)
+                {
+                    told++;
+                    wl_log("jvs: general purpose outputs (%d bytes) %06x, not sent: the lamps come from the game's module", bytes, now);
+                }
+                last = now;
+            }
             i += bytes;
             r[k++] = 0x01;
             break;
