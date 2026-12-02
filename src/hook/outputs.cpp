@@ -64,6 +64,7 @@ static int g_lampOutputs;  // declared: the JVS board's general purpose outputs
 static int g_driveDeclared; // declared: a Sega drive board's own bytes
 static const char *g_lampBoard = WL_N("la carte JVS"); // translated in the menu's list (lang.h)
 static const char *const *g_lampNames;
+static int g_lampNameCount; // the names given: a JVS board may declare more outputs (Sega Racing Classic: 20, 14 names)
 
 // The game's own values (wl_outputs_declare_value)
 #define OUT_VALUES 160
@@ -579,6 +580,7 @@ void wl_outputs_name_lamps(const char *board, const char *const *names, int coun
     if (board)
         g_lampBoard = board;
     g_lampNames = names;
+    g_lampNameCount = names ? count : 0;
     wl_outputs_declare_lamps(count);
 }
 
@@ -667,7 +669,7 @@ int wl_outputs_list(WlOutputInfo *out, int max)
     {
         int i = k / 8, bit = 7 - k % 8;
         lamp_name(i, bit, name, sizeof name);
-        if (g_lampNames && g_lampNames[k])
+        if (g_lampNames && k < g_lampNameCount && g_lampNames[k])
             snprintf(about, sizeof about, wl_tr("%s : sortie %d de %s"), g_lampNames[k], k + 1, board);
         else
             snprintf(about, sizeof about, wl_tr("Sortie %d de %s (une lampe)"), k + 1, board);

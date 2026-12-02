@@ -290,7 +290,7 @@ static DWORD WINAPI board_thread(LPVOID)
             }
         }
         if (lamps != lastLamps)
-            wl_outputs_lamps(lamps, 8);
+            wl_outputs_gpo(0, lamps); // RawLamps: the latch's byte as it is
         lastCommand = command;
         lastLamps = lamps;
         if (!g_boardEffects)
@@ -349,8 +349,9 @@ static void read_options(void)
     apply_ffb(v);
 }
 
-// The Model 2 lamps' byte, as MAME names Daytona USA's (bits 2 to 7)
-static const char *g_lampNames[8] = {"-", "-", "Start", "VR1 (red)", "VR2 (blue)", "VR3 (yellow)", "VR4 (green)", "Leader"};
+// The Model 2 lamps' byte (bits 2 to 7, as MAME names Daytona USA's), sent as it is in RawLamps, as
+// BackForceFeeder reads a Model 2 game's lamps (the latch's byte); lamp k its bit 7 - k, named here in that order
+static const char *g_lampNames[8] = {"Leader", "VR4 (green)", "VR3 (yellow)", "VR2 (blue)", "VR1 (red)", "Start", "-", "-"};
 
 // The program's build, by its PE time stamp: the commands are read only from a known one
 static void find_build(void)

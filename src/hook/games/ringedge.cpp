@@ -698,10 +698,12 @@ static volatile LONG g_srcSteering = 128;            // the wheel as the JVS boa
 static volatile LONG g_srcDip, g_srcPanel = 20;      // [Game.src] DRIVE_DIP (0..7), PANEL_SPRING (percent)
 static volatile LONG g_srcKnown;                     // the known build: its outputs read
 
-// The lamps, as its OUTPUT TEST lights them one by one: player 1's byte 0 bits 2 to 7, byte 2 bits 0
-// to 5 the woofer's and the rear's LEDs (sent as lamps 8 to 13)
-static const char *g_srcLampNames[14] = {"-",           "-",           "Start",       "VR1",         "VR3",         "Leader",     "VR2",
-                                         "VR4",         "Woofer LED R", "Woofer LED G", "Woofer LED B", "Rear LED R", "Rear LED G", "Rear LED B"};
+// The lamps, as its OUTPUT TEST lights them one by one: player 1's byte 0 bit 2 Start, 3 VR1, 4 VR3, 5
+// Leader, 6 VR2, 7 VR4; byte 2 bits 0 to 5 the woofer's LEDs R, G, B and the rear's R, G, B. Sent as
+// they are, byte 0 in RawLamps and byte 2 in RawLamps1, as BackForceFeeder reads a Model 2 game's
+// lamps (the latch's byte); lamp k is bit 7 - k % 8 of byte k / 8, named here in that order
+static const char *g_srcLampNames[16] = {"VR4", "VR2", "Leader", "VR3", "VR1", "Start", "-", "-",
+                                         "-", "-", "Rear LED B", "Rear LED G", "Rear LED R", "Woofer LED B", "Woofer LED G", "Woofer LED R"};
 
 static unsigned char src_command(void)
 {
@@ -765,7 +767,8 @@ static DWORD WINAPI src_board_thread(LPVOID)
         }
         if (lamps != lastLamps)
         {
-            wl_outputs_lamps((unsigned)lamps, 14);
+            wl_outputs_gpo(0, (unsigned char)lamps);        // RawLamps: the latch's byte as it is
+            wl_outputs_gpo(1, (unsigned char)(lamps >> 8)); // RawLamps1: the LEDs
             lastLamps = lamps;
         }
         double deflection = (g_srcSteering - 128) * 32767.0 / 128;
@@ -805,7 +808,7 @@ static void src_drive_board(int steering)
            "buttons 1 to 4",
            SRC_OUTPUTS);
     wl_outputs_declare_drive();
-    wl_outputs_name_lamps(WL_N("la borne Model 2 (lampes)"), g_srcLampNames, 14);
+    wl_outputs_name_lamps(WL_N("la borne Model 2 (lampes)"), g_srcLampNames, 16);
     InterlockedExchange(&g_srcKnown, 1);
     HANDLE t = CreateThread(NULL, 0, src_board_thread, NULL, 0, NULL);
     if (t)
