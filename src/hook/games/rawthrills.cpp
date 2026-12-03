@@ -67,6 +67,7 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -2207,9 +2208,58 @@ static void rt_prefs_read(unsigned char *data, DWORD size, unsigned long long of
     }
 }
 
+// Dirty Drivin's machine ID (LocalSettings.txt's Network.MachineId: 0 its network off, 1..8 the
+// player, two cabinets with the same one "ID conflict"): its settings' table (CLocalSettingsNetwork,
+// m_nMachineId's entry at +0x7bddd0: type 1, its name, its default) gives the default the file's
+// commented line leaves; a line of the file that sets it is read with ours, the file left as it is.
+// Linked (LINK = AUTO: the number found on the network), CABINET; alone, 0
+static const unsigned DD_MACHINE_ENTRY = 0x7bddd0, DD_MACHINE_NAME = 0x7395b4;
+static int g_ddMachine;
+
+static void dd_local_settings_read(unsigned char *data, DWORD size, unsigned long long)
+{
+    static const char key[] = "Network.MachineId=";
+    const DWORD n = (DWORD)sizeof key - 1;
+    for (DWORD i = 0; i + n < size; i++)
+    {
+        if ((i && data[i - 1] != '\n') || memcmp(data + i, key, n))
+            continue;
+        DWORD d = i + n, e = d;
+        while (e < size && data[e] >= '0' && data[e] <= '9')
+            e++;
+        if (e == d)
+            continue;
+        int was = atoi((const char *)data + d);
+        // the same width: leading zeros
+        int v = g_ddMachine;
+        for (DWORD k = e; k > d; k--, v /= 10)
+            data[k - 1] = (unsigned char)('0' + v % 10);
+        if (was != g_ddMachine)
+            wl_log("rawthrills: %s: LocalSettings.txt's Network.MachineId read %d, not %d", g_title, g_ddMachine, was);
+    }
+}
+
+static void dd_machine_id(int linked)
+{
+    g_ddMachine = linked ? wl_link_cabinet() : 0;
+    unsigned *entry = (unsigned *)at(DD_MACHINE_ENTRY);
+    if (entry[0] == 1 && entry[1] == DD_MACHINE_NAME)
+    {
+        unsigned v = (unsigned)g_ddMachine;
+        put(DD_MACHINE_ENTRY + 8, &v, 4, "Network.MachineId's default");
+    }
+    else
+        wl_log("rawthrills: %s: its settings' table not where it was expected: Network.MachineId left as the file gives it", g_title);
+    wl_files_read_filter("LocalSettings.txt", dd_local_settings_read);
+    wl_log("rawthrills: %s: Network.MachineId %d (%s)", g_title, g_ddMachine,
+           linked ? "the link: its network on, this cabinet's number" : "alone: its network off");
+}
+
 static void rt_settings(void)
 {
     int linked = wl_link_settings(GetModuleHandleW(NULL));
+    if (g_family == FAM_DIRTYDRIVIN)
+        dd_machine_id(linked);
     if (g_family == FAM_BATMAN)
         wl_rtprofiles_start("batman", batman_pin_mode, batman_card_held);
     if (g_family == FAM_CARS)

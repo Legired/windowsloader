@@ -499,6 +499,11 @@ static const WlGameOption g_rf3dOptions[] = {
 // screen, told as it is, they filled a corner (the race the whole picture). Always 1360x768
 static const WlGameOption g_dirtydrivinOptions[] = {
     {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "1360x768", 1, NULL},
+    {"LINK", WL_N("Link entre bornes (LAN)"),
+     WL_N("AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 8 libres, son "
+          "Network.MachineId, dans n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule, son réseau coupé. "
+          "Sinon la liste des adresses des bornes (192.168.1.4, 192.168.1.5), la même sur chacune."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     LINK_OPTION(8),
 };
 

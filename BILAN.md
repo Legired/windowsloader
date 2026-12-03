@@ -2025,6 +2025,12 @@ le CRC32 de son `sdaemon.exe` (le même nom partout), chacune de ses adresses v�
   arrière : frein, Boost valide) gardé à la relance, attract ✅ ; course ✅ (bornes).
 - Dirty Drivin' (2011, 1.14) : clavier de développement et monnayeur du jeu ; écran virtuel 1360x768 et arguments
   `-WinPC -Windowed -r 1360x768` ; attract ✅ (sa recherche de la clé HASP passe seule en 13 s) ; course ✅ (bornes).
+  Link automatique ✅ sur ce PC, ⏳ sur les bornes (03/12) : `[Game.dirtydrivin] LINK = AUTO` (ou la liste des
+  adresses) ; son `Network.MachineId` (0 réseau coupé, 1 à 8 le joueur, deux pareils : « ID conflict ») est le
+  numéro de la borne : la valeur par défaut de sa table de réglages (CLocalSettingsNetwork, +0x7bddd8) et une
+  ligne de `LocalSettings.txt` qui le donne, lue avec le nôtre. Essayé sur ce PC : deux copies en AUTO ont pris 1
+  et 2, la seconde a ouvert UDP 9000 et 9002 (BasePort + son numéro) et envoyé sa découverte à l'autre ; en
+  `LINK = OFF`, MachineId 0 et aucun port réseau ouvert. Deux copies ne tournent pas ensemble sur un PC.
 - Cars (2012) et Batman (2013) : carte RIO derrière libusb0. Cars : étalonnage, attract ✅, course ✅ (bornes). Batman :
   mission et course ✅, retour de force ✅ (suit le volant), image étirée à sa place ✅ (sa fenêtre d'affichage
   gardée à la taille voulue).

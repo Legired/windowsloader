@@ -337,14 +337,16 @@ cabinet's number) on the network it knows, whatever the PCs' real addresses; its
 the file is left as it is. The link sends the players' pictures to the other cabinets and does not
 hold without a camera: the game's `CAMERA` option (below) gives it the PC's or an emulated one.
 Without `LINK` the cabinet plays alone (cabinet 1 of 1).
-`LINK = AUTO` (Sega Rally 3) writes no address: each cabinet started so says on its network (UDP
+`LINK = AUTO` (Sega Rally 3, Dirty Drivin') writes no address: each cabinet started so says on its network (UDP
 broadcast on port 50765, from the PC's card with a gateway, VPNs and virtual cards left out;
 `LINK_NET = 192.168.1` picks the card) that it runs the game, listens 2.5 s (`LINK_WAIT`, ms) and
 takes the smallest free number (1 to 4); cabinets started together take the free numbers in the order
 of their addresses. Any cabinets, in any number and order: 1 and 4 started are cabinets 1 and 2, one
 started later gets the next free number and the others add it while they run. `LINK = OFF` (or
 empty): alone. IDSeatLauncher's `sr3.ini` asks SOLO or LAN before the game starts. The Windows
-firewall must let UDP 50765 in, with the game's own ports.
+firewall must let UDP 50765 in, with the game's own ports. Dirty Drivin' (`[Game.dirtydrivin]`, 1 to 8)
+takes that number as its `Network.MachineId` (its default, and a line of `LocalSettings.txt` that sets
+it read with it, the file left as it is); alone (`LINK = OFF`) 0, its network off.
 Ford Racing Full Blown (`[Game.fordracing]`), GTI Club: Supermini Festa! (`[Game.gticlub3]`), DiRT
 Showdown (`[Game.showdown]`), Sega Rally 3 (`[Game.segarally3]`, cabinets 1 to 4, its
 `[Network] CabinetID`, read in `Rally\config.ini`, from `LINK`; Winsock 1's functions taken too; or

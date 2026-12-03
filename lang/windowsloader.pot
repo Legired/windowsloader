@@ -159,7 +159,7 @@ msgstr ""
 msgid "Port HTTP du titre ABaaS, 80 en général. Pris au prochain lancement."
 msgstr ""
 
-#: src/common/gameoptions.cpp:122 src/common/gameoptions.cpp:152 src/common/gameoptions.cpp:209 src/common/gameoptions.cpp:371 src/common/gameoptions.cpp:570
+#: src/common/gameoptions.cpp:122 src/common/gameoptions.cpp:152 src/common/gameoptions.cpp:209 src/common/gameoptions.cpp:371 src/common/gameoptions.cpp:575
 msgid "Numéro de carte Aime"
 msgstr ""
 
@@ -319,11 +319,11 @@ msgstr ""
 msgid "Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. Pris au prochain lancement."
 msgstr ""
 
-#: src/common/gameoptions.cpp:230 src/common/gameoptions.cpp:236 src/common/gameoptions.cpp:260 src/common/gameoptions.cpp:269 src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:287 src/common/gameoptions.cpp:329 src/common/gameoptions.cpp:392 src/common/gameoptions.cpp:406 src/common/gameoptions.cpp:417 src/common/gameoptions.cpp:434 src/common/gameoptions.cpp:456 src/common/gameoptions.cpp:476 src/common/gameoptions.cpp:522
+#: src/common/gameoptions.cpp:230 src/common/gameoptions.cpp:236 src/common/gameoptions.cpp:260 src/common/gameoptions.cpp:269 src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:287 src/common/gameoptions.cpp:329 src/common/gameoptions.cpp:392 src/common/gameoptions.cpp:406 src/common/gameoptions.cpp:417 src/common/gameoptions.cpp:434 src/common/gameoptions.cpp:456 src/common/gameoptions.cpp:476 src/common/gameoptions.cpp:527
 msgid "Numéro de la borne (link)"
 msgstr ""
 
-#: src/common/gameoptions.cpp:231 src/common/gameoptions.cpp:237 src/common/gameoptions.cpp:261 src/common/gameoptions.cpp:270 src/common/gameoptions.cpp:278 src/common/gameoptions.cpp:288 src/common/gameoptions.cpp:330 src/common/gameoptions.cpp:457 src/common/gameoptions.cpp:477 src/common/gameoptions.cpp:523
+#: src/common/gameoptions.cpp:231 src/common/gameoptions.cpp:237 src/common/gameoptions.cpp:261 src/common/gameoptions.cpp:270 src/common/gameoptions.cpp:278 src/common/gameoptions.cpp:288 src/common/gameoptions.cpp:330 src/common/gameoptions.cpp:457 src/common/gameoptions.cpp:477 src/common/gameoptions.cpp:528
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier)."
 msgstr ""
 
@@ -364,7 +364,7 @@ msgstr ""
 msgid "Garder le rapport"
 msgstr ""
 
-#: src/common/gameoptions.cpp:286 src/common/gameoptions.cpp:328 src/common/gameoptions.cpp:545
+#: src/common/gameoptions.cpp:286 src/common/gameoptions.cpp:328 src/common/gameoptions.cpp:550
 msgid "Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."
 msgstr ""
 
@@ -448,7 +448,7 @@ msgstr ""
 msgid "Drone"
 msgstr ""
 
-#: src/common/gameoptions.cpp:429
+#: src/common/gameoptions.cpp:429 src/common/gameoptions.cpp:502
 msgid "Link entre bornes (LAN)"
 msgstr ""
 
@@ -500,99 +500,103 @@ msgstr ""
 msgid "2D : l'image nette d'un écran ordinaire. 3D : les deux vues entrelacées ligne par ligne, pour l'écran polarisé de la borne et ses lunettes. Le bouton 2D/3D change la vue pendant la partie, jusqu'au lancement suivant."
 msgstr ""
 
-#: src/common/gameoptions.cpp:507
-msgid "Circuit"
-msgstr ""
-
-#: src/common/gameoptions.cpp:508
-msgid "Le circuit de la course (-track), un dossier de GameData\\Tracks : daytona, talladega, bristol, atlanta, phoenix, richmond, dover, michigan, texas, indianapolis, infineon, watkinsglen..."
-msgstr ""
-
-#: src/common/gameoptions.cpp:511
-msgid "Voiture"
-msgstr ""
-
-#: src/common/gameoptions.cpp:511
-msgid "Le numéro de la voiture (-car)."
+#: src/common/gameoptions.cpp:503
+msgid "AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 8 libres, son Network.MachineId, dans n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule, son réseau coupé. Sinon la liste des adresses des bornes (192.168.1.4, 192.168.1.5), la même sur chacune."
 msgstr ""
 
 #: src/common/gameoptions.cpp:512
-msgid "Choix du circuit"
+msgid "Circuit"
 msgstr ""
 
 #: src/common/gameoptions.cpp:513
-msgid "Avant chaque course, un écran de windowsloader fait choisir le circuit (volant ou levier, Start), comme le menu de la borne ; Circuit est celui choisi au départ."
+msgid "Le circuit de la course (-track), un dossier de GameData\\Tracks : daytona, talladega, bristol, atlanta, phoenix, richmond, dover, michigan, texas, indianapolis, infineon, watkinsglen..."
 msgstr ""
 
 #: src/common/gameoptions.cpp:516
-msgid "Délai du choix du circuit"
+msgid "Voiture"
+msgstr ""
+
+#: src/common/gameoptions.cpp:516
+msgid "Le numéro de la voiture (-car)."
 msgstr ""
 
 #: src/common/gameoptions.cpp:517
+msgid "Choix du circuit"
+msgstr ""
+
+#: src/common/gameoptions.cpp:518
+msgid "Avant chaque course, un écran de windowsloader fait choisir le circuit (volant ou levier, Start), comme le menu de la borne ; Circuit est celui choisi au départ."
+msgstr ""
+
+#: src/common/gameoptions.cpp:521
+msgid "Délai du choix du circuit"
+msgstr ""
+
+#: src/common/gameoptions.cpp:522
 msgid "Secondes après lesquelles le circuit sélectionné est pris sans Start ; 0 attend."
 msgstr ""
 
-#: src/common/gameoptions.cpp:530
+#: src/common/gameoptions.cpp:535
 msgid "Standard"
 msgstr ""
 
-#: src/common/gameoptions.cpp:531
+#: src/common/gameoptions.cpp:536
 msgid "Pro"
 msgstr ""
 
-#: src/common/gameoptions.cpp:535
+#: src/common/gameoptions.cpp:540
 msgid "Comme la borne (7.1)"
 msgstr ""
 
-#: src/common/gameoptions.cpp:536
+#: src/common/gameoptions.cpp:541
 msgid "Stéréo"
 msgstr ""
 
-#: src/common/gameoptions.cpp:540
+#: src/common/gameoptions.cpp:545
 msgid "Borne"
 msgstr ""
 
-#: src/common/gameoptions.cpp:541
+#: src/common/gameoptions.cpp:546
 msgid "Standard : 4:3, boîte AT ou MT séquentielle. Pro : écran large, embrayage et levier en H (une seconde carte d'E/S). Le jeu change ses propres réglages au lancement suivant et se ferme une fois : le relancer."
 msgstr ""
 
-#: src/common/gameoptions.cpp:544
+#: src/common/gameoptions.cpp:549
 msgid "Garder le rapport (borne Pro)"
 msgstr ""
 
-#: src/common/gameoptions.cpp:546
+#: src/common/gameoptions.cpp:551
 msgid "Haut-parleurs"
 msgstr ""
 
-#: src/common/gameoptions.cpp:547
+#: src/common/gameoptions.cpp:552
 msgid "Comme la borne : le jeu joue en 7.1, Windows ramène le son aux haut-parleurs du PC ; sa musique en dépend. Stéréo : l'ancien réglage, sans la musique."
 msgstr ""
 
-#: src/common/gameoptions.cpp:550
+#: src/common/gameoptions.cpp:555
 msgid "Serveur NESYS"
 msgstr ""
 
-#: src/common/gameoptions.cpp:551
+#: src/common/gameoptions.cpp:556
 msgid "Adresse[:port] du serveur NESYS (le jeu en ligne), le port 80 par défaut ; 124.146.156.106 par défaut. OFF : le jeu ne sort pas du PC, NESYS hors ligne."
 msgstr ""
 
-#: src/common/gameoptions.cpp:555
+#: src/common/gameoptions.cpp:560
 msgid "Identifiant de la clé NESYS"
 msgstr ""
 
-#: src/common/gameoptions.cpp:556
+#: src/common/gameoptions.cpp:561
 msgid "Les 7 lettres ou chiffres de la clé (par exemple AAT1234), lus par le jeu à chaque lecture de la clé ; l'action « EntryKey » (K par défaut) met la clé ou la retire. Vide : ceux d'OpenParrot\\KeyId.txt du dossier du jeu (le fichier du KeyManager de NESYS Revival), sinon une clé créée par windowsloader."
 msgstr ""
 
-#: src/common/gameoptions.cpp:571
+#: src/common/gameoptions.cpp:576
 msgid "Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : au choix de la mission, le jeu ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil."
 msgstr ""
 
-#: src/common/gameoptions.cpp:575
+#: src/common/gameoptions.cpp:580
 msgid "Serveur des profils (ArcServer)"
 msgstr ""
 
-#: src/common/gameoptions.cpp:576
+#: src/common/gameoptions.cpp:581
 msgid "hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les profils restent sur ce PC. Pris au prochain lancement."
 msgstr ""
 

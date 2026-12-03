@@ -574,7 +574,8 @@ static void count(int pc, int sent, int bytes)
     char line[600];
     int at = snprintf(line, sizeof line, "link: traffic since the last count:");
     for (int i = 0; i < g_count && at < (int)sizeof line; i++)
-        at += snprintf(line + at, sizeof line - at, " cabinet %d: sent %ld (%ld bytes), received %ld (%ld bytes);", i + 1,
+        if (g_address[i]) // LINK = AUTO: a number nobody has left out
+            at += snprintf(line + at, sizeof line - at, " cabinet %d: sent %ld (%ld bytes), received %ld (%ld bytes);", i + 1,
                        InterlockedExchange(&g_sent[i], 0), InterlockedExchange(&g_sentBytes[i], 0), InterlockedExchange(&g_got[i], 0),
                        InterlockedExchange(&g_gotBytes[i], 0));
     wl_log("%s", line);

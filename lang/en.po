@@ -158,7 +158,7 @@ msgstr "Server port"
 msgid "Port HTTP du titre ABaaS, 80 en général. Pris au prochain lancement."
 msgstr "HTTP port of the ABaaS title, usually 80. Taken at the next launch."
 
-#: src/common/gameoptions.cpp:122 src/common/gameoptions.cpp:152 src/common/gameoptions.cpp:209 src/common/gameoptions.cpp:371 src/common/gameoptions.cpp:570
+#: src/common/gameoptions.cpp:122 src/common/gameoptions.cpp:152 src/common/gameoptions.cpp:209 src/common/gameoptions.cpp:371 src/common/gameoptions.cpp:575
 msgid "Numéro de carte Aime"
 msgstr "Aime card number"
 
@@ -318,11 +318,11 @@ msgstr "IndRun.dll patches (spike file)"
 msgid "Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. Pris au prochain lancement."
 msgstr "segatools' patch file for your version (indrun-321.txt...). Empty: the first indrun*.txt of the AMDaemon folder. Taken at the next start."
 
-#: src/common/gameoptions.cpp:230 src/common/gameoptions.cpp:236 src/common/gameoptions.cpp:260 src/common/gameoptions.cpp:269 src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:287 src/common/gameoptions.cpp:329 src/common/gameoptions.cpp:392 src/common/gameoptions.cpp:406 src/common/gameoptions.cpp:417 src/common/gameoptions.cpp:434 src/common/gameoptions.cpp:456 src/common/gameoptions.cpp:476 src/common/gameoptions.cpp:522
+#: src/common/gameoptions.cpp:230 src/common/gameoptions.cpp:236 src/common/gameoptions.cpp:260 src/common/gameoptions.cpp:269 src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:287 src/common/gameoptions.cpp:329 src/common/gameoptions.cpp:392 src/common/gameoptions.cpp:406 src/common/gameoptions.cpp:417 src/common/gameoptions.cpp:434 src/common/gameoptions.cpp:456 src/common/gameoptions.cpp:476 src/common/gameoptions.cpp:527
 msgid "Numéro de la borne (link)"
 msgstr "Cabinet number (link)"
 
-#: src/common/gameoptions.cpp:231 src/common/gameoptions.cpp:237 src/common/gameoptions.cpp:261 src/common/gameoptions.cpp:270 src/common/gameoptions.cpp:278 src/common/gameoptions.cpp:288 src/common/gameoptions.cpp:330 src/common/gameoptions.cpp:457 src/common/gameoptions.cpp:477 src/common/gameoptions.cpp:523
+#: src/common/gameoptions.cpp:231 src/common/gameoptions.cpp:237 src/common/gameoptions.cpp:261 src/common/gameoptions.cpp:270 src/common/gameoptions.cpp:278 src/common/gameoptions.cpp:288 src/common/gameoptions.cpp:330 src/common/gameoptions.cpp:457 src/common/gameoptions.cpp:477 src/common/gameoptions.cpp:528
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier)."
 msgstr "Its place in the link, each cabinet its own; 0: found from the PC's address in LINK (the list of the cabinets' addresses, in the file)."
 
@@ -363,7 +363,7 @@ msgstr "The cabinet wheel's mechanical spring, bringing it back to the centre wi
 msgid "Garder le rapport"
 msgstr "Hold the gear"
 
-#: src/common/gameoptions.cpp:286 src/common/gameoptions.cpp:328 src/common/gameoptions.cpp:545
+#: src/common/gameoptions.cpp:286 src/common/gameoptions.cpp:328 src/common/gameoptions.cpp:550
 msgid "Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."
 msgstr "The gear stays engaged when the H-shifter is let go, for a shifter whose positions do not hold."
 
@@ -447,7 +447,7 @@ msgstr "Far chase"
 msgid "Drone"
 msgstr "Drone"
 
-#: src/common/gameoptions.cpp:429
+#: src/common/gameoptions.cpp:429 src/common/gameoptions.cpp:502
 msgid "Link entre bornes (LAN)"
 msgstr "Link between cabinets (LAN)"
 
@@ -499,99 +499,103 @@ msgstr "View at the start"
 msgid "2D : l'image nette d'un écran ordinaire. 3D : les deux vues entrelacées ligne par ligne, pour l'écran polarisé de la borne et ses lunettes. Le bouton 2D/3D change la vue pendant la partie, jusqu'au lancement suivant."
 msgstr "2D: the sharp picture of an ordinary screen. 3D: the two views interlaced line by line, for the cabinet's polarized screen and its glasses. The 2D/3D button changes the view during the game, until the next start."
 
-#: src/common/gameoptions.cpp:507
+#: src/common/gameoptions.cpp:503
+msgid "AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 8 libres, son Network.MachineId, dans n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule, son réseau coupé. Sinon la liste des adresses des bornes (192.168.1.4, 192.168.1.5), la même sur chacune."
+msgstr "AUTO: the cabinets started in LAN find each other on the network and take the free numbers 1 to 8, their Network.MachineId, in any order and any number. Empty or OFF: the cabinet alone, its network off. Otherwise the list of the cabinets' addresses (192.168.1.4, 192.168.1.5), the same on each."
+
+#: src/common/gameoptions.cpp:512
 msgid "Circuit"
 msgstr "Track"
 
-#: src/common/gameoptions.cpp:508
+#: src/common/gameoptions.cpp:513
 msgid "Le circuit de la course (-track), un dossier de GameData\\Tracks : daytona, talladega, bristol, atlanta, phoenix, richmond, dover, michigan, texas, indianapolis, infineon, watkinsglen..."
 msgstr "The race's track (-track), a folder of GameData\\Tracks: daytona, talladega, bristol, atlanta, phoenix, richmond, dover, michigan, texas, indianapolis, infineon, watkinsglen..."
 
-#: src/common/gameoptions.cpp:511
+#: src/common/gameoptions.cpp:516
 msgid "Voiture"
 msgstr "Car"
 
-#: src/common/gameoptions.cpp:511
+#: src/common/gameoptions.cpp:516
 msgid "Le numéro de la voiture (-car)."
 msgstr "The car's number (-car)."
 
-#: src/common/gameoptions.cpp:512
+#: src/common/gameoptions.cpp:517
 msgid "Choix du circuit"
 msgstr "Track choice"
 
-#: src/common/gameoptions.cpp:513
+#: src/common/gameoptions.cpp:518
 msgid "Avant chaque course, un écran de windowsloader fait choisir le circuit (volant ou levier, Start), comme le menu de la borne ; Circuit est celui choisi au départ."
 msgstr "Before each race, a windowsloader screen asks for the track (wheel or lever, Start), as the cabinet's menu does; Track is the one selected at first."
 
-#: src/common/gameoptions.cpp:516
+#: src/common/gameoptions.cpp:521
 msgid "Délai du choix du circuit"
 msgstr "Track choice time limit"
 
-#: src/common/gameoptions.cpp:517
+#: src/common/gameoptions.cpp:522
 msgid "Secondes après lesquelles le circuit sélectionné est pris sans Start ; 0 attend."
 msgstr "Seconds after which the selected track is taken without Start; 0 waits."
 
-#: src/common/gameoptions.cpp:530
+#: src/common/gameoptions.cpp:535
 msgid "Standard"
 msgstr "Standard"
 
-#: src/common/gameoptions.cpp:531
+#: src/common/gameoptions.cpp:536
 msgid "Pro"
 msgstr "Pro"
 
-#: src/common/gameoptions.cpp:535
+#: src/common/gameoptions.cpp:540
 msgid "Comme la borne (7.1)"
 msgstr "As the cabinet (7.1)"
 
-#: src/common/gameoptions.cpp:536
+#: src/common/gameoptions.cpp:541
 msgid "Stéréo"
 msgstr "Stereo"
 
-#: src/common/gameoptions.cpp:540
+#: src/common/gameoptions.cpp:545
 msgid "Borne"
 msgstr "Cabinet"
 
-#: src/common/gameoptions.cpp:541
+#: src/common/gameoptions.cpp:546
 msgid "Standard : 4:3, boîte AT ou MT séquentielle. Pro : écran large, embrayage et levier en H (une seconde carte d'E/S). Le jeu change ses propres réglages au lancement suivant et se ferme une fois : le relancer."
 msgstr "Standard: 4:3, AT or sequential MT gearbox. Pro: widescreen, clutch and H-shifter (a second I/O board). The game changes its own settings at the next start and closes once: start it again."
 
-#: src/common/gameoptions.cpp:544
+#: src/common/gameoptions.cpp:549
 msgid "Garder le rapport (borne Pro)"
 msgstr "Hold the gear (Pro cabinet)"
 
-#: src/common/gameoptions.cpp:546
+#: src/common/gameoptions.cpp:551
 msgid "Haut-parleurs"
 msgstr "Speakers"
 
-#: src/common/gameoptions.cpp:547
+#: src/common/gameoptions.cpp:552
 msgid "Comme la borne : le jeu joue en 7.1, Windows ramène le son aux haut-parleurs du PC ; sa musique en dépend. Stéréo : l'ancien réglage, sans la musique."
 msgstr "As the cabinet: the game plays in 7.1, Windows brings the sound down to the PC's speakers; its music depends on it. Stereo: the former setting, without the music."
 
-#: src/common/gameoptions.cpp:550
+#: src/common/gameoptions.cpp:555
 msgid "Serveur NESYS"
 msgstr "NESYS server"
 
-#: src/common/gameoptions.cpp:551
+#: src/common/gameoptions.cpp:556
 msgid "Adresse[:port] du serveur NESYS (le jeu en ligne), le port 80 par défaut ; 124.146.156.106 par défaut. OFF : le jeu ne sort pas du PC, NESYS hors ligne."
 msgstr "Address[:port] of the NESYS server (the online game), port 80 by default; 124.146.156.106 by default. OFF: the game stays on the PC, NESYS offline."
 
-#: src/common/gameoptions.cpp:555
+#: src/common/gameoptions.cpp:560
 msgid "Identifiant de la clé NESYS"
 msgstr "NESYS key ID"
 
-#: src/common/gameoptions.cpp:556
+#: src/common/gameoptions.cpp:561
 msgid "Les 7 lettres ou chiffres de la clé (par exemple AAT1234), lus par le jeu à chaque lecture de la clé ; l'action « EntryKey » (K par défaut) met la clé ou la retire. Vide : ceux d'OpenParrot\\KeyId.txt du dossier du jeu (le fichier du KeyManager de NESYS Revival), sinon une clé créée par windowsloader."
 msgstr "The key's 7 letters or digits (for example AAT1234), read by the game each time it reads the key; the \"EntryKey\" action (K by default) puts the key in or takes it out. Empty: those of OpenParrot\\KeyId.txt in the game's folder (the file NESYS Revival's KeyManager keeps), else a key made by windowsloader."
 
-#: src/common/gameoptions.cpp:571
+#: src/common/gameoptions.cpp:576
 msgid "Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : au choix de la mission, le jeu ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil."
 msgstr "Your virtual card's 20 digits. Insert (or P1_Card) puts it on the reader: when the game lets the player sign in, it opens or makes the card's profile without typing its PIN. Another number = another profile."
 
-#: src/common/gameoptions.cpp:575
+#: src/common/gameoptions.cpp:580
 msgid "Serveur des profils (ArcServer)"
 msgstr "Profile server (ArcServer)"
 
-#: src/common/gameoptions.cpp:576
+#: src/common/gameoptions.cpp:581
 msgid "hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les profils restent sur ce PC. Pris au prochain lancement."
 msgstr "ArcServer's host:port, which keeps the profiles under the card's number: found again on every cabinet. Empty: the profiles stay on this PC. Taken at the next start."
 
