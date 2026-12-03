@@ -1110,6 +1110,7 @@ static DWORD WINAPI cabinet_route(void *row)
 
 #define LINK_MAX 4
 static int g_linkCount;                // the cabinets of the link, 0: alone
+static int g_mkdxPcbHeld;              // 1.18 linked: its PCB-ID kept at CABINET (mkdx_pcb_hold)
 static ULONG g_linkAddress[LINK_MAX]; // their real addresses, cabinet 1's first, network order
 
 struct WlEchoReply // ICMP_ECHO_REPLY
@@ -1261,6 +1262,15 @@ static int WSAAPI link_sendto(SOCKET s, const char *buf, int n, int flags, const
     }
     else
         return olink_sendto(s, buf, n, flags, a, len);
+    // 1.18's announcement ("MK3" 0x12 0x10, mode, group, PCB-ID - 1): its PCB-ID the link's number
+    // from the first one, before mkdx_pcb_keeper's first look at the new object
+    char announce[8];
+    if (g_mkdxPcbHeld && n == 8 && !memcmp(buf, "MK3\x12\x10", 5) && (unsigned char)buf[7] != (unsigned char)(g_cabinet - 1))
+    {
+        memcpy(announce, buf, 8);
+        announce[7] = (char)(g_cabinet - 1);
+        buf = announce;
+    }
     wl_busy_enter();
     // Sent from the cabinet's real address (a socket not bound yet is bound to it): a link on one
     // PC tells its games apart by it
@@ -1384,6 +1394,46 @@ static void mkdx_settings_read(unsigned char *d, DWORD size, unsigned long long 
     d[166] = (unsigned char)~crc, d[167] = (unsigned char)(~crc >> 8);
 }
 
+// 1.18's PCB-ID kept at the link's number: cloned cabinets have the same testmode_*.bin, so the same
+// PCB-ID, and E24-03. The link's object (made at +0x316c97, its pointer at +0xac373c) holds the
+// PCB-ID - 1 at +0xc (the inner object's +8, set by its constructor +0x318c40 from edx), the byte its
+// announcements carry (+0x319372) and the one it compares the others' with
+static unsigned char *g_mkdxExe; // 1.18's base, 0 for the other versions
+
+static DWORD WINAPI mkdx_pcb_keeper(void *)
+{
+    volatile ULONG_PTR *object = (volatile ULONG_PTR *)(g_mkdxExe + 0xac373c);
+    unsigned want = (unsigned)(g_cabinet - 1);
+    for (int said = 0;; Sleep(20))
+    {
+        ULONG_PTR p = *object;
+        if (!p)
+            continue;
+        volatile unsigned *id = (volatile unsigned *)(p + 0xc);
+        if (*id != want)
+        {
+            if (said++ < 9)
+                wl_log("namco: link: the PCB-ID was %u: %u (the link's number)", *id + 1, want + 1);
+            *id = want;
+        }
+    }
+}
+
+static void mkdx_pcb_hold(void)
+{
+    // call +0x318880 (the link's object made), then mov [+0xac373c], eax
+    unsigned char *at = g_mkdxExe + 0x316c97;
+    unsigned global = (unsigned)(ULONG_PTR)(g_mkdxExe + 0xac373c);
+    if (at[0] != 0xE8 || at + 5 + *(int *)(at + 1) != g_mkdxExe + 0x318880 || at[9] != 0xA3 || *(unsigned *)(at + 10) != global)
+    {
+        wl_log("namco: link: unexpected code where the link's object is made: the PCB-ID stays the test menu's");
+        return;
+    }
+    g_mkdxPcbHeld = 1;
+    CloseHandle(CreateThread(NULL, 0, mkdx_pcb_keeper, NULL, 0, NULL));
+    wl_log("namco: link: PCB-ID kept at %d (the link's number)", g_cabinet);
+}
+
 // The link's settings: LINK's addresses, CABINET the cabinet's number (0: the first of LINK's
 // addresses that is this PC's)
 static void mkdx_settings(void)
@@ -1439,6 +1489,10 @@ static void mkdx_settings(void)
         ULONG ip = g_linkAddress[g_cabinet - 1];
         wl_log("namco: link: cabinet %d of %d (192.168.112.%d), its real address %lu.%lu.%lu.%lu", g_cabinet, g_linkCount, 10 + g_cabinet,
                ip & 0xFF, ip >> 8 & 0xFF, ip >> 16 & 0xFF, ip >> 24);
+#ifndef _WIN64
+        if (g_mkdxExe)
+            mkdx_pcb_hold();
+#endif
     }
     else
         wl_log("namco: cabinet %d (192.168.112.%d), alone", g_cabinet, 10 + g_cabinet);
@@ -2894,6 +2948,7 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
     static const unsigned char je[2] = {0x0F, 0x84}, jmp[2] = {0x90, 0xE9};
     if (v118)
     {
+        g_mkdxExe = exe;
         wl_patch_code(exe + 0x7E80D, je, jmp, 2, "ShareK's client not started (its COM class is not registered)");
         bngrw_patch();
         InitializeCriticalSection(&g_authLock);

@@ -326,7 +326,8 @@ line on each; `CABINET = 0` finds each cabinet's number from its PC's address in
 UDP packets (ports 20199 and 20100) go between the listed PCs only, which the Windows firewall
 must let in (`MK_AGP3_FINAL.exe`). As on the real cabinets, each one's PCB-ID must differ (1 to 4,
 test menu, ゲーム設定 → 基板ID, 1.10: Game options → Board ID; Enter, selector, Enter): E24-03
-« 基板ID重複エラー » otherwise.
+« 基板ID重複エラー » otherwise. In 1.18 linked, windowsloader keeps it at the cabinet's number (cloned
+cabinets share one test menu backup); 1.10 still takes its test menu's.
 Without `LINK` the cabinet plays alone.
 Daytona Championship USA and its New Season Edition (`[Game.daytona3]`, `[Game.daytona3nse]`) link
 the same way: `LINK` lists the cabinets' PCs (up to 8, cabinet 1 first, the main one), the same line
