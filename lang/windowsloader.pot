@@ -311,11 +311,11 @@ msgstr ""
 msgid "Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. Pris au prochain lancement."
 msgstr ""
 
-#: src/common/gameoptions.cpp:221 src/common/gameoptions.cpp:227 src/common/gameoptions.cpp:251 src/common/gameoptions.cpp:260 src/common/gameoptions.cpp:268 src/common/gameoptions.cpp:278 src/common/gameoptions.cpp:320 src/common/gameoptions.cpp:383 src/common/gameoptions.cpp:396 src/common/gameoptions.cpp:407 src/common/gameoptions.cpp:415 src/common/gameoptions.cpp:428 src/common/gameoptions.cpp:436 src/common/gameoptions.cpp:444
+#: src/common/gameoptions.cpp:221 src/common/gameoptions.cpp:227 src/common/gameoptions.cpp:251 src/common/gameoptions.cpp:260 src/common/gameoptions.cpp:268 src/common/gameoptions.cpp:278 src/common/gameoptions.cpp:320 src/common/gameoptions.cpp:383 src/common/gameoptions.cpp:396 src/common/gameoptions.cpp:407 src/common/gameoptions.cpp:420 src/common/gameoptions.cpp:433 src/common/gameoptions.cpp:441 src/common/gameoptions.cpp:449
 msgid "Numéro de la borne (link)"
 msgstr ""
 
-#: src/common/gameoptions.cpp:222 src/common/gameoptions.cpp:228 src/common/gameoptions.cpp:252 src/common/gameoptions.cpp:261 src/common/gameoptions.cpp:269 src/common/gameoptions.cpp:279 src/common/gameoptions.cpp:321 src/common/gameoptions.cpp:416 src/common/gameoptions.cpp:429 src/common/gameoptions.cpp:437 src/common/gameoptions.cpp:445
+#: src/common/gameoptions.cpp:222 src/common/gameoptions.cpp:228 src/common/gameoptions.cpp:252 src/common/gameoptions.cpp:261 src/common/gameoptions.cpp:269 src/common/gameoptions.cpp:279 src/common/gameoptions.cpp:321 src/common/gameoptions.cpp:434 src/common/gameoptions.cpp:442 src/common/gameoptions.cpp:450
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier)."
 msgstr ""
 
@@ -356,7 +356,7 @@ msgstr ""
 msgid "Garder le rapport"
 msgstr ""
 
-#: src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:319 src/common/gameoptions.cpp:467
+#: src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:319 src/common/gameoptions.cpp:472
 msgid "Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."
 msgstr ""
 
@@ -420,63 +420,75 @@ msgstr ""
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). La borne 1 mène la course."
 msgstr ""
 
-#: src/common/gameoptions.cpp:419
+#: src/common/gameoptions.cpp:415
+msgid "Link entre bornes (LAN)"
+msgstr ""
+
+#: src/common/gameoptions.cpp:416
+msgid "AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 4 libres, dans n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule. Sinon la liste des adresses des bornes (192.168.1.4, 192.168.1.5), la même sur chacune."
+msgstr ""
+
+#: src/common/gameoptions.cpp:421
+msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). Pas avec LINK = AUTO."
+msgstr ""
+
+#: src/common/gameoptions.cpp:424
 msgid "Dossier de Sega Rally Revo"
 msgstr ""
 
-#: src/common/gameoptions.cpp:420
+#: src/common/gameoptions.cpp:425
 msgid "Le dossier de Sega Rally Revo (PC) complet, avec Main_release\\tracks : ses circuits s'ajoutent à la course rapide, choisis par environnement puis par circuit. Relatif au dossier du jeu (Rally), ou complet. Vide : les circuits de Sega Rally 3 seulement. Pas en link."
 msgstr ""
 
-#: src/common/gameoptions.cpp:452
+#: src/common/gameoptions.cpp:457
 msgid "Standard"
 msgstr ""
 
-#: src/common/gameoptions.cpp:453
+#: src/common/gameoptions.cpp:458
 msgid "Pro"
 msgstr ""
 
-#: src/common/gameoptions.cpp:457
+#: src/common/gameoptions.cpp:462
 msgid "Comme la borne (7.1)"
 msgstr ""
 
-#: src/common/gameoptions.cpp:458
+#: src/common/gameoptions.cpp:463
 msgid "Stéréo"
 msgstr ""
 
-#: src/common/gameoptions.cpp:462
+#: src/common/gameoptions.cpp:467
 msgid "Borne"
 msgstr ""
 
-#: src/common/gameoptions.cpp:463
+#: src/common/gameoptions.cpp:468
 msgid "Standard : 4:3, boîte AT ou MT séquentielle. Pro : écran large, embrayage et levier en H (une seconde carte d'E/S). Le jeu change ses propres réglages au lancement suivant et se ferme une fois : le relancer."
 msgstr ""
 
-#: src/common/gameoptions.cpp:466
+#: src/common/gameoptions.cpp:471
 msgid "Garder le rapport (borne Pro)"
 msgstr ""
 
-#: src/common/gameoptions.cpp:468
+#: src/common/gameoptions.cpp:473
 msgid "Haut-parleurs"
 msgstr ""
 
-#: src/common/gameoptions.cpp:469
+#: src/common/gameoptions.cpp:474
 msgid "Comme la borne : le jeu joue en 7.1, Windows ramène le son aux haut-parleurs du PC ; sa musique en dépend. Stéréo : l'ancien réglage, sans la musique."
 msgstr ""
 
-#: src/common/gameoptions.cpp:472
+#: src/common/gameoptions.cpp:477
 msgid "Serveur NESYS"
 msgstr ""
 
-#: src/common/gameoptions.cpp:473
+#: src/common/gameoptions.cpp:478
 msgid "Adresse[:port] du serveur NESYS (le jeu en ligne), le port 80 par défaut ; 124.146.156.106 par défaut. OFF : le jeu ne sort pas du PC, NESYS hors ligne."
 msgstr ""
 
-#: src/common/gameoptions.cpp:477
+#: src/common/gameoptions.cpp:482
 msgid "Identifiant de la clé NESYS"
 msgstr ""
 
-#: src/common/gameoptions.cpp:478
+#: src/common/gameoptions.cpp:483
 msgid "Les 7 lettres ou chiffres de la clé (par exemple AAT1234), lus par le jeu à chaque lecture de la clé ; l'action « EntryKey » (K par défaut) met la clé ou la retire. Vide : ceux d'OpenParrot\\KeyId.txt du dossier du jeu (le fichier du KeyManager de NESYS Revival), sinon une clé créée par windowsloader."
 msgstr ""
 

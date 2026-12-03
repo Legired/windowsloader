@@ -310,11 +310,11 @@ msgstr "IndRun.dll patches (spike file)"
 msgid "Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. Pris au prochain lancement."
 msgstr "segatools' patch file for your version (indrun-321.txt...). Empty: the first indrun*.txt of the AMDaemon folder. Taken at the next start."
 
-#: src/common/gameoptions.cpp:221 src/common/gameoptions.cpp:227 src/common/gameoptions.cpp:251 src/common/gameoptions.cpp:260 src/common/gameoptions.cpp:268 src/common/gameoptions.cpp:278 src/common/gameoptions.cpp:320 src/common/gameoptions.cpp:383 src/common/gameoptions.cpp:396 src/common/gameoptions.cpp:407 src/common/gameoptions.cpp:415 src/common/gameoptions.cpp:428 src/common/gameoptions.cpp:436 src/common/gameoptions.cpp:444
+#: src/common/gameoptions.cpp:221 src/common/gameoptions.cpp:227 src/common/gameoptions.cpp:251 src/common/gameoptions.cpp:260 src/common/gameoptions.cpp:268 src/common/gameoptions.cpp:278 src/common/gameoptions.cpp:320 src/common/gameoptions.cpp:383 src/common/gameoptions.cpp:396 src/common/gameoptions.cpp:407 src/common/gameoptions.cpp:420 src/common/gameoptions.cpp:433 src/common/gameoptions.cpp:441 src/common/gameoptions.cpp:449
 msgid "Numéro de la borne (link)"
 msgstr "Cabinet number (link)"
 
-#: src/common/gameoptions.cpp:222 src/common/gameoptions.cpp:228 src/common/gameoptions.cpp:252 src/common/gameoptions.cpp:261 src/common/gameoptions.cpp:269 src/common/gameoptions.cpp:279 src/common/gameoptions.cpp:321 src/common/gameoptions.cpp:416 src/common/gameoptions.cpp:429 src/common/gameoptions.cpp:437 src/common/gameoptions.cpp:445
+#: src/common/gameoptions.cpp:222 src/common/gameoptions.cpp:228 src/common/gameoptions.cpp:252 src/common/gameoptions.cpp:261 src/common/gameoptions.cpp:269 src/common/gameoptions.cpp:279 src/common/gameoptions.cpp:321 src/common/gameoptions.cpp:434 src/common/gameoptions.cpp:442 src/common/gameoptions.cpp:450
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier)."
 msgstr "Its place in the link, each cabinet its own; 0: found from the PC's address in LINK (the list of the cabinets' addresses, in the file)."
 
@@ -355,7 +355,7 @@ msgstr "The cabinet wheel's mechanical spring, bringing it back to the centre wi
 msgid "Garder le rapport"
 msgstr "Hold the gear"
 
-#: src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:319 src/common/gameoptions.cpp:467
+#: src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:319 src/common/gameoptions.cpp:472
 msgid "Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."
 msgstr "The gear stays engaged when the H-shifter is let go, for a shifter whose positions do not hold."
 
@@ -419,63 +419,75 @@ msgstr "The game's shader reads its palette (the colour RAM) at a texel's edge, 
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). La borne 1 mène la course."
 msgstr "Its place in the link, each cabinet its own; 0: found from the PC's address in LINK (the list of the cabinets' addresses, in the file). Cabinet 1 leads the race."
 
-#: src/common/gameoptions.cpp:419
+#: src/common/gameoptions.cpp:415
+msgid "Link entre bornes (LAN)"
+msgstr "Link between cabinets (LAN)"
+
+#: src/common/gameoptions.cpp:416
+msgid "AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 4 libres, dans n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule. Sinon la liste des adresses des bornes (192.168.1.4, 192.168.1.5), la même sur chacune."
+msgstr "AUTO: the cabinets that start the game in LAN find each other on the network and take the free numbers 1 to 4, in any order and in any number. Empty or OFF: the cabinet alone. Otherwise the list of the cabinets' addresses (192.168.1.4, 192.168.1.5), the same on each."
+
+#: src/common/gameoptions.cpp:421
+msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). Pas avec LINK = AUTO."
+msgstr "Its place in the link, each cabinet its own; 0: found from the PC's address in LINK (the list of the cabinets' addresses, in the file). Not with LINK = AUTO."
+
+#: src/common/gameoptions.cpp:424
 msgid "Dossier de Sega Rally Revo"
 msgstr "Sega Rally Revo folder"
 
-#: src/common/gameoptions.cpp:420
+#: src/common/gameoptions.cpp:425
 msgid "Le dossier de Sega Rally Revo (PC) complet, avec Main_release\\tracks : ses circuits s'ajoutent à la course rapide, choisis par environnement puis par circuit. Relatif au dossier du jeu (Rally), ou complet. Vide : les circuits de Sega Rally 3 seulement. Pas en link."
 msgstr "The folder of the full Sega Rally Revo (PC), with Main_release\\tracks: its tracks are added to quick race, chosen by environment then by track. Relative to the game's folder (Rally), or a full path. Empty: Sega Rally 3's tracks only. Not in a link."
 
-#: src/common/gameoptions.cpp:452
+#: src/common/gameoptions.cpp:457
 msgid "Standard"
 msgstr "Standard"
 
-#: src/common/gameoptions.cpp:453
+#: src/common/gameoptions.cpp:458
 msgid "Pro"
 msgstr "Pro"
 
-#: src/common/gameoptions.cpp:457
+#: src/common/gameoptions.cpp:462
 msgid "Comme la borne (7.1)"
 msgstr "As the cabinet (7.1)"
 
-#: src/common/gameoptions.cpp:458
+#: src/common/gameoptions.cpp:463
 msgid "Stéréo"
 msgstr "Stereo"
 
-#: src/common/gameoptions.cpp:462
+#: src/common/gameoptions.cpp:467
 msgid "Borne"
 msgstr "Cabinet"
 
-#: src/common/gameoptions.cpp:463
+#: src/common/gameoptions.cpp:468
 msgid "Standard : 4:3, boîte AT ou MT séquentielle. Pro : écran large, embrayage et levier en H (une seconde carte d'E/S). Le jeu change ses propres réglages au lancement suivant et se ferme une fois : le relancer."
 msgstr "Standard: 4:3, AT or sequential MT gearbox. Pro: widescreen, clutch and H-shifter (a second I/O board). The game changes its own settings at the next start and closes once: start it again."
 
-#: src/common/gameoptions.cpp:466
+#: src/common/gameoptions.cpp:471
 msgid "Garder le rapport (borne Pro)"
 msgstr "Hold the gear (Pro cabinet)"
 
-#: src/common/gameoptions.cpp:468
+#: src/common/gameoptions.cpp:473
 msgid "Haut-parleurs"
 msgstr "Speakers"
 
-#: src/common/gameoptions.cpp:469
+#: src/common/gameoptions.cpp:474
 msgid "Comme la borne : le jeu joue en 7.1, Windows ramène le son aux haut-parleurs du PC ; sa musique en dépend. Stéréo : l'ancien réglage, sans la musique."
 msgstr "As the cabinet: the game plays in 7.1, Windows brings the sound down to the PC's speakers; its music depends on it. Stereo: the former setting, without the music."
 
-#: src/common/gameoptions.cpp:472
+#: src/common/gameoptions.cpp:477
 msgid "Serveur NESYS"
 msgstr "NESYS server"
 
-#: src/common/gameoptions.cpp:473
+#: src/common/gameoptions.cpp:478
 msgid "Adresse[:port] du serveur NESYS (le jeu en ligne), le port 80 par défaut ; 124.146.156.106 par défaut. OFF : le jeu ne sort pas du PC, NESYS hors ligne."
 msgstr "Address[:port] of the NESYS server (the online game), port 80 by default; 124.146.156.106 by default. OFF: the game stays on the PC, NESYS offline."
 
-#: src/common/gameoptions.cpp:477
+#: src/common/gameoptions.cpp:482
 msgid "Identifiant de la clé NESYS"
 msgstr "NESYS key ID"
 
-#: src/common/gameoptions.cpp:478
+#: src/common/gameoptions.cpp:483
 msgid "Les 7 lettres ou chiffres de la clé (par exemple AAT1234), lus par le jeu à chaque lecture de la clé ; l'action « EntryKey » (K par défaut) met la clé ou la retire. Vide : ceux d'OpenParrot\\KeyId.txt du dossier du jeu (le fichier du KeyManager de NESYS Revival), sinon une clé créée par windowsloader."
 msgstr "The key's 7 letters or digits (for example AAT1234), read by the game each time it reads the key; the \"EntryKey\" action (K by default) puts the key in or takes it out. Empty: those of OpenParrot\\KeyId.txt in the game's folder (the file NESYS Revival's KeyManager keeps), else a key made by windowsloader."
 

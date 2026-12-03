@@ -122,12 +122,18 @@ static void port_write(unsigned short port, unsigned short value)
 
 // The render resolution of windowsloader.ini ([Display] WIDTH / HEIGHT) given to the game when
 // it reads its own: [Graphics] HorizontalResolution / VerticalResolution of Rally\config.ini.
-// Linked, the cabinet's number: [Network] CabinetID of ShellData.ini ("For Link play: must be on
-// same LAN and change CabinetID to 1..4"), Enabled
+// The cabinet's number: [Network] CabinetID, which Rally.exe reads in its own Rally\config.ini
+// (+0x252dd7: GetPrivateProfileString("Network", "CabinetID", "1", .., "./config.ini")), not in
+// ShellData.ini ("For Link play: must be on same LAN and change CabinetID to 1..4"), which
+// windowsloader answered alone until 3 December 2026 (each cabinet's own config.ini was taken).
+// Linked, its number in the link (LINK = AUTO: the one it chose); alone, 1: the lowest number hosts
+// at once (+0x2598d0), the others wait (number + 3) s for a session of a lower number (+0x259bf3)
+// and join only those (+0x259540). Enabled, linked, in either file
 static int ini_override(const char *file, const char *section, const char *key, char *value, size_t size)
 {
     size_t n = strlen(file);
-    if (wl_link_count() && n >= 13 && !_stricmp(file + n - 13, "ShellData.ini") && !_stricmp(section, "Network"))
+    int network = !_stricmp(section, "Network") && ((n >= 13 && !_stricmp(file + n - 13, "ShellData.ini")) || (n >= 10 && !_stricmp(file + n - 10, "config.ini")));
+    if (network && (wl_link_count() || !_stricmp(key, "CabinetID")))
     {
         if (!_stricmp(key, "CabinetID"))
             snprintf(value, size, "%d", wl_link_cabinet());

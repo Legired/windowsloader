@@ -96,6 +96,17 @@ Fonctions :
   (session UDP 3074) ; course rapide à deux réussie, confirmée par le propriétaire : « EN ATTENTE D'UN CONCURRENT… »
   sur la première, la seconde appuie sur Start pendant son décompte (environ 15 s ; plus tard ou avant, chacune court
   seule), même circuit, 6 voitures, chacune voit l'autre.
+- Link automatique ✅ sur ce PC, ⏳ sur les bornes (03/12) : `LINK = AUTO`, sans adresse ni numéro à écrire.
+  Lu dans Rally.exe : `CabinetID` vient de `Rally\config.ini` ([Network], +0x252dd7), pas de ShellData.ini
+  (windowsloader remplaçait celui de ShellData, jamais lu : chaque borne gardait celui de son config.ini) ;
+  le plus petit numéro héberge tout de suite, les autres attendent (numéro + 3) s puis ne rejoignent qu'une
+  session d'un numéro plus petit (+0x2598d0, +0x259540, +0x259bf3) : pas d'anneau, il faut seulement des
+  numéros différents. Chaque borne lancée en AUTO s'annonce par diffusion UDP 50765 (« WLLINK1
+  Game.segarally3 … »), écoute 2,5 s et prend le plus petit numéro libre de 1 à 4 (en même temps : dans
+  l'ordre des adresses), puis continue à s'annoncer chaque seconde : une borne lancée plus tard est ajoutée
+  aux autres. Seul, CabinetID = 1. Essayé sur ce PC (le jeu refuse une 2e copie, découverte seulement) : deux
+  lancées à 1 s d'écart → 1 et 2, une 3e plus tard → 3, puis 1 et 2 fermées, une nouvelle → 1 ; CabinetID
+  donné au jeu. Choix SOLO / LAN au lancement : IDSeatLauncher `sr3.ini` (`--set Game.LINK=OFF|AUTO`).
 
 ## Daytona Championship USA (2017) et New Season Edition (2019)
 

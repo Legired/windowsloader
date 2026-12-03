@@ -412,9 +412,14 @@ static const WlGameOption g_kodriveOptions[] = {
 
 // segarally3.cpp's
 static const WlGameOption g_segarally3Options[] = {
+    {"LINK", WL_N("Link entre bornes (LAN)"),
+     WL_N("AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 4 libres, dans "
+          "n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule. Sinon la liste des adresses des bornes "
+          "(192.168.1.4, 192.168.1.5), la même sur chacune."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     {"CABINET", WL_N("Numéro de la borne (link)"),
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier)."),
+          "dans le fichier). Pas avec LINK = AUTO."),
      WL_OPTION_INT, NULL, 0, 4, "0", 1, NULL},
     {"REVO_DIR", WL_N("Dossier de Sega Rally Revo"),
      WL_N("Le dossier de Sega Rally Revo (PC) complet, avec Main_release\\tracks : ses circuits s'ajoutent à la course rapide, choisis par "
