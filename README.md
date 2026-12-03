@@ -384,8 +384,9 @@ cabinets) link through Windows' DirectPlay: cabinet 1 of
 or Chase H.Q. 2's LINKHOST and HOSTADDR, taken from `LINK`); Windows' DirectPlay feature must be on and
 the firewall let the game in.
 Ford Racing's `CabinetPostion` and Showdown's
-`[Network] CabinetID` are read from `LINK` and `CABINET`; GTI Club's CABINET ID is its test
-menu's (NETWORK OPTIONS), different on each cabinet. The log traces the link (each bind, connect
+`[Network] CabinetID` are read from `LINK` and `CABINET`; GTI Club's CABINET ID (its test
+menu's NETWORK OPTIONS) is kept at the link's number while linked, whatever its backup holds
+(cloned cabinets have the same). The log traces the link (each bind, connect
 and accept, the first packets with each PC on each port, the traffic every 10 s). The four race
 two linked cabinets; in Sega Rally 3, once a cabinet picks Quick Race, the other
 presses Start within its countdown (about 15 s) to join.

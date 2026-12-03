@@ -298,12 +298,45 @@ static int exists(const wchar_t *dir, const wchar_t *name)
 
 // The link between cabinets (link.h): a broadcast on 255.255.255.255, the cabinets' lobby, its
 // address from the PC's cards (GetAdaptersInfo, "machine IP %s, GIP %s, GPORT %d"); each cabinet
-// its own CABINET ID (the test menu's NETWORK OPTIONS: "THE DUPLICATED CABINET ID EXISTS" otherwise)
+// its own CABINET ID (the test menu's NETWORK OPTIONS: "THE DUPLICATED CABINET ID EXISTS" otherwise).
+// That id is kept at the link's number (CABINET, or the PC's place in LINK): cloned cabinets have
+// the same backup (CONF\NVRAM\*\gti3.dat, encrypted), so the same id. The network options in use
+// are 19 dwords at 0x332099c (read from the backup; the test menu shows +4 as the GROUP ID's letter,
+// +8 plus 1 as the CABINET ID, 0x5218a0), and the network takes its own copy of the id when it
+// starts (0x46cf29: +8's byte to 0x918cb7, the id its packets carry)
+
+static const unsigned GTI_NET_OPTIONS = 0x332099c, GTI_NET_ID = 0x918cb7, GTI_NET_COPY = 0x46cf29;
+
+static DWORD WINAPI gti_cabinet_keeper(void *)
+{
+    static const char *const what[2] = {"in use", "the network's"};
+    volatile unsigned char *ids[2] = {(unsigned char *)(ULONG_PTR)(GTI_NET_OPTIONS + 8), (unsigned char *)(ULONG_PTR)GTI_NET_ID};
+    unsigned char want = (unsigned char)(wl_link_cabinet() - 1);
+    for (int said = 0;; Sleep(20))
+        for (int i = 0; i < 2; i++)
+            if (*ids[i] != want)
+            {
+                if (said++ < 9)
+                    wl_log("gti club: its CABINET ID (%s) was %d: %d (the link's number)", what[i], *ids[i] + 1, want + 1);
+                *ids[i] = want;
+            }
+}
 
 static void gti_settings(void)
 {
     render_resolution();
-    wl_link_settings(GetModuleHandleW(NULL));
+    if (!wl_link_settings(GetModuleHandleW(NULL)))
+        return;
+    // mov ecx, 13h; mov esi, 0x332099c; ... mov byte [0x918cb7], dl: the code this is read from
+    static const unsigned char copy[6] = {0xB9, 0x13, 0x00, 0x00, 0x00, 0xBE};
+    const unsigned char *at = (const unsigned char *)(ULONG_PTR)GTI_NET_COPY;
+    if (memcmp(at, copy, 6) || *(const unsigned *)(at + 6) != GTI_NET_OPTIONS || *(const unsigned *)(at + 0x21) != GTI_NET_ID)
+    {
+        wl_log("gti club: unexpected code where the network reads its CABINET ID: the test menu's is kept");
+        return;
+    }
+    CloseHandle(CreateThread(NULL, 0, gti_cabinet_keeper, NULL, 0, NULL));
+    wl_log("gti club: CABINET ID kept at %d (the link's number)", wl_link_cabinet());
 }
 
 int wl_game_konami(const wchar_t *exePath, const char **name, const char **title)
