@@ -338,7 +338,7 @@ cabinet's number) on the network it knows, whatever the PCs' real addresses; its
 the file is left as it is. The link sends the players' pictures to the other cabinets and does not
 hold without a camera: the game's `CAMERA` option (below) gives it the PC's or an emulated one.
 Without `LINK` the cabinet plays alone (cabinet 1 of 1).
-`LINK = AUTO` (Sega Rally 3, Dirty Drivin') writes no address: each cabinet started so says on its network (UDP
+`LINK = AUTO` (Sega Rally 3, Dirty Drivin', SWDC: the first cabinet started is the main one) writes no address: each cabinet started so says on its network (UDP
 broadcast on port 50765, from the PC's card with a gateway, VPNs and virtual cards left out;
 `LINK_NET = 192.168.1` picks the card) that it runs the game, listens 2.5 s (`LINK_WAIT`, ms) and
 takes the smallest free number (1 to 4); cabinets started together take the free numbers in the order

@@ -129,8 +129,9 @@ static const WlGameOption g_swdcOptions[] = {
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
     WL_SERVOBOARD_OPTIONS("100"),
     {"LINK", WL_N("Link en LAN (adresses des PC)"),
-     WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "
-          "Vide : la borne reste seule. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),
+     WL_N("AUTO : les bornes qui lancent le jeu se trouvent seules sur le réseau ; la première lancée est la principale. Sinon les "
+          "adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "
+          "Vide : la borne reste seule. Pris au prochain lancement."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     VSCREEN_OPTION,
 };
