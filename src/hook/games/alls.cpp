@@ -2623,10 +2623,27 @@ static const wchar_t *swdc_place(const wchar_t *path, wchar_t *buf, size_t size)
 
 static int g_swdcDaemon;
 
+// The cabinet's network card, in the keychip's subnet (serverIpIpv4): 192.168.172.11, the gateway .1
+// (segatools' netenv defaults); a MAC address of SEGA's (00:D0:F1)
+static const unsigned char g_swdcMac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, 0x04};
+
 // Once the settings (and the write folder) are known: amdaemon's own, then the drives' folders and
 // the main cabinet's empty LanServer.dat (the only cabinet here: the game knows it by that file)
 static void swdc_settings(void)
 {
+    // Several PCs ([Game.swdc] LINK, read here: the options are known), in the game's process: see
+    // wl_game_alls
+    if (!g_swdcDaemon && wl_link_settings(GetModuleHandleW(NULL)))
+    {
+        wl_system_loopback_broadcast(0);
+        wl_link_virtual_net_from("192.168.172", 11);
+        int k = wl_link_cabinet();
+        unsigned char macK[6];
+        memcpy(macK, g_swdcMac, 6);
+        macK[5] = (unsigned char)(g_swdcMac[5] + k - 1);
+        wl_netenv_fake(0xC0A8AC00u | (unsigned)(10 + k), 0xC0A8AC01, macK);
+        wl_log("alls: link cabinet %d of %d (192.168.172.%d)%s", k, wl_link_count(), 10 + k, k == 1 ? ", the main one" : "");
+    }
     if (g_swdcDaemon)
     {
         amdaemon_settings();
@@ -2719,10 +2736,7 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
     drive("Y:", L"Y");
     wl_hooks_add(g_driveHooks, sizeof g_driveHooks / sizeof g_driveHooks[0]);
     g_swdcDaemon = daemon;
-    // The cabinet's network card, in the keychip's subnet (serverIpIpv4): 192.168.172.11, the
-    // gateway .1 (segatools' netenv defaults); a MAC address of SEGA's (00:D0:F1)
-    static const unsigned char mac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, 0x04};
-    wl_netenv_fake(0xC0A8AC0B, 0xC0A8AC01, mac);
+    wl_netenv_fake(0xC0A8AC0B, 0xC0A8AC01, g_swdcMac); // the cabinet's card (g_swdcMac)
     if (daemon)
     {
         // ALL.Net and the Aime server, on this PC (allnet.cpp)
@@ -2784,19 +2798,8 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
         // is the main one: the others lose LanServer.dat. Alone, the main cabinet finds itself by
         // its broadcast (UMainDetector, UDP 40257 to 192.168.172.255): it hears its own ("CONNECT
         // MAIN CABINET")
-        if (wl_link_settings(GetModuleHandleW(NULL)))
-        {
-            wl_link_virtual_net_from("192.168.172", 11);
-            int k = wl_link_cabinet();
-            unsigned char macK[6];
-            memcpy(macK, mac, 6);
-            macK[5] = (unsigned char)(mac[5] + k - 1);
-            wl_netenv_fake(0xC0A8AC00u | (unsigned)(10 + k), 0xC0A8AC01, macK);
-            wl_log("alls: link cabinet %d of %d (192.168.172.%d)%s", k, wl_link_count(), 10 + k,
-                   k == 1 ? ", the main one" : "");
-        }
-        else
-            wl_system_loopback_broadcast(1);
+        // ... set up in swdc_settings, once LINK can be read; alone until then
+        wl_system_loopback_broadcast(1);
     }
     return 1;
 }
