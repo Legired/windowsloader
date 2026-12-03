@@ -875,6 +875,8 @@ static int WSAAPI l_connect(SOCKET s, const sockaddr *a, int len)
     // by getsockname, which system.cpp answers (the cabinet's card's)
     if (!pc && !local(to->sin_addr.s_addr) && !to->sin_port && udp_socket(s) && wl_system_udp_probe(s, a, len))
         return 0;
+    if (!pc && !local(to->sin_addr.s_addr) && wl_system_address_allowed(to->sin_addr.s_addr)) // a server the user named
+        return o_connect(s, a, len);
     if (!pc && !local(to->sin_addr.s_addr))
     {
         refused("connect", to);

@@ -2792,6 +2792,7 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
         CloseHandle(CreateThread(NULL, 0, inputs_writer, NULL, 0, NULL));
         // The title server's connections to this PC's server, with its AES key (allnet.cpp)
         wl_allnet_game();
+        wl_allnet_allow_artemis(); // ArcServer (TITLE_SERVER=ARTEMIS) reachable when linked too (link.cpp)
         // Several PCs ([Game.swdc] LINK, link.cpp): cabinet k is 192.168.172.(10 + k), LINK's PC k
         // (its card's address, MainDetector's broadcast to 192.168.172.255 to each PC of LINK, the
         // matching server's and the cabinets' peer-to-peer packets translated both ways). Cabinet 1

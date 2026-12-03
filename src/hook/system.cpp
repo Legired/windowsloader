@@ -1707,6 +1707,20 @@ void wl_system_allow_check(int (*check)(unsigned long ip))
     g_allowCheck = check;
 }
 
+// An address the game may reach although it is on the local network (link.cpp asks it too)
+int wl_system_address_allowed(unsigned long ip)
+{
+    for (LONG i = 0; i < g_allowedCount && i < 8; i++)
+        if (g_allowed[i] == ip)
+            return 1;
+    if (g_allowCheck && g_allowCheck(ip))
+    {
+        wl_system_allow_address(ip, "the server TITLE_HOST names");
+        return 1;
+    }
+    return 0;
+}
+
 // The game only talks to this PC (127.0.0.0/8): its links with the other cabinets would reach
 // the user's own network. Each address refused is logged once.
 static int lan_refused(const struct sockaddr *a, int len, const char *what, const void *caller)

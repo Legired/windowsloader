@@ -192,6 +192,7 @@ unsigned short wl_system_mapped_port(unsigned short port); // network order in a
 void wl_system_allow_address(unsigned long ip, const char *why);
 // A test of the addresses the game may reach besides those, asked when one is first refused
 void wl_system_allow_check(int (*check)(unsigned long ip));
+int wl_system_address_allowed(unsigned long ip); // wl_system_allow_address's, or the check's
 // The game's WinHTTP connections let out (the game online on a server the user named)
 void wl_system_allow_winhttp(const char *why);
 // A UDP socket's connect that only asks for its card (Wangan Midnight's to 8.8.8.8:0), made by the
