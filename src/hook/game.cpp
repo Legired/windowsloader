@@ -18,15 +18,33 @@
 
 #include "game.h"
 #include "hooks.h"
+#include "filecrc.h"
 #include "lang.h"
 #include "log.h"
 #include "settings.h"
+#include "vscreen.h"
 #include "wlshared.h"
 
 static const char *g_name = "unknown";
 static const char *g_title = WL_N("jeu inconnu"); // translated where it is shown (menu.cpp)
 static const char *g_controls, *g_motor;
 static void (*g_onSettings)(void);
+
+unsigned long wl_game_exe_crc32(void)
+{
+    static DWORD crc;
+    static int read;
+    if (!read)
+    {
+        read = 1;
+        // a copy of the program running (writedir.h: more than 2 GB): GetModuleFileName gives the
+        // game's own program (system.cpp's wl_game_exe_hooks)
+        wchar_t exe[MAX_PATH];
+        GetModuleFileNameW(NULL, exe, MAX_PATH);
+        crc = wl_file_crc32(exe);
+    }
+    return crc;
+}
 
 const char *wl_game_name(void)
 {
@@ -101,11 +119,13 @@ void wl_game_init(void)
         g_name = "fordracing";
     else if (!wl_game_daytona(exe, &g_name, &g_title) && !wl_game_codemasters(exe, &g_name, &g_title) &&
              !wl_game_ringedge(exe, &g_name, &g_title) && !wl_game_taito(exe, &g_name, &g_title) &&
-             !wl_game_konami(exe, &g_name, &g_title) && !wl_game_triotech(exe, &g_name, &g_title) &&
+             !wl_game_konami(exe, &g_name, &g_title) && !wl_game_roadfighters3d(exe, &g_name, &g_title) &&
+             !wl_game_thrilldrive4(exe, &g_name, &g_title) && !wl_game_globalvr(exe, &g_name, &g_title) &&
+             !wl_game_triotech(exe, &g_name, &g_title) &&
              !wl_game_namco(exe, &g_name, &g_title) && !wl_game_unis(exe, &g_name, &g_title) &&
              !wl_game_alls(exe, &g_name, &g_title) && !wl_game_stormracer(exe, &g_name, &g_title) &&
              !wl_game_cardrw(exe, &g_name, &g_title) && !wl_game_wahlap(exe, &g_name, &g_title) &&
-             !wl_game_uniana(exe, &g_name, &g_title))
+             !wl_game_uniana(exe, &g_name, &g_title) && !wl_game_rawthrills(exe, &g_name, &g_title))
         wl_log("game not recognized: observing only");
 }
 
@@ -311,6 +331,17 @@ void wl_game_settings(void)
             wl_game_option(o->key, g_started[i], WL_OPTION_VALUE_SIZE);
         memcpy(g_edited[i], g_started[i], WL_OPTION_VALUE_SIZE);
         wl_log("game: option [%s] %s = %s", wl_game_option_section(), o->key, g_started[i]);
+        if (!strcmp(o->key, "VIRTUAL_DISPLAY"))
+            wl_vscreen_settings(g_started[i]); // the screen the game is told (vscreen.h)
+    }
+    // Any other game: VIRTUAL_DISPLAY written by hand in its section (a larger screen, for a game that
+    // draws at the screen's size: its picture drawn larger, put on the real screen)
+    if (!find_option("VIRTUAL_DISPLAY"))
+    {
+        char v[WL_OPTION_VALUE_SIZE];
+        wl_game_option("VIRTUAL_DISPLAY", v, sizeof v);
+        if (v[0])
+            wl_vscreen_settings(v);
     }
     if (g_onSettings)
         g_onSettings();

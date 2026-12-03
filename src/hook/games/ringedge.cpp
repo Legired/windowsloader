@@ -33,6 +33,7 @@
 
 #include "servoboard.h"
 #include "ffb.h"
+#include "filecrc.h"
 #include "game.h"
 #include "hooks.h"
 #include "inputs.h"
@@ -41,9 +42,11 @@
 #include "link.h"
 #include "log.h"
 #include "nfcreader.h"
+#include "vscreen.h"
 #include "outputs.h"
 #include "pcp.h"
 #include "vdev.h"
+#include "wlshared.h"
 
 // What differs from one game to the other
 struct RingGame
@@ -186,9 +189,9 @@ static const WlVirtualDevice g_sram = {"\\\\.\\mxsram", sram_ioctl, sram_read, s
 // The other drivers, still unknown: zeros
 // ------------------------------------------------------------------------------
 
-// The version of the driver's interface, asked by amLib of each one (K.O. Drive's amSramInit
-// +0x7bb2f3 wants 1 in the low word; the SRAM's: above)
-
+// Every request answered with zeros, but the version of the driver's interface, asked by amLib
+// of each one: the game's driverVersion in the low word (K.O. Drive's amSramInit +0x7bb2f3 wants
+// 1; the SRAM's: above)
 static BOOL zero_ioctl(DWORD code, const void *in, DWORD inSize, void *out, DWORD outSize, DWORD *returned)
 {
     if (code == MX_IOCTL_GET_ABI_VERSION && outSize >= 2)
@@ -265,18 +268,6 @@ static unsigned char pca9535_input(int port); // with the inputs, below
 // byte 0x0C is the board's region (1 Japan, 2, 4 export, 8 China), its 16 bytes at 0x0F the board's
 // serial. Sonic & Sega All-Stars Racing starts its credits (amCredit, +0x414ed0) only with a region
 // among those (+0x414950), so a blank or broken one is written with the keychip's export region.
-static unsigned crc32(const unsigned char *p, int n)
-{
-    unsigned c = 0xFFFFFFFF;
-    for (int i = 0; i < n; i++)
-    {
-        c ^= p[i];
-        for (int k = 0; k < 8; k++)
-            c = c & 1 ? c >> 1 ^ 0xEDB88320 : c >> 1;
-    }
-    return ~c;
-}
-
 #define RECORD 0x20
 
 static int record_read(HANDLE file, unsigned char *r, DWORD at)
@@ -285,12 +276,12 @@ static int record_read(HANDLE file, unsigned char *r, DWORD at)
     memset(&ov, 0, sizeof ov);
     ov.Offset = at;
     DWORD done = 0;
-    return ReadFile(file, r, RECORD, &done, &ov) && done == RECORD && *(const unsigned *)r == crc32(r + 4, RECORD - 4);
+    return ReadFile(file, r, RECORD, &done, &ov) && done == RECORD && *(const unsigned *)r == wl_crc32(r + 4, RECORD - 4);
 }
 
 static void record_write(HANDLE file, unsigned char *r, DWORD at)
 {
-    *(unsigned *)r = crc32(r + 4, RECORD - 4);
+    *(unsigned *)r = wl_crc32(r + 4, RECORD - 4);
     for (DWORD copy = at; copy <= at + 0x200; copy += 0x200)
     {
         OVERLAPPED ov;
@@ -600,14 +591,14 @@ enum
 
 static WlInput g_lgsInputs[LGS_COUNT] = {
     COMMON_INPUTS,
-    {"Course1", "Course1", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Course2", "Course2", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Course3", "Course3", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Course4", "Course4", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Course1", "View1", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Course2", "View2", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Course3", "View3", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Course4", "View4", WL_INPUT_SWITCH, 0, 1, 0},
     {"ViewChange", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
     {"Wiper", "Wiper", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Horn", "Horn", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Firework", "Firework", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Horn", "Overtake", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Firework", "Action", WL_INPUT_SWITCH, 0, 1, 0},
     {"LeverUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"LeverDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
 };
@@ -668,7 +659,7 @@ enum
 
 static WlInput g_ssrInputs[SSR_COUNT] = {
     COMMON_INPUTS,
-    {"Item", "Item", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Item", "Action", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static const int g_ssrSwitches[][2] = {{IN_START, 15}, {IN_SERVICE, 14}, {SSR_ITEM, 8}};
@@ -748,7 +739,7 @@ static unsigned short src_shifter(void)
 //   10-17     the torque chopped: off half the time and a quarter stronger the other half, its half
 //             period 2^(n+1) of the board's milliseconds; 10 stops it
 //   00        no force
-//   the others: the board's own requests (the cabinets' logs: AD, BD, EF, F5 in the attract), no
+//   the others: the board's own requests (a cabinet's logs: AD, BD, EF, F5 in the attract), no
 //   change
 // A power of 32 is the wheel's full force; DRIVE_DIP (the board's switches 1-3, 0..7) adds to every
 // power; a torque pushing the wheel away from the centre also gets the power the board's start-up
@@ -846,11 +837,25 @@ static DWORD WINAPI src_board_thread(LPVOID)
     }
 }
 
+// The build whose addresses this module knows (d1a.exe, CRC-32 FC87F309): another one's motor
+// command and amLib levels are elsewhere, its memory there left alone
+#define SRC_KNOWN_CRC 0xFC87F309
+
+static int src_known_build(const char *what)
+{
+    if (wl_game_exe_crc32() == SRC_KNOWN_CRC)
+        return 1;
+    wl_log("ringedge: d1a.exe CRC-32 %08lX, not the build windowsloader knows (%08X): %s left out", wl_game_exe_crc32(), SRC_KNOWN_CRC, what);
+    return 0;
+}
+
 static void src_drive_board(int steering)
 {
     static volatile LONG started;
     InterlockedExchange(&g_srcSteering, steering);
     if (InterlockedExchange(&started, 1))
+        return;
+    if (!src_known_build("its drive board (the motor's command read in its memory)"))
         return;
     wl_log("driveboard: Sega Rally's board (EPR-17891) played from the game's command at 0x%X", SRC_DRIVE_COMMAND);
     wl_outputs_declare_drive();
@@ -943,6 +948,7 @@ static const struct
     {"keychip.appboot.region", "4", ""}, // export
     {"keychip.appboot.modeltype", "2", ""},
     {"keychip.appboot.systemflag", "0", ""},
+    {"keychip.appboot.dvdflag", "00", ""}, // Initial D 8 asks it; windowsarcadeloader's pcp.rs answers 00
     {"keychip.appboot.networkaddr", "192.168.1.0", ""},
     {"keychip.billing.keyid", "A72E-01A12345678", ""},
     // BillingTdRestoreNb accepts *pResult 2 or 3 as success (0/1 keep it busy or fail).
@@ -1003,6 +1009,52 @@ static int ds_find(const unsigned char *table, DWORD tableSize, const unsigned c
     return 0;
 }
 
+static unsigned char *image_find(unsigned char *from, unsigned char *end, const void *pattern, size_t length);
+static int g_toolmode; // the keychip's toolmode (use_toolmode): no table
+
+// Out of the table, as windowsarcadeloader's pcp.rs answers them (aderumier, GPL v3, rewritten):
+// - amDongle's fixed challenge, the same in every game, in the executable with the MACs of its 4
+//   pages 12 bytes after it. The game checks it as well: answered with made-up bytes, Initial D 8
+//   stopped on "Error 0949 Keychip Not Found" now and then, at its start;
+// - the records amDongle keeps in the game's memory (the challenge, then its 4 MACs as they are),
+//   the last one found in the image.
+// 1 and the answer when found
+static const unsigned char g_dsFixed[7] = {0x2C, 0xFE, 0xCB, 0xC7, 0x1C, 0xF1, 0xE4};
+
+static int ds_in_image(const unsigned char *c, int page, char *answer, size_t size)
+{
+    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    unsigned char *end = base + nt->OptionalHeader.SizeOfImage;
+    static unsigned char *fixed;
+    static int looked;
+    if (!looked)
+    {
+        looked = 1;
+        fixed = image_find(base, end, g_dsFixed, sizeof g_dsFixed);
+        if (fixed)
+            wl_log("keychip: amDongle's fixed challenge at +0x%x, its MACs after it", (unsigned)(fixed - base));
+    }
+    const unsigned char *mac = NULL;
+    if (fixed && !memcmp(c, g_dsFixed, sizeof g_dsFixed) && fixed + 12 + 80 <= end)
+        mac = fixed + 12 + page * 20;
+    else
+    {
+        unsigned char *last = NULL;
+        for (unsigned char *p = base; (p = image_find(p, end, c, 7)) != NULL; p++)
+            if (p + 7 + 80 <= end)
+                last = p;
+        if (last)
+            mac = last + 7 + page * 20;
+    }
+    if (!mac)
+        return 0;
+    size_t n = 0;
+    for (int k = 0; k < 20 && n + 3 < size; k++)
+        n += snprintf(answer + n, size - n, "%02X", mac[k]);
+    return 1;
+}
+
 static int ds_compute(const char *challenge, int page, char *answer, size_t size)
 {
     unsigned char c[7];
@@ -1039,6 +1091,12 @@ static int ds_compute(const char *challenge, int page, char *answer, size_t size
     if (ds_find(g_imageTable, TABLE_SIZE, c, page, answer, size))
     {
         wl_log("keychip: challenge %s from the game's own copy of the table", challenge);
+        return 1;
+    }
+    // In the toolmode (no table), the zeros the games running so want (made_up_answer)
+    if (!g_toolmode && ds_in_image(c, page, answer, size))
+    {
+        wl_log("keychip: challenge %s answered from the game's image", challenge);
         return 1;
     }
     return 0;
@@ -1083,10 +1141,30 @@ static int ssd_proof(const char *challenge, char *answer, size_t size)
         wl_log("keychip: proof %s from the game's own copy of the table", challenge);
         return 1;
     }
+    // Out of the table: amDongle's SSD records kept in the game's memory (the challenge, then its
+    // answer as it is: windowsarcadeloader's pcp.rs), the last one found in the image. Initial D 8
+    // checked those: answered with made-up bytes, it stopped on error 0949
+    if (!g_toolmode)
+    {
+        unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+        IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+        unsigned char *end = base + nt->OptionalHeader.SizeOfImage, *last = NULL;
+        for (unsigned char *p = base; (p = image_find(p, end, c, 16)) != NULL; p++)
+            if (p + 32 <= end)
+                last = p;
+        if (last)
+        {
+            size_t n = 0;
+            for (int k = 0; k < 16 && n + 3 < size; k++)
+                n += snprintf(answer + n, size - n, "%02X", last[16 + k]);
+            wl_log("keychip: proof %s answered from the game's image", challenge);
+            return 1;
+        }
+    }
     return 0;
 }
 
-static int g_toolmode; // the keychip's toolmode (use_toolmode): no table
+// g_toolmode (above, ds_compute's): the keychip's toolmode (use_toolmode), no table
 
 // An answer to a challenge the table has not: bytes made from it, never all zero (Initial D 8 said
 // "Keychip Not Found", error 0949, once after a random challenge answered with zeros). In the
@@ -1181,13 +1259,25 @@ static int pcp_answer(const char *request, char *response, size_t size)
     if (!strcmp(command, "mxmaster.foreground.next") && value[0] >= '0' && value[0] <= '9' &&
         (!strcmp(g_game->name, "initiald8") || !strcmp(g_game->name, "initiald7") || !strcmp(g_game->name, "initiald6")))
         relaunch_after_exit(atoi(value));
+    // The program the cabinet runs next, the game then ending itself: Initial D 7 sends
+    // "mxmaster.foreground.next=3" both when Test is held in the game and at its test mode's EXIT,
+    // then ExitProcess. The cabinet's gametest.bat runs the same program with -t: when the game has
+    // no test program of its own, it ends with WL_EXIT_TEST_MODE (from the game) or
+    // WL_EXIT_GAME_MODE (from its test mode, -t) and the launcher starts it again with or without
+    // -t. It closed before, its test menu out of reach (free play, the card stocker's cleaning)
+    else if (!strcmp(command, "mxmaster.foreground.next") && value[0] >= '0' && value[0] <= '9' && !g_game->testMode)
+    {
+        int inTest = wcsstr(GetCommandLineW(), L" -t") != NULL;
+        wl_system_exit_code(inTest ? WL_EXIT_GAME_MODE : WL_EXIT_TEST_MODE);
+        wl_log("pcp: the cabinet's next program (%s): %s when this one ends", value, inTest ? "the game, started again without -t" : "the test mode, started again with -t");
+    }
     if (!strcmp(command, "keychip.ds.compute"))
     {
         char answer[64], page[8];
         wl_pcp_value(request, "page", page, sizeof page);
         if (!ds_compute(value, atoi(page), answer, sizeof answer))
         {
-            wl_log("keychip: challenge %s neither in %S nor in the game's copy: the game may stop on error 0949", value, g_game->table);
+            wl_log("keychip: challenge %s neither in %S nor in the game's copy or image: made-up bytes, the game may stop on error 0949", value, g_game->table);
             made_up_answer(value, 20, answer, sizeof answer);
         }
         snprintf(response, size, "%s=%s", command, answer);
@@ -1198,7 +1288,7 @@ static int pcp_answer(const char *request, char *response, size_t size)
         char answer[64];
         if (!ssd_proof(value, answer, sizeof answer))
         {
-            wl_log("keychip: proof %s neither in %S nor in the game's copy: the game may stop on error 0949", value, g_game->table);
+            wl_log("keychip: proof %s neither in %S nor in the game's copy or image: made-up bytes, the game may stop on error 0949", value, g_game->table);
             made_up_answer(value, 16, answer, sizeof answer);
         }
         snprintf(response, size, "%s=%s", command, answer);
@@ -2490,7 +2580,7 @@ static void ssr_settings(void)
 // TOTAL NODES LINK's count; SUB on PC k, CAR NUMBER k (as its menu shows it)
 
 // Its amLib's own messages (amSramInit, amEepromInit, amBackupInit: why its test menu's settings
-// were not kept, 31/10), printed only at its modules' debug levels (0 in its build): made 1, its
+// were not kept), printed only at its modules' debug levels (0 in its build): made 1, its
 // printing (+0x27c2e0: function, line, format, ...) logged
 static void __cdecl src_amlib_print(const char *function, int line, const char *format, ...)
 {
@@ -2517,7 +2607,7 @@ static void src_amlib_messages(void)
 {
     static const unsigned char printWas[8] = {0x8B, 0x4C, 0x24, 0x0C, 0x8B, 0x54, 0x24, 0x08};
     void *print = (void *)0x67C2E0, *unused = NULL;
-    if (memcmp(print, printWas, sizeof printWas))
+    if (!src_known_build("its amLib's messages") || memcmp(print, printWas, sizeof printWas))
         return;
     wl_hook_code(print, (void *)src_amlib_print, &unused, "its amLib's messages (+0x27c2e0)");
     // Each of its modules' debug level (every use: "1 or more, print"): amDipsw, amEeprom, amSram,
@@ -2703,6 +2793,9 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
     if (!strcmp(g_game->name, "ssasr"))
     {
         wl_game_use_options("ssasr");
+        // Settings.ini's SCREEN_WIDTH x SCREEN_HEIGHT (1280x720) at SCREEN_REFRESH looked for among
+        // Direct3D 9's X8R8G8B8 modes (+0x2ec4): "Invalid Game Resolution" without it (vscreen.h)
+        wl_vscreen_minimum(1280, 720);
         wl_game_on_settings(ssr_settings);
     }
     else if (!strcmp(g_game->name, "src"))

@@ -165,8 +165,7 @@ static void filter_track(const char *path, DWORD access, HANDLE h)
 {
     if (!g_filter || h == INVALID_HANDLE_VALUE || !(access & (GENERIC_READ | GENERIC_ALL | FILE_READ_DATA)))
         return;
-    const char *slash = strrchr(path, '\\'), *other = strrchr(path, '/');
-    const char *name = other > slash ? other + 1 : slash ? slash + 1 : path;
+    const char *name = wl_path_name(path);
     wchar_t wname[MAX_PATH];
     if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, MAX_PATH) || !wild(wname, g_filterName, g_filterName + wcslen(g_filterName)))
         return;
@@ -234,7 +233,8 @@ static void add_redirect(const char *from, const char *to, int prefix)
     g_redirs[g_redirCount].prefix = prefix;
     MultiByteToWideChar(CP_ACP, 0, g_redirs[g_redirCount].to, -1, g_redirs[g_redirCount].toW, MAX_PATH);
     wchar_t *keep = g_redirs[g_redirCount].keep;
-    if (!GetFullPathNameW(g_redirs[g_redirCount].toW, MAX_PATH, keep, NULL))
+    DWORD kn = GetFullPathNameW(g_redirs[g_redirCount].toW, MAX_PATH, keep, NULL);
+    if (!kn || kn >= MAX_PATH) // past the buffer: the size it needs, nothing written
         keep[0] = 0;
     size_t k = wcslen(keep);
     while (k > 3 && keep[k - 1] == L'\\')
@@ -260,8 +260,8 @@ static int under(const wchar_t *path, const wchar_t *folder, size_t len)
     return i == len && (!path[i] || path[i] == L'\\' || path[i] == L'/');
 }
 
-// windowsloader's own folders on a redirected drive (a user's E:\windowsloader beside the game's
-// E:\windowsloader\games\D1GP, 15/11/2026: its controls.ini looked for in the game's folder, not
+// windowsloader's own folders on a redirected drive (E:\windowsloader beside the game's
+// E:\windowsloader\games\D1GP: its controls.ini looked for in the game's folder, not
 // found nor made, no control bound): the one of its DLL, the one of its settings file, the write
 // folder, left in their places; a drive's root cannot be (the game's drive would not be redirected)
 static wchar_t g_ownDir[MAX_PATH];
@@ -394,14 +394,15 @@ const wchar_t *wl_files_redirectedW(const wchar_t *path, wchar_t *buf, size_t si
 // WRITE_DIR\<game>\appdata, the temporary folder in temp, ProgramData in programdata, Windows' in
 // windows, so a disk under a write filter (UWF) but for the write folder keeps all the game writes.
 // The write folder itself and devices are left alone. A file removed that is only in its first
-// place stays there (as in linuxloader). Applied after the redirections above, on the full path:
+// place stays there (as in linuxloader), missing to the game for the rest of its run (gone_add).
+// Applied after the redirections above, on the full path:
 // it takes a game writing above its program's folder (Crazy Ride's Saved) or on a drive redirected
 // into it (D:, E:, F:...) as well. Without a write folder, nothing changes.
 // A write folder that cannot be used (the launcher's WL_ENV_WRITE_DENIED, or WRITE_DIR\<game> not
 // made or a file not written there) is still the one written to: nothing goes anywhere else, the
-// game's files are read in their places, its writes fail there (the owner's rule for all his
-// emulators, 31/10/2026: "les écritures sont perdues et on n'écrit pas dans les dossiers protégés
-// quoi qu'il se passe"). windowsloader's own writes too (its settings, the game's NVRAM): any write
+// game's files are read in their places, its writes fail there: the writes are lost, and nothing is
+// ever written in the protected folders, the same rule as the other emulators (Flycast,
+// Supermodel). windowsloader's own writes too (its settings, the game's NVRAM): any write
 // on a disk outside the write folder is refused, but the agent's pictures. Some files a game cannot
 // start without (Wangan Midnight's bookkeeping, F:\BK_*.bin: "bookkeep: file broken", the game
 // stopped) are named by a filter on their names ([Paths] TEMP_WRITES and the game's module,
@@ -441,7 +442,10 @@ static int g_ruleCount;
 static void add_rule(const wchar_t *path, const wchar_t *sub)
 {
     wchar_t full[MAX_PATH];
-    if (!path || !path[0] || g_ruleCount >= (int)(sizeof g_rules / sizeof g_rules[0]) || !GetFullPathNameW(path, MAX_PATH, full, NULL))
+    if (!path || !path[0] || g_ruleCount >= (int)(sizeof g_rules / sizeof g_rules[0]))
+        return;
+    DWORD n0 = GetFullPathNameW(path, MAX_PATH, full, NULL);
+    if (!n0 || n0 >= MAX_PATH)
         return;
     size_t n = wcslen(full);
     while (n > 3 && full[n - 1] == L'\\')
@@ -476,10 +480,13 @@ void wl_files_temp_writes(const char *names)
 {
     if (!names || !names[0])
         return;
-    size_t n = wcslen(g_tempNames);
-    if (n && n + 1 < sizeof g_tempNames / sizeof g_tempNames[0])
+    const size_t cap = sizeof g_tempNames / sizeof g_tempNames[0];
+    size_t was = wcslen(g_tempNames), n = was;
+    if (n && n + 1 < cap)
         g_tempNames[n++] = L';';
-    MultiByteToWideChar(CP_UTF8, 0, names, -1, g_tempNames + n, (int)(sizeof g_tempNames / sizeof g_tempNames[0] - n));
+    // names that do not fit (or not UTF-8): none of them added, the list kept as it was
+    if (n + 1 >= cap || !MultiByteToWideChar(CP_UTF8, 0, names, -1, g_tempNames + n, (int)(cap - n)))
+        g_tempNames[was] = 0;
 }
 
 // A name and a wildcard (* and ?), without case
@@ -566,6 +573,49 @@ static DWORD probe(const wchar_t *folder)
     return err;
 }
 
+static int make_dirs(const wchar_t *dir);
+
+// The seed folder's files (linuxloader's seedFolder, the same author): from's tree copied into to,
+// each file absent there copied, one already there never replaced. relative: from's place under
+// <seed>\<game>, for the log. The count copied
+static int seed_folder(const wchar_t *from, const wchar_t *to, const wchar_t *relative)
+{
+    wchar_t pattern[MAX_PATH];
+    swprintf(pattern, MAX_PATH, L"%s\\*", from);
+    WIN32_FIND_DATAW e;
+    HANDLE h = FindFirstFileW(pattern, &e);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    int copied = 0;
+    char u[MAX_PATH * 2];
+    do
+    {
+        if (!wcscmp(e.cFileName, L".") || !wcscmp(e.cFileName, L".."))
+            continue;
+        wchar_t source[MAX_PATH], target[MAX_PATH], name[MAX_PATH];
+        swprintf(source, MAX_PATH, L"%s\\%s", from, e.cFileName);
+        swprintf(target, MAX_PATH, L"%s\\%s", to, e.cFileName);
+        swprintf(name, MAX_PATH, relative[0] ? L"%s\\%s" : L"%s%s", relative, e.cFileName);
+        if (e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        {
+            CreateDirectoryW(target, NULL);
+            copied += seed_folder(source, target, name);
+        }
+        else if (GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES)
+        {
+            if (CopyFileW(source, target, TRUE))
+            {
+                copied++;
+                wl_log("files: %s seeded from the seed folder", wl_u8(name, u, sizeof u));
+            }
+            else
+                wl_log("files: %s could not be seeded from the seed folder (error %lu)", wl_u8(name, u, sizeof u), GetLastError());
+        }
+    } while (FindNextFileW(h, &e));
+    FindClose(h);
+    return copied;
+}
+
 void wl_files_write_dir(void)
 {
     wchar_t root[MAX_PATH];
@@ -577,10 +627,11 @@ void wl_files_write_dir(void)
     snprintf(name, sizeof name, "%s", wl_game_write_name());
     if (!strcmp(name, "unknown"))
     {
-        wchar_t exe[MAX_PATH];
-        GetModuleFileNameW(NULL, exe, MAX_PATH);
+        wchar_t exe[MAX_PATH] = L"";
+        DWORD len = GetModuleFileNameW(NULL, exe, MAX_PATH);
         const wchar_t *base = wcsrchr(exe, L'\\');
-        WideCharToMultiByte(CP_ACP, 0, base ? base + 1 : exe, -1, name, sizeof name, NULL, NULL);
+        if (!len || len >= MAX_PATH || !WideCharToMultiByte(CP_ACP, 0, base ? base + 1 : exe, -1, name, sizeof name, NULL, NULL))
+            snprintf(name, sizeof name, "unknown"); // its name not read, or too long: "unknown" kept
         char *dot = strrchr(name, '.');
         if (dot)
             *dot = 0;
@@ -603,12 +654,12 @@ void wl_files_write_dir(void)
     }
     else
     {
-        wl_busy_enter();
-        int made = SHCreateDirectoryExW(NULL, g_writeGame, NULL);
-        DWORD a = GetFileAttributesW(g_writeGame);
-        wl_busy_leave();
-        int there = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-        DWORD err = !there ? (made ? (DWORD)made : ERROR_PATH_NOT_FOUND) : probe(g_writeGame);
+        // made folder by folder (CreateDirectory), not by the shell: this runs as windowsloader's
+        // DLL loads, under Windows' loader lock, where SHCreateDirectoryEx (shell32's) stood still
+        // in a new write folder (Crazy Speed: "the DLL did not load within 60 s")
+        int there = make_dirs(g_writeGame);
+        DWORD made = there ? 0 : GetLastError();
+        DWORD err = !there ? (made ? made : ERROR_PATH_NOT_FOUND) : probe(g_writeGame);
         if (err)
         {
             g_writeDenied = 1;
@@ -617,6 +668,26 @@ void wl_files_write_dir(void)
                    "read in their usual places and not written",
                    wl_u8(g_writeGame, u, sizeof u), there ? "a file cannot be written in it" : "it cannot be made", err);
         }
+    }
+    // The seed folder (the launcher's --seed-dir or [Paths] SEED_DIR, set only with a usable write
+    // folder): <seed>\<game> copied into WRITE_DIR\<game> before the game reads or lists anything, a
+    // file already there never replaced (a cloned cabinet's first start: its free play, calibration,
+    // link ID). Nothing with a write folder that cannot be written (the writes are lost)
+    wchar_t seed[MAX_PATH];
+    if (!g_writeDenied && GetEnvironmentVariableW(WL_ENV_SEED_DIR, seed, MAX_PATH) && seed[0])
+    {
+        wchar_t seedGame[MAX_PATH];
+        swprintf(seedGame, MAX_PATH, L"%s\\%S", seed, name);
+        DWORD a = GetFileAttributesW(seedGame);
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            wl_busy_enter(); // windowsloader's own copies, not the game's
+            int n = seed_folder(seedGame, g_writeGame, L"");
+            wl_busy_leave();
+            wl_log("files: seed folder: %d file(s) of %s seeded", n, wl_u8(seedGame, u, sizeof u));
+        }
+        else
+            wl_log("files: seed folder: no %s, nothing to seed", wl_u8(seedGame, u, sizeof u));
     }
     // The system's folders in folders of their own: AppData (the caches of Windows, of the graphics
     // driver, of the libraries, some games' saves) in appdata (Roaming, Local, LocalLow), the
@@ -653,7 +724,8 @@ static int overlay_path(const wchar_t *path, wchar_t *full, wchar_t *over)
 {
     if (!g_writeGame[0] || !path || !path[0] || (path[0] == L'\\' && path[1] == L'\\' && (path[2] == L'.' || path[2] == L'?')))
         return 0;
-    if (!GetFullPathNameW(path, WL_PATH, full, NULL) || (full[0] == L'\\' && full[1] == L'\\' && (full[2] == L'.' || full[2] == L'?')))
+    DWORD fn = GetFullPathNameW(path, WL_PATH, full, NULL);
+    if (!fn || fn >= WL_PATH || (full[0] == L'\\' && full[1] == L'\\' && (full[2] == L'.' || full[2] == L'?')))
         return 0; // a device too ("NUL", "COM1": \\.\NUL)
     int rule = -1;
     size_t longest = 0;
@@ -752,13 +824,104 @@ static int make_parents(const wchar_t *path)
     return is_dir(attributes(dir)) || make_dirs(dir);
 }
 
-// For reading: the write folder's file when it is there, else path
+// A file created in a redirected folder (a Taito Type X's D:\bk_info in the game's folder) without a
+// write folder: the folders it lacks made first, as the cabinet's drive has them. D1GP never makes
+// its bk_info nor its card_backup: its bookkeeping's files failed (error 3);
+// with a write folder they are made there (ov_create)
+static void redirected_parents(const wchar_t *path, DWORD disp)
+{
+    if (g_writeGame[0] || (disp != CREATE_NEW && disp != CREATE_ALWAYS && disp != OPEN_ALWAYS))
+        return;
+    wchar_t dir[WL_PATH];
+    wcscpy_s(dir, WL_PATH, path);
+    wchar_t *slash = wcsrchr(dir, L'\\');
+    if (!slash)
+        return;
+    *slash = 0;
+    if (is_dir(attributes(dir)))
+        return;
+    int made = make_dirs(dir);
+    char u[WL_PATH * 3];
+    static volatile LONG logged;
+    if (InterlockedIncrement(&logged) <= 8)
+        wl_log("files: %s %s (a redirected folder the game writes in)", wl_u8(dir, u, sizeof u), made ? "made" : "could not be made");
+}
+
+static void redirected_parentsA(const char *path, DWORD disp)
+{
+    wchar_t w[WL_PATH];
+    if (MultiByteToWideChar(CP_ACP, 0, path, -1, w, WL_PATH))
+        redirected_parents(w, disp);
+}
+
+// Files removed with a write folder whose first place (the game's folder) still has them: that one
+// is never removed, so its full path (overlay_path's) is kept here, for this run only (nothing
+// saved). From then on only the write folder's copy counts: the file is missing to the game's
+// reads, lookups, listings and opens until it is made there anew, and a copy made there and removed
+// again does not bring the first place's back. Folders removed are not kept
+static wchar_t *g_gone[256];
+static volatile LONG g_goneCount;
+static SRWLOCK g_goneLock = SRWLOCK_INIT;
+
+static int gone_has(const wchar_t *full)
+{
+    if (!g_goneCount)
+        return 0;
+    int has = 0;
+    AcquireSRWLockShared(&g_goneLock);
+    for (LONG i = 0; i < g_goneCount && !has; i++)
+        has = !_wcsicmp(g_gone[i], full);
+    ReleaseSRWLockShared(&g_goneLock);
+    return has;
+}
+
+// A file removed right in folder (a full path, without '\' at its end)
+static int gone_in(const wchar_t *folder)
+{
+    if (!g_goneCount)
+        return 0;
+    size_t n = wcslen(folder);
+    int has = 0;
+    AcquireSRWLockShared(&g_goneLock);
+    for (LONG i = 0; i < g_goneCount && !has; i++)
+        has = !_wcsnicmp(g_gone[i], folder, n) && g_gone[i][n] == L'\\' && !wcschr(g_gone[i] + n + 1, L'\\');
+    ReleaseSRWLockShared(&g_goneLock);
+    return has;
+}
+
+static void gone_add(const wchar_t *full)
+{
+    if (gone_has(full))
+        return;
+    wchar_t *copy = _wcsdup(full);
+    int kept = 0;
+    AcquireSRWLockExclusive(&g_goneLock);
+    if (copy && g_goneCount < (LONG)(sizeof g_gone / sizeof g_gone[0]))
+    {
+        g_gone[g_goneCount] = copy;
+        g_goneCount++;
+        kept = 1;
+    }
+    ReleaseSRWLockExclusive(&g_goneLock);
+    if (!kept)
+        free(copy);
+    static volatile LONG logged;
+    if (InterlockedIncrement(&logged) <= 50)
+    {
+        char u[WL_PATH * 2];
+        wl_log("files: %s removed or moved away: left in the game's folder, %s", wl_u8(full, u, sizeof u),
+               kept ? "missing to the game from now on" : "no room to remember it, still seen by the game");
+    }
+}
+
+// For reading: the write folder's file when it is there, else path; a file removed (gone_add): the
+// write folder's path, where it is missing
 static const wchar_t *ov_read(const wchar_t *path, wchar_t *buf)
 {
     wchar_t full[WL_PATH];
     if (!overlay_path(path, full, buf))
         return path;
-    return attributes(buf) != INVALID_FILE_ATTRIBUTES ? buf : path;
+    return attributes(buf) != INVALID_FILE_ATTRIBUTES || gone_has(full) ? buf : path;
 }
 
 const wchar_t *wl_files_read_path(const wchar_t *path, wchar_t *buf, size_t size)
@@ -794,11 +957,15 @@ static const wchar_t *ov_write(const wchar_t *path, int keep, wchar_t *buf)
     }
     if (keep && attributes(buf) == INVALID_FILE_ATTRIBUTES)
     {
-        DWORD a = attributes(full);
-        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY))
+        DWORD a = attributes(full); // a file removed (gone_add) not copied: it is made anew, or missing
+        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY) && !gone_has(full))
         {
             wl_busy_enter();
             BOOL ok = CopyFileW(full, buf, TRUE);
+            // the copy is to be written: a read-only file's attribute not kept (The Fast and the
+            // Furious's envmap.stats, read-only in the known copies: its writes refused, error 5)
+            if (ok && (a & FILE_ATTRIBUTE_READONLY))
+                SetFileAttributesW(buf, a & ~FILE_ATTRIBUTE_READONLY);
             wl_busy_leave();
             static volatile LONG logged;
             if (InterlockedIncrement(&logged) <= 50)
@@ -806,6 +973,16 @@ static const wchar_t *ov_write(const wchar_t *path, int keep, wchar_t *buf)
                 char u[WL_PATH * 2];
                 wl_log("files: %s copied to the write folder to be modified%s", wl_u8(full, u, sizeof u), ok ? "" : " (failed)");
             }
+        }
+    }
+    else if (keep)
+    {
+        DWORD a = attributes(buf); // a copy made read-only before (an older windowsloader)
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_READONLY) && !(a & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            wl_busy_enter();
+            SetFileAttributesW(buf, a & ~FILE_ATTRIBUTE_READONLY);
+            wl_busy_leave();
         }
     }
     return buf;
@@ -834,13 +1011,17 @@ static const wchar_t *ov_create(const wchar_t *path, DWORD *access, DWORD *disp,
     if (!overlay_path(path, full, buf))
         return path;
     DWORD there = attributes(buf), first = attributes(full);
+    // A file removed (gone_add): its first place's taken as missing, only the write folder's counts
+    int gone = first != INVALID_FILE_ATTRIBUTES && !is_dir(first) && gone_has(full);
+    if (gone)
+        first = INVALID_FILE_ATTRIBUTES;
     if (is_dir(there) || is_dir(first))
         return there != INVALID_FILE_ATTRIBUTES ? buf : path;
     const DWORD writing = GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | DELETE;
     int writes = (*access & writing) || *disp == CREATE_NEW || *disp == CREATE_ALWAYS || *disp == TRUNCATE_EXISTING ||
                  (*disp == OPEN_ALWAYS && there == INVALID_FILE_ATTRIBUTES && first == INVALID_FILE_ATTRIBUTES);
     if (!writes)
-        return there != INVALID_FILE_ATTRIBUTES ? buf : path;
+        return there != INVALID_FILE_ATTRIBUTES || gone ? buf : path;
     if (g_writeDenied && !(g_tempGame[0] && inside(buf, g_tempGame)) && first != INVALID_FILE_ATTRIBUTES &&
         (*disp == OPEN_EXISTING || *disp == OPEN_ALWAYS))
     {
@@ -915,8 +1096,19 @@ static int refused(const wchar_t *path, const char *what)
         if (!GetWindowsDirectoryW(full, WL_PATH) || wcscat_s(full, WL_PATH, L"\\win.ini"))
             return 0;
     }
-    else if (!path[0] || !GetFullPathNameW(path, WL_PATH, full, NULL))
+    else if (!path[0])
         return 0;
+    else
+    {
+        DWORD n = GetFullPathNameW(path, WL_PATH, full, NULL);
+        if (!n)
+            return 0;
+        if (n >= WL_PATH) // too long to tell where it is: not in the write folder, refused
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return 1;
+        }
+    }
     const wchar_t *disk = full;
     if (!wcsncmp(full, L"\\\\?\\UNC\\", 8) && swprintf(unc, WL_PATH, L"\\\\%s", full + 8) > 0)
         disk = unc;
@@ -1017,16 +1209,20 @@ static void find_add(WIN32_FIND_DATAW **items, int *count, int *size, const WIN3
     (*items)[(*count)++] = *d;
 }
 
-static void find_list(const wchar_t *pattern, WIN32_FIND_DATAW **items, int *count, int *size)
+// gone: the pattern's folder (its full path) when files removed there (gone_in) are to be left out
+static void find_list(const wchar_t *pattern, WIN32_FIND_DATAW **items, int *count, int *size, const wchar_t *gone)
 {
     WIN32_FIND_DATAW d;
+    wchar_t p[WL_PATH];
     wl_busy_enter();
     HANDLE h = FindFirstFileW(pattern, &d);
     if (h != INVALID_HANDLE_VALUE)
     {
         do
-            find_add(items, count, size, &d);
-        while (FindNextFileW(h, &d));
+        {
+            if (!gone || swprintf(p, WL_PATH, L"%s\\%s", gone, d.cFileName) < 0 || !gone_has(p))
+                find_add(items, count, size, &d);
+        } while (FindNextFileW(h, &d));
         FindClose(h);
     }
     wl_busy_leave();
@@ -1036,19 +1232,26 @@ static void find_list(const wchar_t *pattern, WIN32_FIND_DATAW **items, int *cou
 // the merged listing's handle (INVALID_HANDLE_VALUE, ERROR_FILE_NOT_FOUND, when both are empty)
 static HANDLE merged_find(const wchar_t *pattern, WIN32_FIND_DATAW *first)
 {
-    wchar_t full[WL_PATH], over[WL_PATH], dir[WL_PATH];
+    wchar_t full[WL_PATH], over[WL_PATH], dir[WL_PATH], firstDir[WL_PATH];
     if (!overlay_path(pattern, full, over))
         return NULL;
     wcscpy_s(dir, WL_PATH, over);
     wchar_t *slash = wcsrchr(dir, L'\\');
     if (slash)
         *slash = 0;
-    if (!is_dir(attributes(dir)))
+    wcscpy_s(firstDir, WL_PATH, full);
+    slash = wcsrchr(firstDir, L'\\');
+    if (slash)
+        *slash = 0;
+    // a file removed there (gone_add) left out of the first place's listing, even with nothing in
+    // the write folder
+    int gone = slash && gone_in(firstDir);
+    if (!gone && !is_dir(attributes(dir)))
         return NULL;
     WIN32_FIND_DATAW *items = NULL;
     int count = 0, size = 0;
-    find_list(over, &items, &count, &size);
-    find_list(full, &items, &count, &size);
+    find_list(over, &items, &count, &size, NULL);
+    find_list(full, &items, &count, &size, gone ? firstDir : NULL);
     if (!count)
     {
         free(items);
@@ -1196,6 +1399,15 @@ static HANDLE open_real_port(const char *path, const char *real, DWORD access, D
     return h;
 }
 
+// A file the game only reads, opened for itself alone (share 0: Drift's and SuperCars' movies,
+// shared\movies\avi\*.rta): shared for reading, so that two cabinets of a link on one PC (the same
+// game's folder) both open it (error 32 and a crash before); it is not written anyway
+static DWORD read_share(DWORD access, DWORD share, DWORD disp)
+{
+    const DWORD writes = GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE | WRITE_DAC | WRITE_OWNER;
+    return !share && disp == OPEN_EXISTING && (access & (GENERIC_READ | FILE_READ_DATA)) && !(access & writes) ? FILE_SHARE_READ : share;
+}
+
 static HANDLE WINAPI hCreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl)
 {
     int nested = wl_busy();
@@ -1213,11 +1425,15 @@ static HANDLE WINAPI hCreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECU
     if (!nested)
     {
         name = redir(name, rbuf, sizeof rbuf);
+        if (name == rbuf)
+            redirected_parentsA(name, disp);
         name = ov_createA(name, &access, &disp, obuf, sizeof obuf);
     }
     wchar_t wname[WL_PATH];
     if (g_writeDenied && name && to_wide(name, wname) && create_writes(wname, access, disp) && refused(wname, "CreateFile"))
         return INVALID_HANDLE_VALUE;
+    if (!nested)
+        share = read_share(access, share, disp);
     wl_busy_enter();
     HANDLE h = oCreateFileA(name, access, share, sa, disp, flags, tmpl);
     wl_busy_leave();
@@ -1254,12 +1470,16 @@ static HANDLE WINAPI hCreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSEC
     if (!nested)
     {
         name = redirW(name, rbuf, MAX_PATH * 2);
+        if (name == rbuf)
+            redirected_parents(name, disp);
         if (g_writeGame[0])
             name = ov_create(name, &access, &disp, obuf);
     }
     if (g_writeDenied && name && create_writes(name, access, disp) && refused(name, "CreateFile"))
         return INVALID_HANDLE_VALUE;
     wl_busy_enter();
+    if (!nested)
+        share = read_share(access, share, disp);
     HANDLE h = oCreateFileW(name, access, share, sa, disp, flags, tmpl);
     wl_busy_leave();
     DWORD err = GetLastError();
@@ -1308,8 +1528,52 @@ static HANDLE base_open(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTR
     return h;
 }
 
+// Whether code at addr is the C runtime of Visual Studio 2015 and later, which a game built with
+// it calls for its files (fopen, rename, remove, _findfirst...) and which calls KERNELBASE directly,
+// past kernel32's hooks: its calls are the game's. The modules seen kept (by their base)
+static int crt_caller(const void *addr)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!addr || !VirtualQuery(addr, &mbi, sizeof mbi) || mbi.Type != MEM_IMAGE || !mbi.AllocationBase)
+        return 0;
+    static struct
+    {
+        void *base;
+        int crt;
+    } seen[32];
+    static volatile LONG count;
+    LONG n = count;
+    for (LONG i = 0; i < n && i < 32; i++)
+        if (seen[i].base == mbi.AllocationBase)
+            return seen[i].crt;
+    wchar_t path[MAX_PATH];
+    DWORD len = GetModuleFileNameW((HMODULE)mbi.AllocationBase, path, MAX_PATH);
+    if (!len || len >= MAX_PATH)
+        return 0;
+    const wchar_t *base = wcsrchr(path, L'\\');
+    base = base ? base + 1 : path;
+    static const wchar_t *const crts[] = {L"ucrtbase", L"msvcp140", L"vcruntime140", L"concrt140"};
+    int crt = 0;
+    for (int i = 0; i < (int)(sizeof crts / sizeof crts[0]) && !crt; i++)
+        crt = !_wcsnicmp(base, crts[i], wcslen(crts[i]));
+    LONG slot = InterlockedIncrement(&count) - 1;
+    if (slot < 32)
+    {
+        seen[slot].crt = crt;
+        seen[slot].base = mbi.AllocationBase;
+    }
+    if (crt)
+    {
+        char u[MAX_PATH * 2];
+        wl_log("files: %s's file calls (KERNELBASE's) treated as the game's", wl_u8(path, u, sizeof u));
+    }
+    return crt;
+}
+
 static HANDLE WINAPI hBaseCreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl)
 {
+    if (!wl_busy() && crt_caller(WL_CALLER))
+        return hCreateFileW(name, access, share, sa, disp, flags, tmpl);
     if (wl_busy() || !name || !g_redirCount)
         return oBaseCreateFileW(name, access, share, sa, disp, flags, tmpl);
     wl_busy_enter();
@@ -1332,8 +1596,12 @@ static HANDLE WINAPI hBaseCreateFileA(LPCSTR name, DWORD access, DWORD share, LP
 // What winmm asks before it opens a file (mmioOpen: SearchPath, then the attributes): the same
 // redirected path, so it finds the file the open above then takes
 static DWORD(WINAPI *oBaseGetFileAttributesW)(LPCWSTR);
+static DWORD WINAPI hGetFileAttributesW(LPCWSTR name);
+
 static DWORD WINAPI hBaseGetFileAttributesW(LPCWSTR name)
 {
+    if (!wl_busy() && crt_caller(WL_CALLER))
+        return hGetFileAttributesW(name);
     if (wl_busy() || !name || !g_redirCount)
         return oBaseGetFileAttributesW(name);
     wl_busy_enter();
@@ -1583,7 +1851,9 @@ static HANDLE WINAPI hFindFirstFileW(LPCWSTR pattern, LPWIN32_FIND_DATAW data)
     return h;
 }
 
-// The C runtime's and Unreal Engine's: only redirected, and merged with the write folder
+// FindFirstFileEx: kernel32's (Unreal Engine, an older C runtime), and KERNELBASE's for the C runtime
+// of Visual Studio 2015 and later (hKbFindFirstFileExW). Redirected, then merged with the write
+// folder as FindFirstFile is (its data asked for, no search filter); not logged
 static HANDLE(WINAPI *oFindFirstFileExW)(LPCWSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
 static HANDLE WINAPI hFindFirstFileExW(LPCWSTR pattern, FINDEX_INFO_LEVELS level, LPVOID data, FINDEX_SEARCH_OPS op, LPVOID filter, DWORD flags)
 {
@@ -1924,20 +2194,31 @@ static BOOL WINAPI hWritePrivateProfileStringW(LPCWSTR app, LPCWSTR key, LPCWSTR
 // ------------------------------------------------------------------------------
 
 // A file or a folder removed: the write folder's; one only in its first place stays there, the
-// call told done (as in linuxloader). 0 when the path is not the write folder's business
+// call told done (as in linuxloader). A file's first place, never removed, is missing to the game
+// from then on (gone_add). 0 when the path is not the write folder's business
 static int remove_over(const wchar_t *path, int folder, BOOL *done)
 {
     wchar_t full[WL_PATH], over[WL_PATH];
     if (!g_writeGame[0] || !overlay_path(path, full, over))
         return 0;
+    DWORD first = attributes(full);
+    int file = !folder && first != INVALID_FILE_ATTRIBUTES && !is_dir(first);
+    if (file && gone_has(full))
+        first = INVALID_FILE_ATTRIBUTES; // removed already
     if (attributes(over) != INVALID_FILE_ATTRIBUTES)
     {
         wl_busy_enter();
         *done = folder ? RemoveDirectoryW(over) : DeleteFileW(over);
         wl_busy_leave();
+        if (*done && file)
+            gone_add(full);
     }
-    else if (attributes(full) != INVALID_FILE_ATTRIBUTES)
+    else if (first != INVALID_FILE_ATTRIBUTES)
+    {
         *done = TRUE;
+        if (file)
+            gone_add(full);
+    }
     else
     {
         SetLastError(folder ? ERROR_PATH_NOT_FOUND : ERROR_FILE_NOT_FOUND);
@@ -1948,6 +2229,35 @@ static int remove_over(const wchar_t *path, int folder, BOOL *done)
 
 // A file renamed: from where it is to the write folder; one only in its first place is copied there
 // (Mario Kart DX saves its settings as F:\TestMode\testmode_<n>.bin.tmp, then renames it)
+// A folder and all it holds copied (inside wl_busy_enter): the destination made, not there yet
+static BOOL copy_tree(const wchar_t *from, const wchar_t *to)
+{
+    if (!CreateDirectoryW(to, NULL))
+        return FALSE;
+    wchar_t pattern[WL_PATH];
+    if (swprintf(pattern, WL_PATH, L"%s\\*", from) < 0)
+        return FALSE;
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW(pattern, &fd);
+    if (f == INVALID_HANDLE_VALUE)
+        return TRUE; // empty
+    BOOL ok = TRUE;
+    do
+    {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
+            continue;
+        wchar_t a[WL_PATH], b[WL_PATH];
+        if (swprintf(a, WL_PATH, L"%s\\%s", from, fd.cFileName) < 0 || swprintf(b, WL_PATH, L"%s\\%s", to, fd.cFileName) < 0)
+            ok = FALSE;
+        else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            ok &= copy_tree(a, b);
+        else
+            ok &= CopyFileW(a, b, TRUE);
+    } while (ok && FindNextFileW(f, &fd));
+    FindClose(f);
+    return ok;
+}
+
 static int move_over(const wchar_t *from, const wchar_t *to, DWORD flags, BOOL *done)
 {
     wchar_t full[WL_PATH], over[WL_PATH], toBuf[WL_PATH];
@@ -1957,18 +2267,28 @@ static int move_over(const wchar_t *from, const wchar_t *to, DWORD flags, BOOL *
     const wchar_t *dest = ov_write(to, 0, toBuf);
     if (!fromOver && dest == to)
         return 0;
-    const wchar_t *source = !fromOver ? from : attributes(over) != INVALID_FILE_ATTRIBUTES ? over : full;
+    // A file removed (gone_add): only the write folder's, where it may be missing
+    DWORD first = fromOver ? attributes(full) : INVALID_FILE_ATTRIBUTES;
+    int file = first != INVALID_FILE_ATTRIBUTES && !is_dir(first);
+    int gone = file && gone_has(full);
+    const wchar_t *source = !fromOver ? from : attributes(over) != INVALID_FILE_ATTRIBUTES || gone ? over : full;
     if (refused(dest, "MoveFile") || (source != full && refused(source, "MoveFile")))
     {
         *done = FALSE;
         return 1;
     }
     wl_busy_enter();
-    if (fromOver && source == full && !is_dir(attributes(full)))
-        *done = CopyFileW(source, dest, !(flags & MOVEFILE_REPLACE_EXISTING));
+    // From its first place: copied, never moved out of it (a folder with all it holds)
+    if (fromOver && source == full)
+        *done = is_dir(attributes(full)) ? copy_tree(source, dest) : CopyFileW(source, dest, !(flags & MOVEFILE_REPLACE_EXISTING));
     else
         *done = MoveFileExW(source, dest, flags | MOVEFILE_COPY_ALLOWED);
+    DWORD err = GetLastError();
     wl_busy_leave();
+    // The first place's file, still there: missing to the game, as a file moved away is
+    if (*done && file)
+        gone_add(full);
+    SetLastError(err);
     return 1;
 }
 
@@ -2163,6 +2483,80 @@ static BOOL WINAPI hMakeSureDirectoryPathExists(PCSTR path)
     return oMakeSureDirectoryPathExists(wl_busy() ? path : redir(path, rbuf, sizeof rbuf));
 }
 
+// The same KERNELBASE functions, for the C runtime's calls (crt_caller): the game's answers; anything
+// else (kernel32, through the hooks above; Windows' own DLLs) as it was
+static BOOL(WINAPI *oKbDeleteFileW)(LPCWSTR a);
+static BOOL WINAPI hKbDeleteFileW(LPCWSTR a)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hDeleteFileW(a) : oKbDeleteFileW(a);
+}
+
+static BOOL(WINAPI *oKbMoveFileExW)(LPCWSTR a, LPCWSTR b, DWORD c);
+static BOOL WINAPI hKbMoveFileExW(LPCWSTR a, LPCWSTR b, DWORD c)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hMoveFileExW(a, b, c) : oKbMoveFileExW(a, b, c);
+}
+
+static BOOL(WINAPI *oKbCreateDirectoryW)(LPCWSTR a, LPSECURITY_ATTRIBUTES b);
+static BOOL WINAPI hKbCreateDirectoryW(LPCWSTR a, LPSECURITY_ATTRIBUTES b)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hCreateDirectoryW(a, b) : oKbCreateDirectoryW(a, b);
+}
+
+static BOOL(WINAPI *oKbRemoveDirectoryW)(LPCWSTR a);
+static BOOL WINAPI hKbRemoveDirectoryW(LPCWSTR a)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hRemoveDirectoryW(a) : oKbRemoveDirectoryW(a);
+}
+
+static BOOL(WINAPI *oKbGetFileAttributesExW)(LPCWSTR a, GET_FILEEX_INFO_LEVELS b, LPVOID c);
+static BOOL WINAPI hKbGetFileAttributesExW(LPCWSTR a, GET_FILEEX_INFO_LEVELS b, LPVOID c)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hGetFileAttributesExW(a, b, c) : oKbGetFileAttributesExW(a, b, c);
+}
+
+static BOOL(WINAPI *oKbSetFileAttributesW)(LPCWSTR a, DWORD b);
+static BOOL WINAPI hKbSetFileAttributesW(LPCWSTR a, DWORD b)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hSetFileAttributesW(a, b) : oKbSetFileAttributesW(a, b);
+}
+
+static HANDLE(WINAPI *oKbFindFirstFileExW)(LPCWSTR a, FINDEX_INFO_LEVELS b, LPVOID c, FINDEX_SEARCH_OPS d, LPVOID e, DWORD f);
+static HANDLE WINAPI hKbFindFirstFileExW(LPCWSTR a, FINDEX_INFO_LEVELS b, LPVOID c, FINDEX_SEARCH_OPS d, LPVOID e, DWORD f)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hFindFirstFileExW(a, b, c, d, e, f) : oKbFindFirstFileExW(a, b, c, d, e, f);
+}
+
+static BOOL(WINAPI *oKbFindNextFileW)(HANDLE a, LPWIN32_FIND_DATAW b);
+static BOOL WINAPI hKbFindNextFileW(HANDLE a, LPWIN32_FIND_DATAW b)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hFindNextFileW(a, b) : oKbFindNextFileW(a, b);
+}
+
+static BOOL(WINAPI *oKbFindClose)(HANDLE a);
+static BOOL WINAPI hKbFindClose(HANDLE a)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hFindClose(a) : oKbFindClose(a);
+}
+
+static BOOL(WINAPI *oKbReadFile)(HANDLE a, LPVOID b, DWORD c, LPDWORD d, LPOVERLAPPED e);
+static BOOL WINAPI hKbReadFile(HANDLE a, LPVOID b, DWORD c, LPDWORD d, LPOVERLAPPED e)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hReadFile(a, b, c, d, e) : oKbReadFile(a, b, c, d, e);
+}
+
+static BOOL(WINAPI *oKbWriteFile)(HANDLE a, LPCVOID b, DWORD c, LPDWORD d, LPOVERLAPPED e);
+static BOOL WINAPI hKbWriteFile(HANDLE a, LPCVOID b, DWORD c, LPDWORD d, LPOVERLAPPED e)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hWriteFile(a, b, c, d, e) : oKbWriteFile(a, b, c, d, e);
+}
+
+static BOOL(WINAPI *oKbCloseHandle)(HANDLE a);
+static BOOL WINAPI hKbCloseHandle(HANDLE a)
+{
+    return !wl_busy() && crt_caller(WL_CALLER) ? hCloseHandle(a) : oKbCloseHandle(a);
+}
+
 static WlHook g_hooks[] = {
     WL_HOOK(L"kernel32.dll", DeleteFileA),
     WL_HOOK(L"kernel32.dll", DeleteFileW),
@@ -2185,6 +2579,18 @@ static WlHook g_hooks[] = {
     {L"kernelbase.dll", "CreateFileA", (void *)hBaseCreateFileA, (void **)&oBaseCreateFileA, 0},
     {L"kernelbase.dll", "GetFileAttributesW", (void *)hBaseGetFileAttributesW, (void **)&oBaseGetFileAttributesW, 0},
     {L"kernelbase.dll", "SearchPathW", (void *)hBaseSearchPathW, (void **)&oBaseSearchPathW, 0},
+    {L"kernelbase.dll", "DeleteFileW", (void *)hKbDeleteFileW, (void **)&oKbDeleteFileW, 0},
+    {L"kernelbase.dll", "MoveFileExW", (void *)hKbMoveFileExW, (void **)&oKbMoveFileExW, 0},
+    {L"kernelbase.dll", "CreateDirectoryW", (void *)hKbCreateDirectoryW, (void **)&oKbCreateDirectoryW, 0},
+    {L"kernelbase.dll", "RemoveDirectoryW", (void *)hKbRemoveDirectoryW, (void **)&oKbRemoveDirectoryW, 0},
+    {L"kernelbase.dll", "GetFileAttributesExW", (void *)hKbGetFileAttributesExW, (void **)&oKbGetFileAttributesExW, 0},
+    {L"kernelbase.dll", "SetFileAttributesW", (void *)hKbSetFileAttributesW, (void **)&oKbSetFileAttributesW, 0},
+    {L"kernelbase.dll", "FindFirstFileExW", (void *)hKbFindFirstFileExW, (void **)&oKbFindFirstFileExW, 0},
+    {L"kernelbase.dll", "FindNextFileW", (void *)hKbFindNextFileW, (void **)&oKbFindNextFileW, 0},
+    {L"kernelbase.dll", "FindClose", (void *)hKbFindClose, (void **)&oKbFindClose, 0},
+    {L"kernelbase.dll", "ReadFile", (void *)hKbReadFile, (void **)&oKbReadFile, 0},
+    {L"kernelbase.dll", "WriteFile", (void *)hKbWriteFile, (void **)&oKbWriteFile, 0},
+    {L"kernelbase.dll", "CloseHandle", (void *)hKbCloseHandle, (void **)&oKbCloseHandle, 0},
     WL_HOOK(L"kernel32.dll", ReadFile),
     WL_HOOK(L"kernel32.dll", WriteFile),
     WL_HOOK(L"kernel32.dll", CloseHandle),

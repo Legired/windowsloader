@@ -60,6 +60,14 @@ const WlOptionChoice g_wlNfcChoices[] = {
     {NULL, NULL},
 };
 
+// The screen told to a game that refuses a small one (src/hook/vscreen.cpp, vscreen.h)
+static const char g_vscreenLabel[] = WL_N("Écran annoncé au jeu");
+static const char g_vscreenHelp[] =
+    WL_N("La taille d'écran que le jeu croit avoir, pour un écran plus petit qu'il ne l'accepte (un CRT en 512x384 ou 1024x384 : « The current "
+         "resolution is too low »). AUTO : sa taille minimale, seulement quand l'écran est plus petit ; une taille (1280x720) : toujours "
+         "elle ; OFF : l'écran réel. Son image est mise ensuite sur l'écran réel selon les réglages d'affichage.");
+#define VSCREEN_OPTION {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "AUTO", 1, NULL}
+
 // alls.cpp's
 static const WlOptionChoice g_allsLanguages[] = {
     {"ENGLISH", WL_N("English")},
@@ -124,6 +132,7 @@ static const WlGameOption g_swdcOptions[] = {
      WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "
           "Vide : la borne reste seule. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
+    VSCREEN_OPTION,
 };
 
 // Initial D Zero's: amdaemon's language, its server (ALL.Net, Aime and the UserDB, all on the same host) and
@@ -384,6 +393,7 @@ static const WlGameOption g_ssasrOptions[] = {
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
           "dans le fichier). Le CABINET ID du menu de test du jeu doit être le même."),
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
+    VSCREEN_OPTION,
 };
 static const WlGameOption g_srcOptions[] = {
     {"DRIVE_DIP", WL_N("Puissance de la carte (interrupteurs)"),
@@ -411,6 +421,10 @@ static const WlGameOption g_kodriveOptions[] = {
 };
 
 // segarally3.cpp's
+static const WlOptionChoice g_sr3ChaseCams[] = {
+    {"OFF", WL_N("Celle du jeu")}, {"DAYTONA", WL_N("Daytona")}, {"CHASE", WL_N("Poursuite")},
+    {"CHASE_FAR", WL_N("Poursuite éloignée")}, {"DRONE", WL_N("Drone")}, {NULL, NULL},
+};
 static const WlGameOption g_segarally3Options[] = {
     {"LINK", WL_N("Link entre bornes (LAN)"),
      WL_N("AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 4 libres, dans "
@@ -424,8 +438,17 @@ static const WlGameOption g_segarally3Options[] = {
     {"REVO_DIR", WL_N("Dossier de Sega Rally Revo"),
      WL_N("Le dossier de Sega Rally Revo (PC) complet, avec Main_release\\tracks : ses circuits s'ajoutent à la course rapide, choisis par "
           "environnement puis par circuit. Relatif au dossier du jeu (Rally), ou complet. Vide : les circuits de Sega Rally 3 seulement. "
-          "Pas en link."),
+          "En link, toutes les bornes doivent avoir les mêmes circuits."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
+    {"CHASE_CAM", WL_N("Caméra de poursuite"),
+     WL_N("Les réglages de la caméra derrière la voiture (d'après SR3CamLab, de Ninja Dynamics) : elle suit la trajectoire de la voiture "
+          "plutôt que son capot, avec sa distance, sa hauteur et son champ de vision. Celle du jeu : inchangée. La caméra éloignée "
+          "prend les mêmes réglages, plus loin et plus haut."),
+     WL_OPTION_CHOICE, g_sr3ChaseCams, 0, 0, "OFF", 0, NULL},
+    {"HIDDEN_CAMERAS", WL_N("Caméras cachées"),
+     WL_N("Le bouton de changement de vue passe aussi par les caméras du jeu absentes de la version arcade : poursuite éloignée, cockpit (côté passager, "
+          "comme le jeu la place), place du pilote, roue. Leur nom s'affiche à chaque changement."),
+     WL_OPTION_BOOL, NULL, 0, 0, "false", 0, NULL},
 };
 
 // stormracer.cpp's
@@ -434,14 +457,64 @@ static const WlGameOption g_srgOptions[] = {
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
           "dans le fichier)."),
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
+    VSCREEN_OPTION,
 };
 
+#define LINK_OPTION(most)                                                                                                                                      \
+    {"CABINET", WL_N("Numéro de la borne (link)"),                                                                                                             \
+     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "                    \
+          "dans le fichier)."),                                                                                                                                \
+     WL_OPTION_INT, NULL, 0, most, "0", 1, NULL}
 // unis.cpp's
+// Its 2D screens (the game card, the vehicle choice) are drawn for 1360x768: on a larger screen,
+// told as it is, they filled 71% of the picture in a corner (1360/1920). Always 1360x768
+static const WlGameOption g_crazyspeedOptions[] = {
+    {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "1360x768", 1, NULL},
+    LINK_OPTION(8),
+};
 static const WlGameOption g_crazyrideOptions[] = {
     {"CABINET", WL_N("Numéro de la borne (link)"),
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
           "dans le fichier)."),
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
+    VSCREEN_OPTION,
+};
+
+// roadfighters3d.cpp's
+static const WlOptionChoice g_rf3dViews[] = {
+    {"2D", WL_N("2D")},
+    {"3D", WL_N("3D (écran polarisé)")},
+    {NULL, NULL},
+};
+static const WlGameOption g_rf3dOptions[] = {
+    {"VIEW", WL_N("Vue au lancement"),
+     WL_N("2D : l'image nette d'un écran ordinaire. 3D : les deux vues entrelacées ligne par ligne, pour l'écran polarisé de la borne "
+          "et ses lunettes. Le bouton 2D/3D change la vue pendant la partie, jusqu'au lancement suivant."),
+     WL_OPTION_CHOICE, g_rf3dViews, 0, 0, "2D", 1, NULL},
+    LINK_OPTION(4),
+};
+
+// rawthrills.cpp's
+// Its attract, its menus and its scores are drawn for 1360x768 (its -r 1360x768): on a larger
+// screen, told as it is, they filled a corner (the race the whole picture). Always 1360x768
+static const WlGameOption g_dirtydrivinOptions[] = {
+    {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "1360x768", 1, NULL},
+    LINK_OPTION(8),
+};
+
+// globalvr.cpp's: NASCAR's race started alone, its track and car (when its command line has none)
+static const WlGameOption g_nascarOptions[] = {
+    {"TRACK", WL_N("Circuit"),
+     WL_N("Le circuit de la course (-track), un dossier de GameData\\Tracks : daytona, talladega, bristol, atlanta, phoenix, richmond, "
+          "dover, michigan, texas, indianapolis, infineon, watkinsglen..."),
+     WL_OPTION_TEXT, NULL, 0, 0, "daytona", 1, NULL},
+    {"CAR", WL_N("Voiture"), WL_N("Le numéro de la voiture (-car)."), WL_OPTION_TEXT, NULL, 0, 0, "20", 1, NULL},
+    {"PICK_TRACK", WL_N("Choix du circuit"),
+     WL_N("Avant chaque course, un écran de windowsloader fait choisir le circuit (volant ou levier, Start), comme le menu de la borne ; "
+          "Circuit est celui choisi au départ."),
+     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
+    {"PICK_TIMEOUT", WL_N("Délai du choix du circuit"),
+     WL_N("Secondes après lesquelles le circuit sélectionné est pris sans Start ; 0 attend."), WL_OPTION_INT, NULL, 0, 300, "0", 1, NULL},
 };
 
 // wahlap.cpp's
@@ -486,13 +559,24 @@ static const WlGameOption g_bg4Options[] = {
           "windowsloader."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
 };
-#define LINK_OPTION(most)                                                                                                                                      \
-    {"CABINET", WL_N("Numéro de la borne (link)"),                                                                                                             \
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "                    \
-          "dans le fichier)."),                                                                                                                                \
-     WL_OPTION_INT, NULL, 0, most, "0", 1, NULL}
 static const WlGameOption g_link4Options[] = {LINK_OPTION(4)};
 static const WlGameOption g_link2Options[] = {LINK_OPTION(2)};
+static const WlGameOption g_link8Options[] = {LINK_OPTION(8)};
+
+// rawthrills.cpp's Batman: its players' profiles opened by an Aime card (its PIN typed for the
+// player), kept on ArcServer
+static const WlGameOption g_batmanOptions[] = {
+    LINK_OPTION(8),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : au choix de la mission, le jeu "
+          "ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"),
+     WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
+          "profils restent sur ce PC. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+};
 
 #define TABLE(id) {#id, g_##id##Options, (int)(sizeof g_##id##Options / sizeof g_##id##Options[0])}
 static const struct
@@ -522,10 +606,16 @@ static const struct
     TABLE(segarally3),
     TABLE(srg),
     TABLE(crazyride),
+    TABLE(crazyspeed),
+    TABLE(dirtydrivin),
+    TABLE(rf3d),
+    TABLE(nascar),
     TABLE(stormrider),
     TABLE(bg4),
     TABLE(link4),
     TABLE(link2),
+    TABLE(link8),
+    TABLE(batman),
 };
 
 const WlGameOption *wl_game_options_table(const char *id, int *count)
@@ -567,6 +657,16 @@ const char *wl_game_options_table_of(const char *name, const char *version)
         {"d1gp", NULL, "link2"},
         {"wacky", NULL, "link4"},
         {"vlimitr", NULL, "link4"},
+        // rawthrills.cpp: the links of 8 cabinets (Dirty Drivin' has its own table)
+        {"fnf", NULL, "link8"},
+        {"fnfdrift", NULL, "link8"},
+        {"fnfsb", NULL, "link8"},
+        {"fnfsb2", NULL, "link8"},
+        {"fnfsc", NULL, "link8"},
+        {"nicktoons", NULL, "link8"},
+        {"h2overdrive", NULL, "link8"},
+        {"cars", NULL, "link8"},
+        {"snocross", NULL, "link8"},
     };
     if (!name)
         return NULL;
@@ -577,6 +677,17 @@ const char *wl_game_options_table_of(const char *name, const char *version)
     return wl_game_options_table(name, &count) ? name : NULL;
 }
 
+int wl_parse_bool(const char *v, int def)
+{
+    if (!_stricmp(v, "true") || !_stricmp(v, "yes") || !_stricmp(v, "on"))
+        return 1;
+    if (!_stricmp(v, "false") || !_stricmp(v, "no") || !_stricmp(v, "off"))
+        return 0;
+    char *end;
+    long n = strtol(v, &end, 10);
+    return end == v ? def : n != 0;
+}
+
 void wl_game_option_normalize(const WlGameOption *o, const char *read, char *out, int size)
 {
     const char *v = read && read[0] ? read : o->def ? o->def : "";
@@ -585,17 +696,7 @@ void wl_game_option_normalize(const WlGameOption *o, const char *read, char *out
         snprintf(out, size, "%s", v);
         return;
     }
-    int on;
-    if (!_stricmp(v, "true") || !_stricmp(v, "yes") || !_stricmp(v, "on"))
-        on = 1;
-    else if (!_stricmp(v, "false") || !_stricmp(v, "no") || !_stricmp(v, "off"))
-        on = 0;
-    else
-    {
-        char *end;
-        long n = strtol(v, &end, 10);
-        on = end == v ? o->def && !_stricmp(o->def, "true") : n != 0;
-    }
+    int on = wl_parse_bool(v, o->def && !_stricmp(o->def, "true"));
     snprintf(out, size, "%s", on ? "true" : "false");
 }
 

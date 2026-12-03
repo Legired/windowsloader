@@ -16,8 +16,9 @@
 // functions replace the import table's entries, the board is never opened. Read in usb_io.dll:
 //   UsbIO_InitSystem(n)        > 0 when the board answers (the game tries n = 0 and 1)
 //   UsbIO_GetInputdata(data)   12 bytes: two words of buttons, then four analog bytes, the wheel
-//                              (centre 0x80), the accelerator, the brake and the boost lever (a
-//                              button when below SetBoostThreshold's value: second word bit 2).
+//                              (centre 0x80), the accelerator, the brake and the boost lever
+//                              (pressed below SetBoostThreshold's value, which is not kept: sent
+//                              as 0 when pressed, else 0xFF, with the second word's bit 2 set).
 //                              The game packs the words in one (+0x9f790): first word's bits
 //                              1 -> 0x200, 4 -> 0x100, 8 -> 0x20, 0x10 -> 0x40; the second's as they are
 //   UsbIO_ReadSysCoins(slot)   the board's coin counter (the same for every slot);
@@ -49,6 +50,7 @@
 #include "link.h"
 #include "log.h"
 #include "outputs.h"
+#include "vscreen.h"
 
 enum
 {
@@ -69,10 +71,10 @@ static WlInput g_inputs[IN_COUNT] = {
     {"Coin", "P1_Coin", WL_INPUT_SWITCH, 0, 1, 0},
     {"Start", "P1_Start", WL_INPUT_SWITCH, 0, 1, 0},
     {"Button1", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Button8", "P1_Up", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Button10", "P1_Down", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Button20", "P1_Left", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Button40", "P1_Right", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Button8", "SelectUp", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Button10", "SelectDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Button20", "SelectLeft", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Button40", "SelectRight", WL_INPUT_SWITCH, 0, 1, 0},
     {"Button100", "Test", WL_INPUT_SWITCH, 0, 1, 0},
     {"Button200", "P1_Service", WL_INPUT_SWITCH, 0, 1, 0},
 };
@@ -122,7 +124,7 @@ struct SteeringStatus
     int unknown, unknown2, strength, low, high, mode;
 };
 
-static volatile LONG g_coins, g_boostThreshold = 0x80, g_motorPower = 100;
+static volatile LONG g_coins, g_motorPower = 100;
 static volatile LONG g_strength, g_low = 0x7f, g_high = 0x80;
 
 // The motor holds the wheel in its window with its strength: a spring towards the window's middle
@@ -239,9 +241,9 @@ static void __cdecl io_SetMoterVolt(int volts)
         wl_log("storm racer: motor power %d", volts);
 }
 
-static void __cdecl io_SetBoostThreshold(int threshold)
+// The lever is sent fully pressed or released (io_GetInputdata): any threshold is crossed
+static void __cdecl io_SetBoostThreshold(int)
 {
-    InterlockedExchange(&g_boostThreshold, threshold);
 }
 
 // The outputs the board drives beyond the wheel: logged the first time
@@ -681,6 +683,10 @@ int wl_game_stormracer(const wchar_t *exePath, const char **name, const char **t
     wl_patch_code(code + 0xA7448, msaa, none, 4, "no multisampling (depth buffer)");
     wl_log("storm racer: %d of %d functions of usb_io.dll, usb_cam.dll, NetDbSync.dll and the console given by windowsloader", n, (int)(sizeof g_io / sizeof g_io[0]));
     wl_game_use_options("srg");
+    // On a screen of 1920x240 (a cabinet's CRT in super resolution) its race ran at 8 to 12 frames/s,
+    // a track texture loaded each frame; told 1360x768 (its own size), 60 (vscreen.h; checked on a
+    // cabinet with VIRTUAL_DISPLAY = 1360x768 by hand)
+    wl_vscreen_minimum(1360, 768);
     wl_game_on_settings(settings);
     return 1;
 }

@@ -72,8 +72,12 @@ int wl_write_dir_root(const wchar_t *selfDir, const wchar_t *arg, const wchar_t 
         wcscpy_s(joined, MAX_PATH, v);
     else
         swprintf(joined, MAX_PATH, L"%s\\%s", selfDir, v);
-    if (!GetFullPathNameW(joined, (DWORD)size, root, NULL))
+    DWORD n = GetFullPathNameW(joined, (DWORD)size, root, NULL);
+    if (!n || n >= size) // past the buffer: the size it needs, nothing written
+    {
+        root[0] = 0;
         return 0;
+    }
     size_t length = wcslen(root);
     while (length > 3 && (root[length - 1] == L'\\' || root[length - 1] == L'/'))
         root[--length] = 0;
@@ -84,6 +88,32 @@ int wl_write_dir_root(const wchar_t *selfDir, const wchar_t *arg, const wchar_t 
         return -1;
     }
     return probe(root) ? 1 : -2;
+}
+
+int wl_seed_dir_root(const wchar_t *selfDir, const wchar_t *arg, const wchar_t *iniPath, wchar_t *root, size_t size)
+{
+    wchar_t v[MAX_PATH] = L"";
+    if (arg && arg[0])
+        wcscpy_s(v, MAX_PATH, arg);
+    else if (iniPath && iniPath[0])
+        GetPrivateProfileStringW(L"Paths", L"SEED_DIR", L"", v, MAX_PATH, iniPath); // the quotes dropped by Windows
+    if (!v[0])
+        return 0;
+    wchar_t joined[MAX_PATH];
+    if ((v[0] && v[1] == L':') || (v[0] == L'\\' && v[1] == L'\\'))
+        wcscpy_s(joined, MAX_PATH, v);
+    else
+        swprintf(joined, MAX_PATH, L"%s\\%s", selfDir, v);
+    DWORD n = GetFullPathNameW(joined, (DWORD)size, root, NULL);
+    if (!n || n >= size)
+    {
+        root[0] = 0;
+        return 0;
+    }
+    size_t length = wcslen(root);
+    while (length > 3 && (root[length - 1] == L'\\' || root[length - 1] == L'/'))
+        root[--length] = 0;
+    return is_folder(root) ? 1 : -1;
 }
 
 static unsigned char *read_whole(const wchar_t *path, DWORD *length)
@@ -166,7 +196,19 @@ int wl_write_dir_file(const wchar_t *root, const wchar_t *name, wchar_t *path, s
     swprintf(there, MAX_PATH, L"%s\\%s", root, name);
     int older = 0;
     WIN32_FILE_ATTRIBUTE_DATA first, copy;
-    if (GetFileAttributesW(there) == INVALID_FILE_ATTRIBUTES && path[0] && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+    // An empty copy (left by a script, a disk full): it holds nothing, the first file copied over it,
+    // not its defaults read in place of the first file's settings
+    int empty = path[0] && _wcsicmp(path, there) && GetFileAttributesExW(there, GetFileExInfoStandard, &copy) && !copy.nFileSizeLow &&
+                !copy.nFileSizeHigh && GetFileAttributesExW(path, GetFileExInfoStandard, &first) && (first.nFileSizeLow || first.nFileSizeHigh);
+    if (empty)
+    {
+        if (!CopyFileW(path, there, FALSE))
+        {
+            g_error = GetLastError();
+            return -1;
+        }
+    }
+    else if (GetFileAttributesW(there) == INVALID_FILE_ATTRIBUTES && path[0] && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
     {
         if (!CopyFileW(path, there, TRUE))
         {

@@ -91,6 +91,8 @@ static int g_stopping;
 static int g_rawDrive;     // a Sega drive board's own bytes seen: the force is not made into frames
 static int g_servoStarted; // the servo board's first frames sent
 static int g_sentTorque = 1000;
+static volatile LONG g_noServo; // wl_outputs_no_servo
+static void servo_frame(unsigned char command, int first, int second);
 
 static void pending_append(const char *text, size_t length)
 {
@@ -469,6 +471,13 @@ void wl_outputs_stop(void)
     int already = g_stopping;
     if (!already)
     {
+        // The servo board's frames made from the force: no torque left before the end (the game's
+        // own drive board bytes, RawDrive as it sent them, are left as they are)
+        if (g_servoStarted && !g_rawDrive && !g_noServo && g_sentTorque != 0)
+        {
+            servo_frame(0x84, 0x80 >> 7, 0x80);
+            g_sentTorque = 0;
+        }
         pending_append("mame_stop = 1\r", strlen("mame_stop = 1\r"));
         g_stopping = 1;
     }
@@ -525,8 +534,6 @@ static void servo_frame(unsigned char command, int first, int second)
         g_lastDrive = f[i];
     }
 }
-
-static volatile LONG g_noServo; // wl_outputs_no_servo
 
 void wl_outputs_no_servo(void)
 {
@@ -588,19 +595,23 @@ void wl_outputs_lamps(unsigned bits, int count)
     }
 }
 
+// The entry is filled before it is counted: the readers go up to g_valueCount, under g_lock or not
+// (it may not be ready yet when a game's module declares its values)
 int wl_outputs_declare_value(const char *name, const char *type, const char *about)
 {
-    LONG i = InterlockedIncrement(&g_valueCount) - 1;
-    if (i >= OUT_VALUES)
+    static SRWLOCK declaring = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&declaring);
+    LONG i = g_valueCount;
+    if (i < OUT_VALUES)
     {
-        InterlockedDecrement(&g_valueCount);
-        return -1;
+        Value *v = &g_values[i];
+        snprintf(v->name, sizeof v->name, "%s", name);
+        v->type = type;
+        snprintf(v->about, sizeof v->about, "%s", about);
+        InterlockedExchange(&g_valueCount, i + 1);
     }
-    Value *v = &g_values[i];
-    snprintf(v->name, sizeof v->name, "%s", name);
-    v->type = type;
-    snprintf(v->about, sizeof v->about, "%s", about);
-    return i;
+    ReleaseSRWLockExclusive(&declaring);
+    return i < OUT_VALUES ? (int)i : -1;
 }
 
 void wl_outputs_value(int index, int value)

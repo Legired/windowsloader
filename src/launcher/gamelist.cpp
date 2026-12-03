@@ -16,6 +16,7 @@
 
 #include "gamelist.h"
 #include "lang.h"
+#include "filecrc.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -70,6 +71,33 @@ const WlKnownGame g_wlKnownGames[] = {
      WL_N("Carte JVS ; le moteur par les sorties de la carte JVS. Les fonds des menus restent en 800×600."), WL_FEATURE_PARTLY, WL_FEATURE_YES},
     {"GTI Club: Supermini Festa!", "gticlub3", "", {L"gti3.exe", L"gti3japkey.exe"}, {0xC0F782AF, 0xE41F76BE}, {L"libacio.dll"}, 0, NULL, "Konami PC", "2008", WL_GAME_PLAYS,
      WL_N("Carte ACIO de Konami, son volant."), WL_FEATURE_PARTLY, WL_FEATURE_YES},
+    // Its program is a DLL, run in wl_avsboot.exe (the launcher's); cabinet 2's build of it (jgt_link_cab2.dll) too
+    {"Road Fighters 3D", "rf3d", "", {L"jgt.dll", L"jgt_link_cab2.dll"}, {0x68306E6F, 0x94023423}, {L"libavs-win32.dll"}, 0, NULL, "Konami PC", "2010",
+     WL_GAME_PLAYS,
+     WL_N("Programme jgt.dll lancé par wl_avsboot.exe (AVS, e-Amusement hors ligne : SERVICE sur l'avertissement réseau). Cartes "
+          "ACIO de Konami : HBHI (boutons, levier de vitesses, monnayeur) et HGTH (volant, pédales, moteur du volant), lecteur de "
+          "cartes. Vue 2D au lancement (option)."),
+     WL_FEATURE_YES, WL_FEATURE_YES, 1},
+    // The export build F04:E:A:A:20070330 (td4_go.exe, a patched copy of it, not played)
+    {"Thrill Drive 4: Crazy Streets", "td4", "", {L"td4.exe"}, {0xD363889F}, {L"libacio.dll"}, 0, NULL, "Konami PC", "2007", WL_GAME_PLAYS,
+     WL_N("Cartes ACIO de Konami : PJEI (boutons, levier, volant, pédales, monnayeur, lampes) et D44H (moteur du volant, "
+          "libtd4io.dll). Étalonnage du volant par son moteur à chaque démarrage (environ 40 s)."),
+     WL_FEATURE_YES, WL_FEATURE_NO},
+    // Global VR's NASCAR, the race alone (its frontend, the Anark player, not played): the disc's 2.0.2
+    // (build 068) and NASCAR Racing's 1.1 (disc 050-0136-01), told by their time stamps
+    {"NASCAR Team Racing", "nascar", "2.0.2", {L"NASCAR_GVR.exe"}, {0xBEBCEA21}, {NULL}, 0x4C7EC23F, NULL, "Global VR", "2009", WL_GAME_WORK,
+     WL_N("La course seule, sans le menu de la borne : un écran de windowsloader fait choisir le circuit avant chaque course, sa voiture "
+          "dans les options. GvrIO.dll de Global VR (volant, "
+          "pédales, levier à 4 positions, boutons, retour de force), sa clé HASP répondue."),
+     WL_FEATURE_PARTLY, WL_FEATURE_NO},
+    {"NASCAR Racing", "nascar", "1.1", {L"NASCAR_GVR.exe"}, {0x999502FC}, {NULL}, 0x470BC579, NULL, "Global VR", "2007", WL_GAME_WORK,
+     WL_N("La course seule, comme NASCAR Team Racing."), WL_FEATURE_PARTLY, WL_FEATURE_NO},
+    // The race alone (-nosql, the launcher's), its frontend (UniverShell2.exe, .NET 1.1) not played
+    {"Need for Speed Underground", "nfsu", "1.1", {L"UndergroundGVR.exe"}, {0x9442A1EA}, {NULL}, 0x43C8447B, NULL, "Global VR", "2005",
+     WL_GAME_WORK,
+     WL_N("La course seule, sans le menu de la borne ni sa base de données (-nosql). GVRInputRaw.dll de Global VR (volant, pédales, "
+          "levier en H, boutons, retour de force)."),
+     WL_FEATURE_PARTLY, WL_FEATURE_NO},
     {"Wasteland Racers 2071", "wasteland", "1.6", {L"Arcade.exe"}, {0xA6CD1034}, {L"SDC2.dll", L"Inputs.xml"}, 0, NULL, "Trio Tech PC", "2006", WL_GAME_PLAYS,
      WL_N("Carte SDC2 de Trio Tech : commandes et volant en servo de position."), WL_FEATURE_YES, WL_FEATURE_YES},
     {"Mario Kart Arcade GP DX 1.18", "mkdx", "1.18", {L"MK_AGP3_FINAL.exe"}, {0x280295A6}, {L"bngrw.dll"}, 0x5FB222AA, NULL, "Namco System ES3", "", WL_GAME_PLAYS,
@@ -84,9 +112,43 @@ const WlKnownGame g_wlKnownGames[] = {
      WL_N("Carte JVS Namco NA-JV (COM3), carte moteur Namco (COM1), lecteur de cartes NFC (COM4)."), WL_FEATURE_PARTLY, WL_FEATURE_YES},
     {"Crazy Ride", "crazyride", "1.9.0", {L"CrazyTaxiGame-Win64-Shipping.exe"}, {0x0C97E693}, {NULL}, 0, NULL, WL_N("UNIS PC (64 bits)"), "", WL_GAME_PLAYS,
      WL_N("E/S et volant UNIS, clé de la borne."), WL_FEATURE_PARTLY, WL_FEATURE_YES},
+    {"Crazy Speed Arcade", "crazyspeed", "", {L"Client_r.exe"}, {0x42B6AC2D}, {L"ReferenceAppLayer.dll"}, 0, NULL, WL_N("UNIS PC"), "2010",
+     WL_GAME_PLAYS, WL_N("Carte d'E/S UNIS game232 (COM1), sa force et sa vibration du volant ; hors ligne, son mode LAN pour le link (IN-STORE TOURNAMENT, choisi au volant). Le release\\dic32u.dll d'un autre chargeur, s'il est là, annulé."), WL_FEATURE_PARTLY,
+     WL_FEATURE_YES, 1},
+    {"The Fast and the Furious", "fnf", "", {L"sdaemon.exe"}, {0x9AEBF60F}, {NULL}, 0, NULL, "Raw Thrills PC", "2004", WL_GAME_PLAYS,
+     WL_N("Carte JAMMA USB de Raw Thrills, son moteur du volant par le port parallèle."),
+     WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
+    {"The Fast and the Furious Drift", "fnfdrift", "", {L"sdaemon.exe"}, {0x8467C744}, {NULL}, 0, NULL, "Raw Thrills PC", "2007", WL_GAME_PLAYS,
+     WL_N("Carte JAMMA USB de Raw Thrills, son moteur du volant par le port parallèle ; son écran ramené au 640x480 de ses menus. L'étalonnage du volant et de l'accélérateur gardé par la borne (TeknoParrot) est à refaire dans le menu de test (Calibration)."), WL_FEATURE_YES, WL_FEATURE_YES, 1},
+    {"The Fast and the Furious Super Bikes", "fnfsb", "", {L"sdaemon.exe"}, {0x25ED956B}, {NULL}, 0, NULL, "Raw Thrills PC", "2006", WL_GAME_PLAYS,
+     WL_N("Moto. Carte JAMMA USB de Raw Thrills."), WL_FEATURE_NO, WL_FEATURE_YES, 1},
+    {"The Fast and the Furious Super Bikes 2", "fnfsb2", "", {L"sdaemon.exe"}, {0x66E8AD40}, {NULL}, 0, NULL, "Raw Thrills PC", "2010", WL_GAME_PLAYS,
+     WL_N("Moto. Carte H2O USB de Raw Thrills, écrite dans les tables d'entrées du jeu."), WL_FEATURE_NO,
+     WL_FEATURE_YES, 1},
+    {"The Fast and the Furious SuperCars", "fnfsc", "", {L"sdaemon.exe"}, {0xB01B9D7D}, {NULL}, 0, NULL, "Raw Thrills PC", "2010", WL_GAME_PLAYS,
+     WL_N("Carte H2O USB de Raw Thrills, par le SetControl du jeu ; son moteur du volant par le port parallèle."),
+     WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
+    {"Nicktoons Nitro Racing", "nicktoons", "", {L"sdaemon.exe"}, {0xEC2F7B39}, {NULL}, 0, NULL, "Raw Thrills PC", "2009", WL_GAME_PLAYS,
+     WL_N("Carte JAMMA USB de Raw Thrills, son moteur du volant ; ses calculs 3DNow! joués en SSE2. Étalonnage du volant au premier lancement."),
+     WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
+    {"H2Overdrive", "h2overdrive", "", {L"sdaemon.exe"}, {0x30E58AB0}, {NULL}, 0, NULL, "Raw Thrills PC", "2009", WL_GAME_PLAYS,
+     WL_N("Bateau. Carte JAMMA USB de Raw Thrills ; force et ressort du volant lus dans le jeu. Étalonnage de la manette des gaz au premier lancement (avant : accélérateur, arrière : frein). En course, BOOST (Nitro ou Start) au départ."),
+     WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
+    {"Dirty Drivin'", "dirtydrivin", "1.14", {L"sdaemon.exe"}, {0xA933D4E5, 0x2163043D}, {NULL}, 0, L"-WinPC -Windowed -r 1360x768", "Raw Thrills PC", "2011", WL_GAME_PLAYS,
+     WL_N("Clavier de développement et monnayeur du jeu ; force du volant lue dans le jeu ; écran virtuel 1360x768, image sans multiéchantillonnage ; le d3d9.dll de son dossier (un autre chargeur) laissé de côté. Long chargement (2 à 3 min)."),
+     WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
+    {"Cars", "cars", "", {L"sdaemon.exe"}, {0xE0444E25}, {NULL}, 0, NULL, "Raw Thrills PC", "2012", WL_GAME_PLAYS,
+     WL_N("Carte RIO de Raw Thrills derrière libusb0, clé HASP ; force du volant lue dans le jeu, son moteur par le port parallèle (PortTalk émulé). Étalonnage au premier lancement. Sans gaz au départ, le jeu passe en pilote automatique jusqu'au prochain appui."),
+     WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
+    {"Batman", "batman", "", {L"sdaemon.exe"}, {0x0F66E24E}, {NULL}, 0, NULL, "Raw Thrills PC", "2013", WL_GAME_PLAYS,
+     WL_N("Carte RIO de Raw Thrills derrière libusb0, contrôle de la clé de la borne ; force du volant lue dans le jeu."),
+     WL_FEATURE_YES, WL_FEATURE_YES, 1},
+    {"Winter X Games SnoCross", "snocross", "1.58", {L"sdaemon.exe"}, {0x873E033B}, {NULL}, 0, NULL, "Raw Thrills PC", "2022", WL_GAME_PLAYS,
+     WL_N("Motoneige. Sans carte USB : commandes par la fonction SetControl du jeu, pièges de la protection retirés ; force du guidon lue dans le jeu ; lancé depuis une copie de son programme à plus de 2 Go (dans le dossier d'écriture). En link, une borne lance la course, l'autre la rejoint."),
+     WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
     {"Storm Racer G", "srg", "", {L"racing.exe"}, {0xE5A27313}, {L"usb_io.dll"}, 0, NULL, "Sega (PC)", "", WL_GAME_PARTLY,
      WL_N("Carte USB par usb_io.dll ; vidéos noires sans le décodeur WMV."), WL_FEATURE_PARTLY, WL_FEATURE_YES},
-    {"Storm Rider", "stormrider", "1.2.6", {L"motobike.exe"}, {0xED34CEB0}, {L"motobikeio.dll"}, 0, NULL, "Wahlap (PC)", "2013", WL_GAME_WORK,
+    {"Storm Rider", "stormrider", "1.2.6", {L"motobike.exe"}, {0xED34CEB0}, {L"motobikeio.dll"}, 0, NULL, "Wahlap (PC)", "2013", WL_GAME_PLAYS,
      WL_N("Moto. Carte par motobikeio.dll, clé HASP par Lock.dll."),
      WL_FEATURE_NO, WL_FEATURE_YES},
     {"Initial D Arcade Stage Zero Ver.1.31", "idz", "1.31", {L"InitialD0_DX11_Nu.exe"}, {0xCF32AFCE}, {L"amdaemon.exe"}, 0x5BAB5915, NULL, WL_N("Sega Nu (64 bits)"), "2017",
@@ -136,23 +198,34 @@ int wl_known_program_name(const wchar_t *name)
     return 0;
 }
 
+int wl_pe_header(const wchar_t *path, WlPeHeader *pe)
+{
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return -1;
+    IMAGE_DOS_HEADER dos;
+    // the signature (4), the file header (20), then the optional header up to its subsystem (at 68)
+    unsigned char nt[4 + sizeof(IMAGE_FILE_HEADER) + 70];
+    DWORD rd;
+    int read = ReadFile(f, &dos, sizeof dos, &rd, NULL) && rd == sizeof dos && dos.e_magic == IMAGE_DOS_SIGNATURE &&
+               SetFilePointer(f, dos.e_lfanew, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER && ReadFile(f, nt, sizeof nt, &rd, NULL) &&
+               rd == sizeof nt && *(const DWORD *)nt == IMAGE_NT_SIGNATURE;
+    CloseHandle(f);
+    if (!read)
+        return 0;
+    const IMAGE_FILE_HEADER *fh = (const IMAGE_FILE_HEADER *)(nt + 4);
+    pe->machine = fh->Machine;
+    pe->timeDateStamp = fh->TimeDateStamp;
+    pe->characteristics = fh->Characteristics;
+    pe->subsystem = *(const WORD *)(nt + 4 + sizeof(IMAGE_FILE_HEADER) + 68);
+    return 1;
+}
+
 // The PE header's time stamp, 0 when the file is not a program
 static DWORD pe_stamp(const wchar_t *path)
 {
-    DWORD stamp = 0;
-    FILE *f = _wfopen(path, L"rb");
-    if (!f)
-        return 0;
-    unsigned char dos[64];
-    if (fread(dos, 1, sizeof dos, f) == sizeof dos && dos[0] == 'M' && dos[1] == 'Z')
-    {
-        DWORD pe = *(const DWORD *)(dos + 0x3C);
-        unsigned char nt[12];
-        if (!fseek(f, (long)pe, SEEK_SET) && fread(nt, 1, sizeof nt, f) == sizeof nt && nt[0] == 'P' && nt[1] == 'E')
-            stamp = *(const DWORD *)(nt + 8);
-    }
-    fclose(f);
-    return stamp;
+    WlPeHeader pe;
+    return wl_pe_header(path, &pe) > 0 ? pe.timeDateStamp : 0;
 }
 
 const WlKnownGame *wl_known_game(const wchar_t *exePath, int *otherVersion)
@@ -178,6 +251,14 @@ const WlKnownGame *wl_known_game(const wchar_t *exePath, int *otherVersion)
             wchar_t marker[MAX_PATH];
             swprintf(marker, MAX_PATH, L"%s%s", dir, g->markers[k]);
             all = GetFileAttributesW(marker) != INVALID_FILE_ATTRIBUTES;
+        }
+        if (all && g->byCrc)
+        {
+            DWORD crc = wl_file_crc32(exePath);
+            for (int k = 0; k < 3 && g->crc32[k]; k++)
+                if (crc == g->crc32[k])
+                    return g;
+            continue; // another program of that name: not this game
         }
         if (all && (!g->stamp || pe_stamp(exePath) == g->stamp))
             return g;

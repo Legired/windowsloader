@@ -28,11 +28,14 @@ struct sockaddr; // read as bytes: winsock's headers are not needed
 #include "game.h"
 #include "hooks.h"
 #include "wlshared.h"
+#include "controls.h"
+#include "dsfx.h"
 #include "ioports.h"
 #include "link.h"
 #include "log.h"
 #include "outputs.h"
 #include "settings.h"
+#include "vscreen.h"
 
 static const char *where_of(const void *caller, char *buf, size_t size)
 {
@@ -78,12 +81,7 @@ static int refused_dll(const char *path, const void *caller)
 {
     if (!g_refusedDll[0] || !path)
         return 0;
-    const char *base = strrchr(path, '\\');
-    const char *slash = strrchr(path, '/');
-    if (slash && (!base || slash > base))
-        base = slash;
-    base = base ? base + 1 : path;
-    if (_stricmp(base, g_refusedDll))
+    if (_stricmp(wl_path_name(path), g_refusedDll))
         return 0;
     char where[128];
     wl_log("LoadLibrary \"%s\" refused by the game's module [%s]", path, where_of(caller, where, sizeof where));
@@ -123,6 +121,10 @@ static FARPROC virtual_proc(LPCSTR name)
     for (int i = 0; i < g_virtualCount; i++)
         if (IS_INTRESOURCE(name) ? g_virtualFns[i].ordinal == (unsigned)(ULONG_PTR)name : !strcmp(g_virtualFns[i].name, name))
             return (FARPROC)g_virtualFns[i].fn;
+    if (IS_INTRESOURCE(name))
+        wl_log("GetProcAddress of %s's function %u: not played by windowsloader", g_virtualDll, (unsigned)(ULONG_PTR)name);
+    else
+        wl_log("GetProcAddress of %s's %s: not played by windowsloader", g_virtualDll, name);
     SetLastError(ERROR_PROC_NOT_FOUND);
     return NULL;
 }
@@ -140,6 +142,45 @@ static const wchar_t *written_dll(const char *name, wchar_t *w, wchar_t *buf)
     return mapped == w ? NULL : mapped;
 }
 
+// A Windows component named alone (LoadLibrary("d3d9.dll")) whose proxy another loader left in the
+// game's folder (dgVoodoo's or ReShade's d3d9.dll next to Dirty Drivin' and H2Overdrive, which drew
+// its menus in a corner of the screen): Windows' own is loaded, as the launcher does for the static
+// imports. NULL for any other name
+static const wchar_t *system_component(const char *name, wchar_t *buf)
+{
+    static const char *names[] = {"d3d8.dll", "d3d9.dll", "d3d11.dll", "dxgi.dll", "ddraw.dll", "dinput8.dll", "dinput.dll", "opengl32.dll",
+                                  "dsound.dll", "winmm.dll", "version.dll"};
+    if (!name || strchr(name, '\\') || strchr(name, '/'))
+        return NULL;
+    int known = 0;
+    for (size_t i = 0; i < sizeof names / sizeof names[0] && !known; i++)
+        known = !_stricmp(name, names[i]);
+    if (!known)
+        return NULL;
+    wchar_t local[MAX_PATH], wname[64];
+    MultiByteToWideChar(CP_ACP, 0, name, -1, wname, 64);
+    DWORD n = GetModuleFileNameW(NULL, local, MAX_PATH);
+    wchar_t *slash = n && n < MAX_PATH ? wcsrchr(local, L'\\') : NULL;
+    if (!slash)
+        return NULL;
+    wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - local), wname);
+    wchar_t cwd[MAX_PATH];
+    int there = GetFileAttributesW(local) != INVALID_FILE_ATTRIBUTES;
+    if (!there && GetCurrentDirectoryW(MAX_PATH, cwd))
+    {
+        swprintf(local, MAX_PATH, L"%s\\%s", cwd, wname);
+        there = GetFileAttributesW(local) != INVALID_FILE_ATTRIBUTES;
+    }
+    UINT sys = there ? GetSystemDirectoryW(buf, MAX_PATH) : 0;
+    if (!sys || sys >= MAX_PATH - 64)
+        return NULL;
+    swprintf(buf + sys, MAX_PATH - sys, L"\\%s", wname);
+    static volatile LONG said;
+    if (InterlockedIncrement(&said) <= 8)
+        wl_log("LoadLibrary \"%s\": the game's folder has another loader's, Windows' own loaded", name);
+    return buf;
+}
+
 static HMODULE(WINAPI *oLoadLibraryA)(LPCSTR);
 static HMODULE WINAPI hLoadLibraryA(LPCSTR name)
 {
@@ -153,6 +194,8 @@ static HMODULE WINAPI hLoadLibraryA(LPCSTR name)
         return NULL;
     wchar_t w[MAX_PATH * 2], wbuf[MAX_PATH * 2];
     const wchar_t *written = nested ? NULL : written_dll(name, w, wbuf);
+    if (!written && !nested && !wl_is_system_caller(WL_CALLER))
+        written = system_component(name, wbuf);
     wl_busy_enter();
     HMODULE mod = written ? oLoadLibraryExW(written, NULL, 0) : oLoadLibraryA(name);
     wl_busy_leave();
@@ -175,8 +218,11 @@ static HMODULE WINAPI hLoadLibraryW(LPCWSTR name)
         return v;
     if (!nested && name && refused_dll(wl_u8(name, n8, sizeof n8), WL_CALLER))
         return NULL;
-    wchar_t wbuf[MAX_PATH * 2];
+    wchar_t wbuf[MAX_PATH * 2], sbuf[MAX_PATH];
     const wchar_t *path = nested ? name : wl_files_read_path(name, wbuf, MAX_PATH * 2);
+    const wchar_t *sys = nested || !name || wl_is_system_caller(WL_CALLER) ? NULL : system_component(wl_u8(name, n8, sizeof n8), sbuf);
+    if (sys)
+        path = sys;
     wl_busy_enter();
     HMODULE mod = oLoadLibraryW(path);
     wl_busy_leave();
@@ -203,6 +249,8 @@ static HMODULE WINAPI hLoadLibraryExA(LPCSTR name, HANDLE file, DWORD flags)
         return NULL;
     wchar_t w[MAX_PATH * 2], wbuf[MAX_PATH * 2];
     const wchar_t *written = nested ? NULL : written_dll(name, w, wbuf);
+    if (!written && !nested && !wl_is_system_caller(WL_CALLER))
+        written = system_component(name, wbuf);
     wl_busy_enter();
     HMODULE mod = written ? oLoadLibraryExW(written, file, flags) : oLoadLibraryExA(name, file, flags);
     wl_busy_leave();
@@ -224,8 +272,11 @@ static HMODULE WINAPI hLoadLibraryExW(LPCWSTR name, HANDLE file, DWORD flags)
         return v;
     if (!nested && name && refused_dll(wl_u8(name, n8, sizeof n8), WL_CALLER))
         return NULL;
-    wchar_t wbuf[MAX_PATH * 2];
+    wchar_t wbuf[MAX_PATH * 2], sbuf[MAX_PATH];
     const wchar_t *path = nested ? name : wl_files_read_path(name, wbuf, MAX_PATH * 2);
+    const wchar_t *sys = nested || !name || wl_is_system_caller(WL_CALLER) ? NULL : system_component(wl_u8(name, n8, sizeof n8), sbuf);
+    if (sys)
+        path = sys;
     wl_busy_enter();
     HMODULE mod = oLoadLibraryExW(path, file, flags);
     wl_busy_leave();
@@ -483,10 +534,29 @@ static BOOL WINAPI hShellExecuteExW(SHELLEXECUTEINFOW *info)
     return FALSE;
 }
 
-// Shutdown, restart, sleep: never from a game running on someone's PC
+// Shutdown, restart, sleep: never from a game running on someone's PC. A game that reboots its
+// cabinet to take its new settings (wl_system_reboot_restarts) ends, and the launcher starts it again
+static int g_rebootRestarts;
+static volatile LONG g_exitCode;
+
+void wl_system_reboot_restarts(void)
+{
+    g_rebootRestarts = 1;
+}
+
+void wl_system_exit_code(unsigned code)
+{
+    InterlockedExchange(&g_exitCode, (LONG)code);
+}
+
 static BOOL(WINAPI *oExitWindowsEx)(UINT, DWORD);
 static BOOL WINAPI hExitWindowsEx(UINT flags, DWORD reason)
 {
+    if (g_rebootRestarts && (flags & EWX_REBOOT))
+    {
+        wl_log("ExitWindowsEx(0x%x): the game reboots its cabinet; it ends here, the launcher starts it again", flags);
+        ExitProcess(WL_EXIT_REBOOT);
+    }
     wl_log("ExitWindowsEx(0x%x) refused", flags);
     return TRUE;
 }
@@ -1083,6 +1153,8 @@ static BOOL WINAPI hSystemParametersInfoA(UINT action, UINT param, PVOID pv, UIN
     wl_busy_enter();
     BOOL ok = oSystemParametersInfoA(action, param, pv, winIni);
     wl_busy_leave();
+    if (ok && action == SPI_GETWORKAREA && pv)
+        wl_vscreen_work_area(WL_CALLER, (RECT *)pv); // the virtual screen's (vscreen.h)
     wl_log("SystemParametersInfo(0x%04x, %u, flags 0x%x) -> %s [%s]", action, param, winIni, ok ? "ok" : "failed", where_of(WL_CALLER, where, sizeof where));
     return ok;
 }
@@ -1101,6 +1173,8 @@ static BOOL WINAPI hSystemParametersInfoW(UINT action, UINT param, PVOID pv, UIN
     wl_busy_enter();
     BOOL ok = oSystemParametersInfoW(action, param, pv, winIni);
     wl_busy_leave();
+    if (ok && action == SPI_GETWORKAREA && pv)
+        wl_vscreen_work_area(WL_CALLER, (RECT *)pv); // the virtual screen's (vscreen.h)
     wl_log("SystemParametersInfo(0x%04x, %u, flags 0x%x) -> %s [%s]", action, param, winIni, ok ? "ok" : "failed", where_of(WL_CALLER, where, sizeof where));
     return ok;
 }
@@ -1253,10 +1327,14 @@ static BOOL WINAPI hIsDebuggerPresent(void)
 
 // Games refuse to run in a Remote Desktop session ("Remote Sessions not supported" for
 // Sega Rally 3); a cabinet never is one.
+// The virtual screen's size too (vscreen.h)
 static int(WINAPI *oGetSystemMetrics)(int);
 static int WINAPI hGetSystemMetrics(int index)
 {
     static volatile LONG logged;
+    int told;
+    if (wl_vscreen_metric(index, WL_CALLER, &told))
+        return told;
     int r = oGetSystemMetrics(index);
     if ((index == SM_REMOTESESSION || index == SM_REMOTECONTROL) && r && !wl_busy() && !wl_is_system_caller(WL_CALLER))
     {
@@ -1530,6 +1608,9 @@ static HRESULT WINAPI hCoCreateInstance(REFCLSID cls, LPUNKNOWN outer, DWORD ctx
     }
     wl_busy_enter();
     HRESULT hr = oCoCreateInstance(cls, outer, ctx, iid, out);
+    // DirectSound's I3DL2 reverb, made by DirectSound itself for SetFX, gone from recent Windows
+    if (hr == REGDB_E_CLASSNOTREG && !outer && wl_dsfx_is_i3dl2(cls))
+        hr = wl_dsfx_i3dl2_create(iid, out, oCoCreateInstance);
     if (SUCCEEDED(hr) && out && *out && !outer && IsEqualCLSID(cls, g_filterGraph))
         hook_filter_graph((IUnknown *)*out);
     if (SUCCEEDED(hr) && out && *out && !outer)
@@ -1739,7 +1820,7 @@ int wl_system_udp_probe(UINT_PTR s, const struct sockaddr *a, int len)
     return udp_probe(s, a, len);
 }
 
-// A probe's socket closed, its handle comes back as another socket's (racecab2, 02/11: Wangan's
+// A probe's socket closed, its handle comes back as another socket's (Wangan's
 // on port 50765, shown on 50000 by getsockname, the terminal's packets then not known as such:
 // E0505 at 31 s): a socket bound, or connected again, is no longer a probe
 static void probe_forget(UINT_PTR s)
@@ -2164,9 +2245,9 @@ static BOOL WINAPI hClearEventLogW(HANDLE log, LPCWSTR backup)
     return FALSE;
 }
 
-// The shell's moves and deletes (a folder and all it holds) reach DeleteFile from Windows' own
-// DLLs, which the file hooks let through: allowed only inside the program's folder (amdaemon
-// cleans its logs up with it)
+// The shell's moves, renames and deletes (a folder and all it holds) reach the files from Windows'
+// own DLLs, which the file hooks do not see: the game's are allowed only inside the program's
+// folder, both ends of a move or a rename (amdaemon cleans its logs up with it); copies are let through
 static int in_own_folder(LPCWSTR list)
 {
     wchar_t own[MAX_PATH], full[MAX_PATH];
@@ -2206,7 +2287,13 @@ static void WINAPI hExitProcess(UINT code)
 {
     char where[128];
     wl_log("ExitProcess(%u) [%s]", code, where_of(WL_CALLER, where, sizeof where));
-    wl_outputs_stop(); // "mame_stop" to BackForceFeeder, while the server's thread still runs
+    if (g_exitCode && (code == 0 || code == 1))
+    {
+        wl_log("  its exit code given as 0x%08lx: the launcher starts the program the game handed over to", (unsigned long)g_exitCode);
+        code = (UINT)g_exitCode;
+    }
+    wl_controls_ffb_stop(); // the wheel's effects stopped, while the controls thread still runs
+    wl_outputs_stop();      // no torque left, then "mame_stop" to BackForceFeeder, while the server's thread still runs
     oExitProcess(code);
 }
 
@@ -2220,7 +2307,8 @@ static BOOL WINAPI hTerminateProcess(HANDLE process, UINT code)
             char where[128];
             wl_log("TerminateProcess(self, %u) [%s]", code, where_of(WL_CALLER, where, sizeof where));
         }
-        wl_outputs_stop(); // the agent's and the menu's "quit" too
+        wl_controls_ffb_stop(); // ExitGame, the agent's and the menu's "quit" too
+        wl_outputs_stop();
     }
     return oTerminateProcess(process, code);
 }

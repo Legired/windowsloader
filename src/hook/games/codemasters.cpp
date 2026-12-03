@@ -55,6 +55,7 @@
 #include "log.h"
 #include "segashell.h"
 #include "vdinput.h"
+#include "vscreen.h"
 
 enum
 {
@@ -87,7 +88,7 @@ static WlInput g_inputs[IN_COUNT] = {
     {"Replay", "Replay", WL_INPUT_SWITCH, 0, 1, 0},
     {"Pause", "Pause", WL_INPUT_SWITCH, 0, 1, 0},
     {"LookBack", "LookBack", WL_INPUT_SWITCH, 0, 1, 0},
-    {"Boost", "Boost", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Boost", "Nitro", WL_INPUT_SWITCH, 0, 1, 0},
     {"MusicUp", "MusicUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"MusicDown", "MusicDown", WL_INPUT_SWITCH, 0, 1, 0},
 };
@@ -179,7 +180,7 @@ static void showdown_settings(void)
 // GRID linked: its LAN discovery server (its port 12001, +0x66ca40) answers a cabinet's search only
 // when every field read matches its own; the searches say territory 0 and track pack 0, its server
 // holds 0xFFFFFFFF for both (ShellData.ini's Territory and TrackPack empty): no search was answered
-// on the cabinets (31/10, link9 to link11). The server's are made the searches' (0), the reply then
+// between two cabinets. The server's are made the searches' (0), the reply then
 // carrying what its searcher expects. Its reads traced (its server's, its searcher's of the answers,
 // +0x66c680): each value read and whether the read held, and the server's values once
 static int(__fastcall *oGridReadU32)(void *reader, void *edx, DWORD *value);
@@ -272,7 +273,10 @@ static WlSegaShell g_shell = {
 static BOOL(WINAPI *oEnumDisplaySettingsA)(LPCSTR, DWORD, DEVMODEA *);
 static BOOL WINAPI hEnumDisplaySettingsA(LPCSTR device, DWORD mode, DEVMODEA *dm)
 {
-    BOOL ok = oEnumDisplaySettingsA(device, mode, dm);
+    BOOL ok;
+    if (wl_vscreen_display_settings_a(device, mode, dm, WL_CALLER, oEnumDisplaySettingsA, &ok)) // VIRTUAL_DISPLAY's (vscreen.h)
+        return ok;
+    ok = oEnumDisplaySettingsA(device, mode, dm);
     if (!ok || wl_busy() || mode != ENUM_CURRENT_SETTINGS || !dm)
         return ok;
     int w, h;
@@ -353,6 +357,7 @@ int wl_game_codemasters(const wchar_t *exePath, const char **name, const char **
     wl_files_set_ini_override(ini_override);
     wl_display_set_internal_supported(1);
     wl_hooks_add(g_hooks, sizeof g_hooks / sizeof g_hooks[0]);
+    wl_vscreen_hooked_elsewhere_a(); // its hook answers VIRTUAL_DISPLAY too
 
     if (showdown)
     {

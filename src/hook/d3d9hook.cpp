@@ -24,9 +24,11 @@
 
 #include "agent.h"
 #include "display.h"
+#include "framestats.h"
 #include "hooks.h"
 #include "log.h"
 #include "menu.h"
+#include "vscreen.h"
 
 // vtable slots (d3d9.h declaration order)
 enum
@@ -34,6 +36,9 @@ enum
     SLOT_D3D9_CREATEDEVICE = 16,
     SLOT_D3D9EX_CREATEDEVICEEX = 20,
     SLOT_DEVICE_RESET = 16,
+    SLOT_DEVICE_CREATETEXTURE = 23,
+    SLOT_DEVICE_CREATERENDERTARGET = 28,
+    SLOT_DEVICE_CREATEDEPTHSTENCILSURFACE = 29,
     SLOT_DEVICE_PRESENT = 17,
     SLOT_DEVICE_SETTEXTURE = 65,
     SLOT_DEVICE_SETSCISSORRECT = 75,
@@ -42,13 +47,10 @@ enum
     SLOT_DEVICE_SETVERTEXDECLARATION = 87,
     SLOT_DEVICE_SETFVF = 89,
     SLOT_DEVICE_CREATEPIXELSHADER = 106,
+    SLOT_DEVICE9EX_PRESENTEX = 121,
+    SLOT_DEVICE9EX_RESETEX = 132,
     SLOT_SWAPCHAIN_PRESENT = 3,
 };
-
-static void **vtable_of(void *com)
-{
-    return *(void ***)com;
-}
 
 static void log_pp(const char *what, const D3DPRESENT_PARAMETERS *pp)
 {
@@ -60,14 +62,49 @@ static void log_pp(const char *what, const D3DPRESENT_PARAMETERS *pp)
            pp->FullScreen_RefreshRateInHz, pp->PresentationInterval);
 }
 
-// Full screen -> window, with the presentation settings a window accepts
 // The game's presentation interval: its frames' pace once presented to the hidden window (GDI)
 static UINT g_interval = D3DPRESENT_INTERVAL_ONE;
 
+// A game told a smaller screen (VIRTUAL_DISPLAY) making or resetting its device larger, at its
+// window's size or the real screen's: the screen told (its full-screen mode one of Direct3D's,
+// vscreen.cpp). Crazy Speed's Ogre resets at its window's client area (its plug-in's own
+// GetClientRect, past the game's), Dirty Drivin' asks the screen's mode (its -r 1360x768 aside):
+// both drew their 1360x768 menus in a corner of 1920x1080. Only when larger both ways: a window
+// narrower than the screen told is kept at its size, as a smaller one is (Crazy Speed on a 1280x960
+// screen, reset at 1280x960: made 1360x768, its 3D view stopped 80 pixels before the right edge;
+// at 640x480 kept, whole)
+static void told_size(D3DPRESENT_PARAMETERS *pp)
+{
+    int vw, vh;
+    if (pp && wl_vscreen_size(&vw, &vh) && (int)pp->BackBufferWidth > vw && (int)pp->BackBufferHeight > vh)
+    {
+        wl_log("  %ux%u, larger than the screen the game is told: %dx%d", pp->BackBufferWidth, pp->BackBufferHeight, vw, vh);
+        pp->BackBufferWidth = (UINT)vw;
+        pp->BackBufferHeight = (UINT)vh;
+    }
+    // A window's back buffer at its client area's size (0x0), which in a full-screen window is the
+    // real screen's, not the one told: Dirty Drivin' reset so (BORDERLESS, 1920x1080 told 1360x768)
+    // and its picture stood still on its loading text
+    else if (pp && pp->Windowed && (!pp->BackBufferWidth || !pp->BackBufferHeight) && wl_vscreen_size(&vw, &vh))
+    {
+        wl_log("  %ux%u (its window's size): the screen the game is told, %dx%d", pp->BackBufferWidth, pp->BackBufferHeight, vw, vh);
+        pp->BackBufferWidth = (UINT)vw;
+        pp->BackBufferHeight = (UINT)vh;
+    }
+}
+
+// Full screen -> window, with the presentation settings a window accepts (1 when made so); the
+// interval kept, IMMEDIATE in a window with WINDOW_VSYNC false
 static int make_windowed(D3DPRESENT_PARAMETERS *pp)
 {
     if (pp)
         g_interval = pp->PresentationInterval;
+    // [Display] WINDOW_VSYNC false: in a window, no wait for the screen (the compositor shows whole frames)
+    if (pp && !wl_display_window_vsync() && (pp->Windowed || g_wl.windowed) && pp->PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE)
+    {
+        wl_log("  interval 0x%x: IMMEDIATE in the window (WINDOW_VSYNC false)", pp->PresentationInterval);
+        pp->PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    }
     if (!g_wl.windowed || !pp || pp->Windowed)
         return 0;
     pp->Windowed = TRUE;
@@ -419,9 +456,31 @@ static HRESULT STDMETHODCALLTYPE present_out(IDirect3DDevice9 *dev, const RECT *
     return oPresent(dev, src, dst, wnd, dirty);
 }
 
+// The same for IDirect3DDevice9Ex::PresentEx, its flags kept when the game's Present shows the picture
+static HRESULT(STDMETHODCALLTYPE *oPresentEx)(IDirect3DDevice9Ex *, const RECT *, const RECT *, HWND, const RGNDATA *, DWORD);
+static HRESULT present_out_ex(IDirect3DDevice9 *dev, const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty, DWORD flags)
+{
+    if (wl_display_gdi())
+        return present_out(dev, src, dst, wnd, dirty);
+    return oPresentEx((IDirect3DDevice9Ex *)dev, src, dst, wnd, dirty, flags);
+}
+
 // The game's device; the ones Windows makes for itself in the game's process (DirectShow's video
-// renderer, quartz.dll) are left alone: same vtable, so their calls come here too
+// renderer, quartz.dll) are left alone: same vtable, so their calls come here too. Only compared,
+// never called through: the game may have released it (a device made later at the same address by
+// Windows or as a helper clears it, hCreateDevice)
 static IDirect3DDevice9 *g_gameDev;
+
+// Stage 0's texture on the game's device (2D scaling: inset_texels). No reference of windowsloader's:
+// the device holds one on the texture bound, and one of ours would keep the game's device alive
+// after its last Release (DXUT's games stop on that). Forgotten at a Reset and when the game makes
+// a device again
+static IDirect3DBaseTexture9 *g_tex0;
+
+static void keep_tex0(IDirect3DBaseTexture9 *tex)
+{
+    g_tex0 = tex;
+}
 
 static int made_by_windows(const void *caller)
 {
@@ -430,14 +489,22 @@ static int made_by_windows(const void *caller)
     return mod != g_wlModule && wl_is_system_caller(caller);
 }
 
-static volatile LONG g_presentThread; // the thread in hPresent: its swap chain's Present is d3d9's own
+static volatile LONGLONG g_presentBegan; // QueryPerformanceCounter as the game's last Present began
 
-static HRESULT STDMETHODCALLTYPE hPresent(IDirect3DDevice9 *dev, const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty)
+LONGLONG wl_d3d9_present_began(void)
+{
+    return g_presentBegan;
+}
+
+static volatile LONG g_presentThread; // the thread in game_present: its swap chain's Present is d3d9's own
+static volatile LONG g_presentExThread; // the thread in PresentEx's original: a Present from there is d3d9's own
+
+// The game's frame, from IDirect3DDevice9::Present (ex 0) or IDirect3DDevice9Ex::PresentEx (ex 1,
+// its flags kept)
+static HRESULT game_present(IDirect3DDevice9 *dev, const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty, int ex, DWORD flags)
 {
     static unsigned frames, lastFrames;
     static ULONGLONG lastTick;
-    if (dev != g_gameDev)
-        return oPresent(dev, src, dst, wnd, dirty);
     struct PresentThread
     {
         PresentThread()
@@ -452,7 +519,24 @@ static HRESULT STDMETHODCALLTYPE hPresent(IDirect3DDevice9 *dev, const RECT *src
     wl_menu_present(dev, present_out); // Tab: the menu runs here until it is closed
     wl_d3d9_take_pending_shot(dev);
     const RECT *place = wl_display_dest(); // the picture's place for the aspect ratio and the mode
-    HRESULT hr = present_out(dev, src || dst ? src : wl_display_source(), dst ? dst : place, wnd, dirty);
+    wnd = wl_display_present_window(wnd);
+    LARGE_INTEGER began;
+    QueryPerformanceCounter(&began);
+    g_presentBegan = began.QuadPart;
+    wl_framestats_present_begin();
+    HRESULT hr;
+    if (ex)
+    {
+        InterlockedExchange(&g_presentExThread, (LONG)GetCurrentThreadId());
+        hr = present_out_ex(dev, src || dst ? src : wl_display_source(), dst ? dst : place, wnd, dirty, flags);
+        InterlockedExchange(&g_presentExThread, 0);
+    }
+    else
+        hr = present_out(dev, src || dst ? src : wl_display_source(), dst ? dst : place, wnd, dirty);
+    wl_framestats_present_end();
+    // PresentEx with D3DPRESENT_DONOTWAIT, the GPU still busy: nothing presented, the game asks again
+    if (hr == D3DERR_WASSTILLDRAWING)
+        return hr;
     InterlockedIncrement(&g_frames);
 
     // A lost device (screen locked, remote desktop minimized) draws nothing until the game resets it
@@ -490,25 +574,49 @@ static HRESULT STDMETHODCALLTYPE hPresent(IDirect3DDevice9 *dev, const RECT *src
     return hr;
 }
 
+static HRESULT STDMETHODCALLTYPE hPresent(IDirect3DDevice9 *dev, const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty)
+{
+    if (dev != g_gameDev || g_presentExThread == (LONG)GetCurrentThreadId())
+        return oPresent(dev, src, dst, wnd, dirty);
+    return game_present(dev, src, dst, wnd, dirty, 0, 0);
+}
+
+// A Direct3D 9Ex game's PresentEx goes the way of Present; d3d9's own call from the device's
+// Present (or from the menu's) is left as it is
+static HRESULT STDMETHODCALLTYPE hPresentEx(IDirect3DDevice9Ex *dev, const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty, DWORD flags)
+{
+    if ((IDirect3DDevice9 *)dev != g_gameDev || g_presentThread == (LONG)GetCurrentThreadId())
+        return oPresentEx(dev, src, dst, wnd, dirty, flags);
+    static int told;
+    if (!told++)
+        wl_log("IDirect3DDevice9Ex::PresentEx: the game presents by it (flags 0x%lx)", flags);
+    return game_present(dev, src, dst, wnd, dirty, 1, flags);
+}
+
 // A game presenting through its device's implicit swap chain (IDirect3DSwapChain9::Present: Storm
 // Racer G) goes the way of the device's Present; d3d9's own call from the device's Present, and
-// the other swap chains, are left as they are
+// the other swap chains, are left as they are. The swap chain's device is asked (the one presenting,
+// alive), compared with the game's
 static HRESULT(STDMETHODCALLTYPE *oSwapChainPresent)(IDirect3DSwapChain9 *, const RECT *, const RECT *, HWND, const RGNDATA *, DWORD);
 static HRESULT STDMETHODCALLTYPE hSwapChainPresent(IDirect3DSwapChain9 *sc, const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty,
                                                    DWORD flags)
 {
     if (g_presentThread == (LONG)GetCurrentThreadId() || !g_gameDev)
         return oSwapChainPresent(sc, src, dst, wnd, dirty, flags);
+    IDirect3DDevice9 *dev = NULL;
+    if (FAILED(sc->GetDevice(&dev)) || !dev)
+        return oSwapChainPresent(sc, src, dst, wnd, dirty, flags);
     IDirect3DSwapChain9 *implicit = NULL;
-    int ours = SUCCEEDED(g_gameDev->GetSwapChain(0, &implicit)) && implicit == sc;
+    int ours = dev == g_gameDev && SUCCEEDED(dev->GetSwapChain(0, &implicit)) && implicit == sc;
     if (implicit)
         implicit->Release();
+    dev->Release(); // the swap chain keeps it
     if (!ours)
         return oSwapChainPresent(sc, src, dst, wnd, dirty, flags);
     static int told;
     if (!told++)
         wl_log("IDirect3DSwapChain9::Present: the game presents through its device's swap chain");
-    return hPresent(g_gameDev, src, dst, wnd, dirty);
+    return game_present(dev, src, dst, wnd, dirty, 0, 0);
 }
 
 // The window set for the display mode, the picture placed in it (display.cpp)
@@ -519,12 +627,44 @@ static void after_device(const D3DPRESENT_PARAMETERS *pp, HWND focus, int forced
         wl_display_device(pp->hDeviceWindow ? pp->hDeviceWindow : focus, pp);
 }
 
-static HRESULT(STDMETHODCALLTYPE *oReset)(IDirect3DDevice9 *, D3DPRESENT_PARAMETERS *);
-static HRESULT STDMETHODCALLTYPE hReset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *pp)
+// A windowed device of 0x0 takes its window's client area: the one the game asked for when Windows
+// made the window smaller (larger than the screen: Battle Gear 4's 800x600 shrunk to 800x231 on a
+// 1920x240 screen, the game then crashed reading what it had not made for that size)
+static void asked_size(D3DPRESENT_PARAMETERS *pp, HWND focus)
 {
-    if (dev != g_gameDev)
-        return oReset(dev, pp);
-    log_pp("Reset", pp);
+    if (!pp || !pp->Windowed || (pp->BackBufferWidth && pp->BackBufferHeight))
+        return;
+    HWND wnd = pp->hDeviceWindow ? pp->hDeviceWindow : focus;
+    int w, h;
+    RECT r;
+    if (!wl_window_asked_client(wnd, &w, &h) || !GetClientRect(wnd, &r) || (r.right >= w && r.bottom >= h))
+        return;
+    wl_log("  back buffer at the window's asked client area, %dx%d (Windows made the window smaller: %ldx%ld)", w, h, r.right, r.bottom);
+    if (!pp->BackBufferWidth)
+        pp->BackBufferWidth = (UINT)w;
+    if (!pp->BackBufferHeight)
+        pp->BackBufferHeight = (UINT)h;
+}
+
+// A game whose Reset with its device's own settings, the device not lost, is not made (by its
+// module): Road Fighters 3D's at the end of a game, after which its effects could
+// not be made again (D3DXCreateEffect: E_OUTOFMEMORY) and it crashed (jgt.dll+0x1d3804)
+static int g_keepSameReset;
+
+void wl_d3d9_keep_same_reset(void)
+{
+    g_keepSameReset = 1;
+}
+
+static HRESULT(STDMETHODCALLTYPE *oReset)(IDirect3DDevice9 *, D3DPRESENT_PARAMETERS *);
+static HRESULT(STDMETHODCALLTYPE *oResetEx)(IDirect3DDevice9Ex *, D3DPRESENT_PARAMETERS *, D3DDISPLAYMODEEX *);
+static volatile LONG g_resetThread; // the thread in Reset's or ResetEx's original: the other one from there is d3d9's own
+
+// The game's device reset, by IDirect3DDevice9::Reset (ex 0) or IDirect3DDevice9Ex::ResetEx (ex 1,
+// with its full-screen mode)
+static HRESULT game_reset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *pp, int ex, D3DDISPLAYMODEEX *mode)
+{
+    log_pp(ex ? "ResetEx" : "Reset", pp);
     // Settings that can only fail (no swap effect), the back buffer's size unchanged: nothing to
     // reset, the device's settings given back and the Reset told done. The DirectX SDK framework's
     // Reset after its window was moved or sized (Battle Gear 4 Tuned, +0xe3f0: its copy of the
@@ -547,21 +687,66 @@ static HRESULT STDMETHODCALLTYPE hReset(IDirect3DDevice9 *dev, D3DPRESENT_PARAME
             return D3D_OK;
         }
     }
+    if (g_keepSameReset && pp && dev->TestCooperativeLevel() == D3D_OK)
+    {
+        IDirect3DSwapChain9 *sc = NULL;
+        D3DPRESENT_PARAMETERS cur;
+        int same = SUCCEEDED(dev->GetSwapChain(0, &sc)) && sc && SUCCEEDED(sc->GetPresentParameters(&cur)) &&
+                   (!pp->BackBufferWidth || pp->BackBufferWidth == cur.BackBufferWidth) &&
+                   (!pp->BackBufferHeight || pp->BackBufferHeight == cur.BackBufferHeight) &&
+                   pp->BackBufferFormat == cur.BackBufferFormat && pp->MultiSampleType == cur.MultiSampleType &&
+                   pp->Windowed == cur.Windowed && pp->EnableAutoDepthStencil == cur.EnableAutoDepthStencil &&
+                   (!pp->EnableAutoDepthStencil || pp->AutoDepthStencilFormat == cur.AutoDepthStencilFormat);
+        if (sc)
+            sc->Release();
+        if (same)
+        {
+            wl_log("  the device's own settings, the device not lost: not reset (its resources made again on the same device)");
+            return D3D_OK;
+        }
+    }
+    told_size(pp);
     wl_menu_device_reset();
     gdi_release(); // its render target, in the default pool, would make the Reset fail
+    keep_tex0(NULL); // the same for the texture kept
     int forced = make_windowed(pp);
+    {
+        D3DDEVICE_CREATION_PARAMETERS cp = {};
+        dev->GetCreationParameters(&cp);
+        asked_size(pp, cp.hFocusWindow);
+    }
     if (forced)
         wl_log("  kept in a window");
-    wl_display_prepare(pp);
-    HRESULT hr = oReset(dev, pp);
+    {
+        D3DDEVICE_CREATION_PARAMETERS cp = {};
+        dev->GetCreationParameters(&cp);
+        wl_display_prepare(pp, cp.hFocusWindow);
+    }
+    InterlockedExchange(&g_resetThread, (LONG)GetCurrentThreadId());
+    HRESULT hr = ex ? oResetEx((IDirect3DDevice9Ex *)dev, pp, pp && pp->Windowed ? NULL : mode) : oReset(dev, pp); // a window takes no mode
+    InterlockedExchange(&g_resetThread, 0);
     if (SUCCEEDED(hr))
     {
         D3DDEVICE_CREATION_PARAMETERS cp = {};
         dev->GetCreationParameters(&cp);
         after_device(pp, cp.hFocusWindow, forced);
     }
-    wl_log("Reset -> 0x%08lx", hr);
+    wl_log("%s -> 0x%08lx", ex ? "ResetEx" : "Reset", hr);
     return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE hReset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *pp)
+{
+    if (dev != g_gameDev || g_resetThread == (LONG)GetCurrentThreadId())
+        return oReset(dev, pp);
+    return game_reset(dev, pp, 0, NULL);
+}
+
+static HRESULT STDMETHODCALLTYPE hResetEx(IDirect3DDevice9Ex *dev, D3DPRESENT_PARAMETERS *pp, D3DDISPLAYMODEEX *mode)
+{
+    if ((IDirect3DDevice9 *)dev != g_gameDev || g_resetThread == (LONG)GetCurrentThreadId())
+        return oResetEx(dev, pp, mode);
+    return game_reset(dev, pp, 1, mode);
 }
 
 // ------------------------------------------------------------------------------
@@ -608,8 +793,6 @@ static UINT vertices_of(D3DPRIMITIVETYPE type, UINT prims)
         return 0;
     }
 }
-
-static IDirect3DBaseTexture9 *g_tex0; // stage 0's texture, only looked at in the draws that follow
 
 // A sprite drawn larger than its texels samples half a texel beyond its edges, where its texture
 // wraps or its neighbour in the atlas starts: lines between the tiles. Its texture coordinates are
@@ -693,8 +876,8 @@ static HRESULT STDMETHODCALLTYPE hSetFVF(IDirect3DDevice9 *dev, DWORD fvf)
 static HRESULT(STDMETHODCALLTYPE *oSetTexture)(IDirect3DDevice9 *, DWORD, IDirect3DBaseTexture9 *);
 static HRESULT STDMETHODCALLTYPE hSetTexture(IDirect3DDevice9 *dev, DWORD stage, IDirect3DBaseTexture9 *tex)
 {
-    if (stage == 0)
-        g_tex0 = tex;
+    if (stage == 0 && dev == g_gameDev)
+        keep_tex0(tex);
     return oSetTexture(dev, stage, tex);
 }
 
@@ -838,17 +1021,193 @@ static HRESULT STDMETHODCALLTYPE hCreatePixelShader(IDirect3DDevice9 *dev, const
     return SUCCEEDED(hr) ? hr : oCreatePixelShader(dev, code, out);
 }
 
+// A resource the game cannot make, logged (its first ones): a game that goes on without it reads
+// a null pointer later (Road Fighters 3D after its end of game's Reset)
+static int g_createFails;
+static void create_failed(const char *what, UINT w, UINT h, int format, DWORD extra, HRESULT hr, void *caller)
+{
+    char where[128];
+    if (g_createFails++ < 16)
+        wl_log("%s %ux%u format=%d (0x%lx) -> 0x%08lx [%s]", what, w, h, format, extra, hr, wl_where(caller, where, sizeof where));
+}
+// A game whose Bink videos decode into its own textures (BinkRegisterFrameBuffers): Bink builds
+// each frame from the previous one, read back from them. Made in video memory and dynamic (L8, one
+// per plane), their locks gave back zeros on today's drivers: the blocks a frame left as they were
+// came out green (Cars' Disney and Pixar logos; its device a Direct3D 9Ex one, where
+// managed textures do not exist). Each such texture gets a copy in memory (its private data,
+// released with it): the game's locks are given that copy, which keeps the last frame, and the
+// unlock sends it to the texture (wl_d3d9_video_textures_managed)
+static int g_videoManaged;
+
+void wl_d3d9_video_textures_managed(void)
+{
+    g_videoManaged = 1;
+}
+
+static const GUID WL_SHADOW_GUID = {0x7c1d3a52, 0x5b0e, 0x4d8a, {0x9a, 0x61, 0x2f, 0x43, 0x8e, 0x15, 0xc7, 0x09}};
+
+struct Shadow : IUnknown
+{
+    LONG refs;
+    UINT w, h;
+    int locked;
+    unsigned char *data;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override
+    {
+        if (id == IID_IUnknown)
+        {
+            *out = this;
+            AddRef();
+            return S_OK;
+        }
+        *out = NULL;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef(void) override
+    {
+        return (ULONG)InterlockedIncrement(&refs);
+    }
+    ULONG STDMETHODCALLTYPE Release(void) override
+    {
+        LONG n = InterlockedDecrement(&refs);
+        if (!n)
+        {
+            free(data);
+            delete this;
+        }
+        return (ULONG)n;
+    }
+};
+
+static Shadow *shadow_of(IDirect3DTexture9 *t)
+{
+    IUnknown *u = NULL;
+    DWORD size = sizeof u;
+    if (FAILED(t->GetPrivateData(WL_SHADOW_GUID, &u, &size)) || !u)
+        return NULL;
+    u->Release(); // the texture keeps its own reference
+    return (Shadow *)u;
+}
+
+static HRESULT(STDMETHODCALLTYPE *oTexLockRect)(IDirect3DTexture9 *, UINT, D3DLOCKED_RECT *, const RECT *, DWORD);
+static HRESULT(STDMETHODCALLTYPE *oTexUnlockRect)(IDirect3DTexture9 *, UINT);
+
+static HRESULT STDMETHODCALLTYPE hTexLockRect(IDirect3DTexture9 *t, UINT level, D3DLOCKED_RECT *lr, const RECT *r, DWORD flags)
+{
+    Shadow *sh = level == 0 && lr ? shadow_of(t) : NULL;
+    if (!sh)
+        return oTexLockRect(t, level, lr, r, flags);
+    sh->locked = 1;
+    lr->Pitch = (INT)sh->w;
+    lr->pBits = sh->data + (r ? (size_t)r->top * sh->w + r->left : 0);
+    return D3D_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE hTexUnlockRect(IDirect3DTexture9 *t, UINT level)
+{
+    Shadow *sh = level == 0 ? shadow_of(t) : NULL;
+    if (!sh)
+        return oTexUnlockRect(t, level);
+    if (!sh->locked)
+        return D3DERR_INVALIDCALL;
+    sh->locked = 0;
+    D3DLOCKED_RECT lr;
+    HRESULT hr = oTexLockRect(t, 0, &lr, NULL, D3DLOCK_DISCARD);
+    if (FAILED(hr))
+        return D3D_OK; // the copy kept: sent at the next unlock
+    for (UINT y = 0; y < sh->h; y++)
+        memcpy((unsigned char *)lr.pBits + (size_t)y * lr.Pitch, sh->data + (size_t)y * sh->w, sh->w);
+    return oTexUnlockRect(t, 0);
+}
+
+static void video_shadow(IDirect3DTexture9 *t, UINT w, UINT h)
+{
+    Shadow *sh = new Shadow();
+    sh->refs = 1;
+    sh->w = w;
+    sh->h = h;
+    sh->locked = 0;
+    sh->data = (unsigned char *)calloc((size_t)w * h, 1);
+    IUnknown *u = sh;
+    if (!sh->data || FAILED(t->SetPrivateData(WL_SHADOW_GUID, u, sizeof u, D3DSPD_IUNKNOWN)))
+    {
+        sh->Release();
+        return;
+    }
+    sh->Release(); // the texture holds it now
+    static int hooked, told;
+    if (!hooked++)
+    {
+        void **vt = *(void ***)t;
+        wl_hook_code(vt[19], (void *)hTexLockRect, (void **)&oTexLockRect, "IDirect3DTexture9::LockRect (video planes)");
+        wl_hook_code(vt[20], (void *)hTexUnlockRect, (void **)&oTexUnlockRect, "IDirect3DTexture9::UnlockRect (video planes)");
+    }
+    if (told++ < 4)
+        wl_log("CreateTexture %ux%u L8 dynamic: a copy in memory for its locks (its video's planes, read back by Bink)", w, h);
+}
+
+static HRESULT(STDMETHODCALLTYPE *oCreateTexture)(IDirect3DDevice9 *, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture9 **, HANDLE *);
+static HRESULT STDMETHODCALLTYPE hCreateTexture(IDirect3DDevice9 *dev, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool,
+                                                IDirect3DTexture9 **out, HANDLE *shared)
+{
+    HRESULT hr = oCreateTexture(dev, w, h, levels, usage, format, pool, out, shared);
+    if (FAILED(hr))
+        create_failed("CreateTexture", w, h, (int)format, usage | (DWORD)pool << 24, hr, WL_CALLER);
+    else if (g_videoManaged && format == D3DFMT_L8 && (usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_DEFAULT && levels == 1 && out && *out)
+        video_shadow(*out, w, h);
+    return hr;
+}
+static HRESULT(STDMETHODCALLTYPE *oCreateRenderTarget)(IDirect3DDevice9 *, UINT, UINT, D3DFORMAT, D3DMULTISAMPLE_TYPE, DWORD, BOOL, IDirect3DSurface9 **,
+                                                       HANDLE *);
+static HRESULT STDMETHODCALLTYPE hCreateRenderTarget(IDirect3DDevice9 *dev, UINT w, UINT h, D3DFORMAT format, D3DMULTISAMPLE_TYPE ms, DWORD quality,
+                                                     BOOL lockable, IDirect3DSurface9 **out, HANDLE *shared)
+{
+    HRESULT hr = oCreateRenderTarget(dev, w, h, format, ms, quality, lockable, out, shared);
+    if (FAILED(hr))
+        create_failed("CreateRenderTarget", w, h, (int)format, (DWORD)ms, hr, WL_CALLER);
+    return hr;
+}
+static HRESULT(STDMETHODCALLTYPE *oCreateDepthStencilSurface)(IDirect3DDevice9 *, UINT, UINT, D3DFORMAT, D3DMULTISAMPLE_TYPE, DWORD, BOOL,
+                                                              IDirect3DSurface9 **, HANDLE *);
+static HRESULT STDMETHODCALLTYPE hCreateDepthStencilSurface(IDirect3DDevice9 *dev, UINT w, UINT h, D3DFORMAT format, D3DMULTISAMPLE_TYPE ms,
+                                                            DWORD quality, BOOL discard, IDirect3DSurface9 **out, HANDLE *shared)
+{
+    HRESULT hr = oCreateDepthStencilSurface(dev, w, h, format, ms, quality, discard, out, shared);
+    if (FAILED(hr))
+        create_failed("CreateDepthStencilSurface", w, h, (int)format, (DWORD)ms, hr, WL_CALLER);
+    return hr;
+}
+
 static void hook_device(IDirect3DDevice9 *dev)
 {
-    static int done;
-    if (done || !dev)
+    static int done, doneEx;
+    if (!dev)
+        return;
+    // A Direct3D 9Ex device: its PresentEx and ResetEx too (the first such device's vtable, maybe
+    // after a plain device's)
+    IDirect3DDevice9Ex *ex = NULL;
+    if (!doneEx && SUCCEEDED(dev->QueryInterface(__uuidof(IDirect3DDevice9Ex), (void **)&ex)) && ex)
+    {
+        doneEx = 1;
+        void **vtx = vtable_of(ex);
+        wl_hook_code(vtx[SLOT_DEVICE9EX_PRESENTEX], (void *)hPresentEx, (void **)&oPresentEx, "IDirect3DDevice9Ex::PresentEx");
+        wl_hook_code(vtx[SLOT_DEVICE9EX_RESETEX], (void *)hResetEx, (void **)&oResetEx, "IDirect3DDevice9Ex::ResetEx");
+        ex->Release();
+    }
+    if (done)
         return;
     done = 1;
     void **vt = vtable_of(dev);
+    if (wl_d3d9_zero_projection_on())
+        wl_d3d9_zero_projection_hooks(vt);
     if (g_psTokens)
         wl_hook_code(vt[SLOT_DEVICE_CREATEPIXELSHADER], (void *)hCreatePixelShader, (void **)&oCreatePixelShader, "IDirect3DDevice9::CreatePixelShader");
     wl_hook_code(vt[SLOT_DEVICE_PRESENT], (void *)hPresent, (void **)&oPresent, "IDirect3DDevice9::Present");
     wl_hook_code(vt[SLOT_DEVICE_RESET], (void *)hReset, (void **)&oReset, "IDirect3DDevice9::Reset");
+    wl_hook_code(vt[SLOT_DEVICE_CREATETEXTURE], (void *)hCreateTexture, (void **)&oCreateTexture, "IDirect3DDevice9::CreateTexture");
+    wl_hook_code(vt[SLOT_DEVICE_CREATERENDERTARGET], (void *)hCreateRenderTarget, (void **)&oCreateRenderTarget, "IDirect3DDevice9::CreateRenderTarget");
+    wl_hook_code(vt[SLOT_DEVICE_CREATEDEPTHSTENCILSURFACE], (void *)hCreateDepthStencilSurface, (void **)&oCreateDepthStencilSurface,
+                 "IDirect3DDevice9::CreateDepthStencilSurface");
     if (g_2dW > 0)
     {
         wl_hook_code(vt[SLOT_DEVICE_SETFVF], (void *)hSetFVF, (void **)&oSetFVF, "IDirect3DDevice9::SetFVF");
@@ -872,6 +1231,37 @@ static void hook_device(IDirect3DDevice9 *dev)
 // IDirect3D9 / IDirect3D9Ex
 // ------------------------------------------------------------------------------
 
+// A game drawing on one thread and loading its textures on another, its device not made
+// D3DCREATE_MULTITHREADED: Direct3D then serialises their calls (wl_d3d9_multithreaded). Storm
+// Rider's loader (d3dx9's CreateTexture) and its frames met in the graphics driver, which waited
+// for good: about one game in three stopped on the bike's loading
+static int g_multithreaded;
+
+void wl_d3d9_multithreaded(void)
+{
+    g_multithreaded = 1;
+}
+
+static DWORD behavior_flags(DWORD behavior)
+{
+    if (g_multithreaded && !(behavior & D3DCREATE_MULTITHREADED))
+    {
+        wl_log("  behavior 0x%lx: D3DCREATE_MULTITHREADED added (its textures loaded on another thread)", behavior);
+        behavior |= D3DCREATE_MULTITHREADED;
+    }
+    return behavior;
+}
+
+// A device not the game's made at the address of the game's: the game released that one, forgotten
+static void not_the_game(HRESULT hr, IDirect3DDevice9 *dev)
+{
+    if (SUCCEEDED(hr) && dev && dev == g_gameDev)
+    {
+        wl_log("  at the address of the game's device, which it released: that one forgotten");
+        g_gameDev = NULL;
+    }
+}
+
 static HRESULT(STDMETHODCALLTYPE *oCreateDevice)(IDirect3D9 *, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS *, IDirect3DDevice9 **);
 static HRESULT STDMETHODCALLTYPE hCreateDevice(IDirect3D9 *d3d, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD behavior, D3DPRESENT_PARAMETERS *pp,
                                                IDirect3DDevice9 **out)
@@ -882,16 +1272,31 @@ static HRESULT STDMETHODCALLTYPE hCreateDevice(IDirect3D9 *d3d, UINT adapter, D3
     {
         HRESULT hr = oCreateDevice(d3d, adapter, type, focus, behavior, pp, out);
         wl_log("CreateDevice -> 0x%08lx, Windows' own device (a video's): left alone", hr);
+        not_the_game(hr, out ? (IDirect3DDevice9 *)*out : NULL);
         return hr;
     }
+    behavior = behavior_flags(behavior);
     log_pp("  asked", pp);
+    if (wl_display_dxgi_shown())
+    {
+        // A helper device of a game that shows its picture by DXGI (Mario Kart DX's Direct3D 9Ex at
+        // its window's size): its picture's size and place left as the swap chain set them
+        int forced = make_windowed(pp);
+        HRESULT hr = oCreateDevice(d3d, adapter, type, focus, behavior, pp, out);
+        wl_log("CreateDevice -> 0x%08lx, a helper of the game's (its picture is the DXGI swap chain's): left alone%s", hr, forced ? ", kept in a window" : "");
+        not_the_game(hr, out ? (IDirect3DDevice9 *)*out : NULL);
+        return hr;
+    }
     D3DADAPTER_IDENTIFIER9 id;
     if (SUCCEEDED(d3d->GetAdapterIdentifier(adapter, 0, &id)))
         wl_log("  on %s", id.Description);
+    told_size(pp);
     int forced = make_windowed(pp);
     if (forced)
         wl_log("  kept in a window");
-    wl_display_prepare(pp);
+    asked_size(pp, focus);
+    wl_display_prepare(pp, focus);
+    keep_tex0(NULL); // the previous device's texture let go
     HRESULT hr = oCreateDevice(d3d, adapter, type, focus, behavior, pp, out);
     if (SUCCEEDED(hr) && out)
         g_gameDev = *out;
@@ -914,9 +1319,23 @@ static HRESULT STDMETHODCALLTYPE hCreateDeviceEx(IDirect3D9Ex *d3d, UINT adapter
     {
         HRESULT hr = oCreateDeviceEx(d3d, adapter, type, focus, behavior, pp, mode, out);
         wl_log("CreateDeviceEx -> 0x%08lx, Windows' own device (a video's): left alone", hr);
+        not_the_game(hr, out ? (IDirect3DDevice9 *)*out : NULL);
         return hr;
     }
+    behavior = behavior_flags(behavior);
     log_pp("  asked", pp);
+    if (wl_display_dxgi_shown())
+    {
+        // A helper device of a game that shows its picture by DXGI (Mario Kart DX's Direct3D 9Ex at
+        // its window's size): its picture's size and place left as the swap chain set them
+        int forced = make_windowed(pp);
+        if (forced)
+            mode = NULL;
+        HRESULT hr = oCreateDeviceEx(d3d, adapter, type, focus, behavior, pp, mode, out);
+        wl_log("CreateDeviceEx -> 0x%08lx, a helper of the game's (its picture is the DXGI swap chain's): left alone%s", hr, forced ? ", kept in a window" : "");
+        not_the_game(hr, out ? (IDirect3DDevice9 *)*out : NULL);
+        return hr;
+    }
     D3DADAPTER_IDENTIFIER9 id;
     if (SUCCEEDED(d3d->GetAdapterIdentifier(adapter, 0, &id)))
         wl_log("  on %s", id.Description);
@@ -926,7 +1345,9 @@ static HRESULT STDMETHODCALLTYPE hCreateDeviceEx(IDirect3D9Ex *d3d, UINT adapter
         mode = NULL; // a windowed device takes no display mode
         wl_log("  kept in a window");
     }
-    wl_display_prepare(pp);
+    asked_size(pp, focus);
+    wl_display_prepare(pp, focus);
+    keep_tex0(NULL);
     HRESULT hr = oCreateDeviceEx(d3d, adapter, type, focus, behavior, pp, mode, out);
     if (SUCCEEDED(hr) && out)
         g_gameDev = *out;
@@ -952,6 +1373,7 @@ static IDirect3D9 *WINAPI hDirect3DCreate9(UINT sdk)
         hooked = 1;
         wl_hook_code(vtable_of(d3d)[SLOT_D3D9_CREATEDEVICE], (void *)hCreateDevice, (void **)&oCreateDevice, "IDirect3D9::CreateDevice");
     }
+    wl_vscreen_d3d9(d3d); // its modes, when the game is told another screen or looks for its sizes
     return d3d;
 }
 

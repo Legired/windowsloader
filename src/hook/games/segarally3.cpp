@@ -31,6 +31,7 @@
 // windowsloader never loads inpout32 (ioports.cpp): the writes come here.
 
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -44,6 +45,7 @@
 #include "lang.h"
 #include "link.h"
 #include "log.h"
+#include "menu.h"
 #include "outputs.h"
 #include "vhid.h"
 
@@ -205,8 +207,12 @@ static void read_calibration(const wchar_t *gameDir)
 // With REVO_DIR: Revo's tracks found there are added as hidden nodes (their folders redirected
 // there, their time limits those of the Sega Rally 3 track of their environment); the page lists
 // the environments first, then, the page opened again, that environment's tracks; the position
-// chosen is turned into the track's id, and the vote keeps a Revo track chosen. Not in a link (each
-// cabinet would vote its own).
+// chosen is turned into the track's id, and the vote counts every track (link_vote). Linked: each
+// cabinet sends its player's choice by its id (a Revo track's from its place in the list of the 24,
+// the same on every cabinet with the same tracks), every cabinet votes on the same data, the host
+// gives the race's track by its name (+0x1b9190); the network id made from the Revo tracks found
+// keeps a cabinet from linking with one of other tracks or without Revo. Revo's championships stay
+// off in a link.
 #if defined(_M_IX86)
 enum
 {
@@ -256,10 +262,12 @@ static struct
 {
     const char *base;
     int env;
+    int slot;      // its place in g_revoTracks: its id is the database's last + 1 + slot
     int id;
     char text[24]; // its name's text id: WL_REVO_<base>
 } g_revo[REVO_MAX];
 static int g_revoCount;
+static unsigned g_revoMask; // the Revo tracks found, bit n for g_revoTracks[n]
 static unsigned g_firstRevoId = 0xFFFFFFFF; // the vote's: an id from there on is a Revo track
 static void *g_curTrackAddr, *g_dbAddr;     // 0x9dbdb0 (the track chosen), 0xb2a850 (the database)
 static volatile LONG g_dbDone;
@@ -275,6 +283,7 @@ static int g_itemCount;
 static volatile LONG g_pass; // 0: the environments, 1: an environment's tracks, 2: the championships
 static int g_env;
 static volatile LONG g_menuActive; // the page's list is ours
+static volatile LONG g_champPage; // the championships' list shown (state 3 to our page, then 4)
 
 static void revo_champs(void);
 
@@ -315,7 +324,10 @@ static int revo_database(void)
         unsigned *n = (unsigned *)VirtualAlloc(NULL, 0x40, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (!n)
             break;
-        g_revo[i].id = (int)(maxId + 1 + i);
+        // Linked, the cabinets send each other their player's track by its id (+0x1afd80): an id of
+        // the list's place, the same on every cabinet with the same Revo tracks (the network id,
+        // revo_setup, keeps the others apart), whichever folders another has
+        g_revo[i].id = (int)(maxId + 1 + g_revo[i].slot);
         n[0] = 0;
         n[1] = (unsigned)g_revo[i].id;
         n[2] = g_envs[e].surface;
@@ -332,7 +344,8 @@ static int revo_database(void)
     *(unsigned char **)(db + 0xc) = more;
     revo_champs();
     InterlockedExchange(&g_dbDone, 1);
-    wl_log("segarally3: Revo: %d tracks added to the database (ids %u to %u, after %d)", g_revoCount, maxId + 1, maxId + g_revoCount, count);
+    wl_log("segarally3: Revo: %d tracks added to the database (ids %u to %u by their place in the list of %d, after %d)", g_revoCount,
+           maxId + 1 + g_revo[0].slot, maxId + 1 + g_revo[g_revoCount - 1].slot, REVO_MAX, count);
     return 1;
 }
 
@@ -372,6 +385,7 @@ static int g_champCount;
 static int g_champsOn; // the championships' page installed (revo_setup)
 static wchar_t g_champNames[CHAMP_MAX][40];
 static unsigned g_champHashes[CHAMP_MAX];
+static int g_champHashesDone;
 
 static const wchar_t *__fastcall revo_text_by_hash(void *language, void *edx, unsigned hash)
 {
@@ -385,9 +399,15 @@ static const wchar_t *__fastcall revo_text_by_hash(void *language, void *edx, un
             g_envHashes[e] = g_envTextIds[e] ? hashOf(language, NULL, g_envTextIds[e]) : 0;
         for (int i = 0; i < g_revoCount; i++)
             g_trackHashes[i] = hashOf(language, NULL, g_revo[i].text);
+        g_hashesDone = 1;
+    }
+    // The championships' hashes once they are made (revo_database, at the first listing): a lookup
+    // before then leaves them to a later one
+    if (!g_champHashesDone && g_dbDone > 0)
+    {
         for (int k = 0; k < g_champCount; k++)
             g_champHashes[k] = hashOf(language, NULL, g_champs[k].text);
-        g_hashesDone = 1;
+        g_champHashesDone = 1;
     }
     for (int e = 0; e < ENV_COUNT; e++)
         if (g_envTextIds[e] && hash == g_envHashes[e])
@@ -395,7 +415,7 @@ static const wchar_t *__fastcall revo_text_by_hash(void *language, void *edx, un
     for (int i = 0; i < g_revoCount; i++)
         if (hash == g_trackHashes[i])
             return revo_text(language, edx, g_revo[i].text);
-    for (int k = 0; k < g_champCount; k++)
+    for (int k = 0; g_champHashesDone && k < g_champCount; k++)
         if (hash == g_champHashes[k])
             return revo_text(language, edx, g_champs[k].text);
     return NULL;
@@ -632,9 +652,18 @@ static void __cdecl fill_list(void *selector, void *caller)
 {
     // The menu's cards are made once, when the menu is (+0x22d710), one per entry of this list: the
     // environments' then, at least as many as an environment's tracks
-    if (caller == VA(0x62d22a))
+    // A selection left half way (linked: back to the lobby from a track select, the other cabinet
+    // gone) left an environment's tracks listed, 1 for Lakeside: the menu made again then had 1 card,
+    // and the next environments' page (6) went past it (+0x228ea9). The menu's new
+    // cards always from the longest lists, the cards pack of the last page released (its cards gone)
+    int making = caller == VA(0x62d22a);
+    if (making)
+    {
         g_cardCount = 0; // the menu's cards about to be made
-    if (g_revoCount && !g_itemCount && !wl_link_count() && revo_database())
+        cards_pack_release();
+        InterlockedExchange(&g_champPage, 0);
+    }
+    if (g_revoCount && (!g_itemCount || making) && revo_database())
     {
         // the longest of the lists shown on that page: as many cards
         InterlockedExchange(&g_pass, 0);
@@ -642,7 +671,7 @@ static void __cdecl fill_list(void *selector, void *caller)
         if (g_champsOn && g_champCount > g_itemCount)
             revo_champ_items();
     }
-    if (!g_revoCount || wl_link_count() || !revo_database() || !g_itemCount)
+    if (!g_revoCount || !revo_database() || !g_itemCount)
     {
         InterlockedExchange(&g_menuActive, 0);
         call_fill(selector);
@@ -730,7 +759,6 @@ static void open_track_page(void)
 // A championship's 4 stages written over the database's (the game's own kept aside first), the
 // player's track its first stage's
 static int g_stagesGame[4], g_stagesKept;
-static volatile LONG g_champPage; // the championships' list shown (state 3 to our page, then 4)
 
 static void champ_apply(int k)
 {
@@ -810,7 +838,7 @@ static int __cdecl state9(int *machine)
     {
         InterlockedExchange(&g_pass, 0);
         revo_env_items();
-        if (g_revoCount && !wl_link_count())
+        if (g_revoCount)
         {
             cards_pack_load();
             cards_pictures();
@@ -864,7 +892,10 @@ static int __cdecl state10(int *machine)
             wl_log("segarally3: Revo: environment %s chosen (%s), %d tracks", names[g_env], chosen ? "confirmed" : "time over", g_itemCount);
             ((int(__cdecl *)(int, int, int, int))VA(0x666be0))(0, 0x17, 0, 0);
             cards_pictures();
-            *(unsigned __int64 *)VA(0xae31c8) = menu_now();
+            // Its own 15 s; linked, what is left of the environments' (the other cabinets wait for
+            // this one's choice, +0x24f030), 5 s at least
+            unsigned __int64 now = menu_now();
+            *(unsigned __int64 *)VA(0xae31c8) = !wl_link_count() ? now : now - started < 10000 ? started : now - 10000;
             return 10;
         }
     }
@@ -874,20 +905,100 @@ static int __cdecl state10(int *machine)
     return next;
 }
 
-// The vote's result (+0x24efca, the id in eax): the track chosen when it is a Revo one
+// The vote (+0x24ed00), linked or not, every cabinet on the same data: the players' cars (their ids
+// on its stack, +0x28 + 8 n, n < [+0x10], kept when their +0x2d8/+0x2dc are [+0x20]/[+0x24]),
+// each car's track at +0x2e8 (sent by its cabinet as an id, +0x1afd80); the game's counts only
+// Tropical4, Canyon4 and Alpine4 (by name), the most voted, Tropical4 first on a tie, then Canyon4,
+// Tropical4 without a vote. Ours at its end (+0x24efca, its result in eax), when a Revo track is
+// among the choices: every track counted by its id, the most voted, on a tie the game's order then
+// the lowest id (the same on every cabinet, as their data); Sega Rally 3's tracks only: the game's
+// result, unchanged; no vote: the track chosen here when it is a Revo one (alone), else the game's
+typedef void *(__stdcall *CarFn)(void *cars, unsigned lo, unsigned hi, int create);
+
+static const char *track_base(unsigned id)
+{
+    unsigned char *db = *(unsigned char **)g_dbAddr;
+    for (unsigned *node = db ? *(unsigned **)(db + 8) + 2 : NULL; node; node = (unsigned *)node[0])
+        if (node[1] == id)
+            return (const char *)node[6];
+    return "?";
+}
+
+static int vote_rank(unsigned id)
+{
+    static const char *const order[3] = {"Tropical4", "Canyon4", "Alpine4"};
+    const char *base = track_base(id);
+    for (int i = 0; i < 3; i++)
+        if (!strcmp(base, order[i]))
+            return i;
+    return 3;
+}
+
+static unsigned __cdecl link_vote(const unsigned char *frame, unsigned gameChoice)
+{
+    unsigned count = *(const unsigned *)(frame + 0x10), s0 = *(const unsigned *)(frame + 0x20), s1 = *(const unsigned *)(frame + 0x24);
+    unsigned ids[6];
+    int votes[6], kinds = 0, players = 0;
+    for (unsigned i = 0; i < count && i < 6; i++)
+    {
+        unsigned lo = *(const unsigned *)(frame + 0x28 + i * 8), hi = *(const unsigned *)(frame + 0x2c + i * 8);
+        unsigned char *car = (unsigned char *)((CarFn)VA(0x5af900))(VA(0x9db478), lo, hi, 0);
+        if (!car || *(unsigned *)(car + 0x2d8) != s0 || *(unsigned *)(car + 0x2dc) != s1)
+            continue;
+        unsigned *node = *(unsigned **)(car + 0x2e8);
+        if (!node)
+            continue;
+        players++;
+        int k = 0;
+        while (k < kinds && ids[k] != node[1])
+            k++;
+        if (k == kinds)
+        {
+            ids[kinds] = node[1];
+            votes[kinds++] = 0;
+        }
+        votes[k]++;
+    }
+    unsigned result = gameChoice;
+    int revo = 0;
+    for (int k = 0; k < kinds; k++)
+        revo |= ids[k] >= g_firstRevoId;
+    if (kinds && !revo)
+        ; // Sega Rally 3's tracks only: the game's own result (Classic Race's Desert4 as the game has it)
+    else if (kinds)
+    {
+        int best = 0;
+        for (int k = 1; k < kinds; k++)
+        {
+            int rk = vote_rank(ids[k]), rb = vote_rank(ids[best]);
+            if (votes[k] > votes[best] || (votes[k] == votes[best] && (rk < rb || (rk == rb && ids[k] < ids[best]))))
+                best = k;
+        }
+        result = ids[best];
+    }
+    else
+    {
+        unsigned *cur = *(unsigned **)g_curTrackAddr;
+        if (cur && cur[1] >= g_firstRevoId)
+            result = cur[1];
+    }
+    char text[256];
+    int n = snprintf(text, sizeof text, "segarally3: Revo: the vote, %d player(s) of %u:", players, count);
+    for (int k = 0; k < kinds && n < (int)sizeof text; k++)
+        n += snprintf(text + n, sizeof text - n, " %s (%u) %d", track_base(ids[k]), ids[k], votes[k]);
+    wl_log("%s; %s (%u)%s", text, track_base(result), result, result == gameChoice ? ", as the game's" : "");
+    return result;
+}
+
 __declspec(naked) static void vote_hook(void)
 {
     __asm {
-        mov ecx, g_curTrackAddr
-        mov ecx, [ecx]
-        test ecx, ecx
-        jz keep
-        mov edx, [ecx + 4]
-        cmp edx, g_firstRevoId
-        jb keep
-        mov eax, edx
-    keep:
-        mov edx, g_dbAddr
+        push eax          // the game's result
+        lea ecx, [esp + 8] // the vote's stack, as at +0x24efca
+        push ecx
+        call link_vote
+        add esp, 8
+        mov edx, g_dbAddr // the instruction replaced: mov edx, [0xb2a850]
         mov edx, [edx]
         ret
     }
@@ -958,7 +1069,7 @@ static void revo_setup(const wchar_t *gameDir)
     g_image = (unsigned char *)GetModuleHandleW(NULL);
     g_curTrackAddr = VA(0x9dbdb0);
     g_dbAddr = VA(0xb2a850);
-    // This build's code only (all the cabinets' editions have it): what is changed is checked first
+    // This build's code only (all the known editions have it): what is changed is checked first
     static const unsigned char fill[] = {0x83, 0xEC, 0x40, 0x6A, 0x3F};
     static const unsigned char vote[] = {0x8B, 0x15, 0x50, 0xA8, 0xB2, 0x00};
     if (memcmp(VA(0x600660), fill, sizeof fill) || memcmp(VA(0x64efca), vote, sizeof vote) || *(unsigned *)VA(0x7246ec) != 0x648370 ||
@@ -984,6 +1095,8 @@ static void revo_setup(const wchar_t *gameDir)
         g_revo[g_revoCount].base = g_revoTracks[i].base;
         snprintf(g_revo[g_revoCount].text, sizeof g_revo[0].text, "WL_REVO_%s", g_revoTracks[i].base);
         g_revo[g_revoCount].env = g_revoTracks[i].env;
+        g_revo[g_revoCount].slot = i;
+        g_revoMask |= 1u << i;
         g_revoCount++;
         perEnv[g_revoTracks[i].env]++;
     }
@@ -992,9 +1105,26 @@ static void revo_setup(const wchar_t *gameDir)
         wl_log("segarally3: Revo: no track of Sega Rally Revo in %s (REVO_DIR): Main_release\\tracks\\<track>\\ expected", folder);
         return;
     }
-    wl_log("segarally3: Revo: %d tracks in %s (tropical %d, canyon %d, alpine %d, lakeside %d, safari %d, arctic %d)%s", g_revoCount, folder,
-           perEnv[ENV_TROPICAL], perEnv[ENV_CANYON], perEnv[ENV_ALPINE], perEnv[ENV_LAKESIDE], perEnv[ENV_SAFARI], perEnv[ENV_ARCTIC],
-           wl_link_count() ? "; linked: Sega Rally 3's tracks only (each cabinet would vote its own)" : "");
+    wl_log("segarally3: Revo: %d tracks in %s (tropical %d, canyon %d, alpine %d, lakeside %d, safari %d, arctic %d), list 0x%06X", g_revoCount, folder,
+           perEnv[ENV_TROPICAL], perEnv[ENV_CANYON], perEnv[ENV_ALPINE], perEnv[ENV_LAKESIDE], perEnv[ENV_SAFARI], perEnv[ENV_ARCTIC], g_revoMask);
+    // The network id (Demonware's title id, +0x197de0: 1 at +0x30caa4, else NetworkTitleID.txt, + 1000
+    // for a twin cabinet; the game info screen's "NETWORK ID"): the local network's sessions of
+    // another id are not listed (+0x2655xx, "discovery/gameinfo"). Ours from the Revo tracks found:
+    // a cabinet links only with those that have the same ones (the tracks sent by their ids), never
+    // with Sega Rally 3 alone or another list
+    {
+        unsigned h = 2166136261u;
+        for (int b = 0; b < 4; b++)
+            h = (h ^ ((g_revoMask >> (8 * b)) & 0xFF)) * 16777619u;
+        unsigned one = 1, id = 1 + ((0x4000u | ((h ^ (h >> 14)) & 0x3FFF)) << 16);
+        wchar_t file[MAX_PATH];
+        swprintf(file, MAX_PATH, L"%sNetworkTitleID.txt", gameDir);
+        if (GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES)
+            wl_log("segarally3: Revo: NetworkTitleID.txt in the game's folder: its id is the game's, not Revo's (cabinets without Revo may join)");
+        if (wl_patch_code(VA(0x70caa4), &one, &id, 4, "Sega Rally 3's network id (Revo's tracks)"))
+            wl_log("segarally3: Revo: network id %u (NETWORK ID, + 1000 on a twin cabinet): linked with the cabinets of the same Revo tracks only",
+                   id);
+    }
     wl_hook_code(VA(0x600660), (void *)fill_hook, &g_fillOriginal, "Sega Rally 3's track list (Revo's tracks)");
     wl_hook_code(VA(0x62aa30), (void *)card_made, &g_cardOriginal, "Sega Rally 3's track cards (Revo's tracks)");
     wl_hook_code(VA(0x595130), (void *)unlock_set_hook, &g_unlockSetOriginal, "Sega Rally 3's track unlocks (Revo's tracks)");
@@ -1027,8 +1157,502 @@ static void revo_setup(const wchar_t *gameDir)
     wl_patch_code(VA(0x7246ec), &o9, &s9, 4, "Sega Rally 3's menu state 9 (Revo's environments)");
     wl_patch_code(VA(0x7246f0), &o10, &s10, 4, "Sega Rally 3's menu state 10 (Revo's tracks)");
 }
+
+// ------------------------------------------------------------------------------
+// The cameras: [Game.segarally3] CHASE_CAM (the chase camera's settings) and HIDDEN_CAMERAS (the
+// game's unused cameras in the View Change button's cycle). Reimplemented from SR3CamLab (MIT,
+// Copyright (c) 2026 Ninja Dynamics, https://github.com/ninjadynamics/SR3CamLab): its findings
+// (the addresses, the camera manager, the chase camera's aim and eye), its profiles and their
+// formulas; their code here is windowsloader's own. Both are changed from the menu at once: the
+// game's code is changed the first time one is wanted, never before.
+// ------------------------------------------------------------------------------
+
+// The chase camera (Rally.exe's update +0x1f7xxx, its two kinds: vtable 0x6eb808 the chase,
+// 0x6eb8b8 the far chase): its spring's stiffness from two getters (vtable +0xa0 the largest,
+// +0xa4 the smallest, the game's from its settings) times 7.5 (0x6effe4), its damping -15
+// (0x6f0550); its aim the car's heading made 2D (normalized by +0x1e00 at +0x1f72dd, the car's
+// velocity at the caller's esp+0x2c); its eye placed by +0x1f2600 (angle, distance, height on the
+// stack, the camera in ecx; its field of view at +0x3b0, degrees; its base distance at +0x30)
+struct ChaseProfile
+{
+    const char *value, *name;
+    float strength;            // 0..1: how much the camera turns to the car's path rather than its nose
+    float fadeStart, fadeFull; // km/h: from no turn to all of it
+    float kmin, kmax;          // the spring's stiffness
+    float damping;
+    float maxAngle; // degrees: how far the camera may swing from behind the car (180: no limit)
+    float cap;      // 0..1: where the soft limit starts, of maxAngle
+    float distance, height, fov;
+};
+
+// profiles.yaml's (SR3CamLab)
+static const ChaseProfile g_chaseProfiles[] = {
+    {"DAYTONA", "Daytona", 0.7f, 14, 43, 65, 92, 11.5f, 35, 0.25f, 3.8f, 1.9f, 72},
+    {"CHASE", "Chase", 0.7f, 14, 43, 30, 50, 11.5f, 35, 0.25f, 5.1f, 1.6f, 60},
+    {"CHASE_FAR", "Chase Far", 0.7f, 14, 43, 30, 50, 11.5f, 35, 0.25f, 6.4f, 1.8f, 60},
+    {"DRONE", "Drone", 0.7f, 14, 43, 30, 50, 11.5f, 35, 0.25f, 6.0f, 4.6f, 87},
+};
+
+static struct
+{
+    volatile LONG on; // a profile (else the game's camera: everything handed on)
+    const char *name;
+    float strength, vmin, vinv, slip, knee, range, invRange, distance, height, fov;
+} g_chase;
+static __declspec(align(16)) float g_chaseMult[4] = {7.5f, 11.0f, 14.25f, 9.0f}; // read as 16 bytes (movups), the first one used
+static float g_chaseDamp = -15.0f, g_chaseKmin, g_chaseKmax, g_chaseDelta;
+static void *g_normalize, *g_eyeOriginal, *g_kmaxOriginal, *g_kminOriginal;
+static struct
+{
+    unsigned char *cam;
+    float fov;
+} g_fovSaved[2]; // the game's field of view of the cameras changed, back with the game's camera
+
+static float clamp01(float x)
+{
+    return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+// After the aim's normalization: turned toward the car's path, the turn kept for the eye
+static void __cdecl chase_aim(unsigned char *sp)
+{
+    if (!g_chase.on || g_chase.strength <= 0)
+    {
+        g_chaseDelta = 0;
+        return;
+    }
+    float *v = *(float **)(sp + 4);
+    float tax = v[0], taz = v[2];
+    float vx = *(float *)(sp + 0x30), vz = *(float *)(sp + 0x38);
+    float speed = sqrtf(vx * vx + vz * vz);
+    if (speed > 0.5f)
+    {
+        float fade = clamp01((speed - g_chase.vmin) * g_chase.vinv);
+        float nx = vx / speed, nz = vz / speed;
+        float t = fade * clamp01((v[0] * nx + v[2] * nz) * g_chase.slip) * g_chase.strength;
+        float x = v[0] + (nx - v[0]) * t, z = v[2] + (nz - v[2]) * t;
+        float len = sqrtf(x * x + z * z);
+        if (len > 1e-4f)
+        {
+            v[0] = x / len;
+            v[2] = z / len;
+        }
+    }
+    g_chaseDelta = atan2f(v[0] * taz - v[2] * tax, v[0] * tax + v[2] * taz);
+}
+
+__declspec(naked) static void chase_aim_hook(void)
+{
+    __asm {
+        push dword ptr [esp + 8] // the game's call: normalize(dst, src)
+        push dword ptr [esp + 8]
+        call dword ptr [g_normalize]
+        add esp, 8
+        push eax
+        lea ecx, [esp + 4] // the stack as at the call
+        push ecx
+        call chase_aim
+        add esp, 4
+        pop eax
+        ret
+    }
+}
+
+static void fov_restore(void)
+{
+    for (int i = 0; i < 2; i++)
+        if (g_fovSaved[i].cam)
+        {
+            if (*(unsigned *)g_fovSaved[i].cam == 0x6eb808 || *(unsigned *)g_fovSaved[i].cam == 0x6eb8b8)
+                *(float *)(g_fovSaved[i].cam + 0x3b0) = g_fovSaved[i].fov;
+            g_fovSaved[i].cam = NULL;
+        }
+}
+
+// The eye's angle, distance and height (the far chase farther and higher), its field of view
+static void __cdecl chase_eye(unsigned char *sp, unsigned char *cam)
+{
+    if (!g_chase.on)
+    {
+        if (g_fovSaved[0].cam)
+            fov_restore();
+        return;
+    }
+    float *angle = (float *)(sp + 4), *distance = (float *)(sp + 8), *height = (float *)(sp + 12);
+    int isFar = *(unsigned *)cam == 0x6eb8b8;
+    *distance = g_chase.distance * (isFar ? 1.25f : 1.0f) + *(float *)(cam + 0x30);
+    *height = g_chase.height * (isFar ? 1.15f : 1.0f);
+    int k = 0;
+    while (k < 2 && g_fovSaved[k].cam && g_fovSaved[k].cam != cam)
+        k++;
+    if (k < 2 && !g_fovSaved[k].cam)
+    {
+        g_fovSaved[k].cam = cam;
+        g_fovSaved[k].fov = *(float *)(cam + 0x3b0);
+    }
+    *(float *)(cam + 0x3b0) = g_chase.fov;
+    float delta = g_chaseDelta == g_chaseDelta ? g_chaseDelta : 0; // NaN: none
+    float a = *angle + delta, m = fabsf(a);
+    if (m > g_chase.knee)
+    {
+        float t = (m - g_chase.knee) * g_chase.invRange;
+        m = g_chase.knee + g_chase.range * t / sqrtf(1 + t * t); // a soft limit
+        a = a < 0 ? -m : m;
+    }
+    *angle = a;
+}
+
+__declspec(naked) static void chase_eye_hook(void)
+{
+    __asm {
+        pushad
+        lea eax, [esp + 32] // the stack as at the call
+        push ecx            // the camera
+        push eax
+        call chase_eye
+        add esp, 8
+        popad
+        jmp dword ptr [g_eyeOriginal]
+    }
+}
+
+__declspec(naked) static void chase_kmax_hook(void)
+{
+    __asm {
+        cmp g_chase.on, 0
+        je game
+        fld g_chaseKmax
+        ret
+    game:
+        jmp dword ptr [g_kmaxOriginal]
+    }
+}
+
+__declspec(naked) static void chase_kmin_hook(void)
+{
+    __asm {
+        cmp g_chase.on, 0
+        je game
+        fld g_chaseKmin
+        ret
+    game:
+        jmp dword ptr [g_kminOriginal]
+    }
+}
+
+static int g_chaseHooked; // 0 not yet, 1 done, -1 not this Rally.exe
+
+static int chase_hooks(void)
+{
+    if (g_chaseHooked)
+        return g_chaseHooked > 0;
+    g_chaseHooked = -1;
+    static const unsigned char aim[] = {0xE8, 0x1E, 0xAB, 0xE0, 0xFF}, eye[] = {0xE8, 0xD2, 0xA7, 0xFF, 0xFF};
+    if (memcmp(VA(0x5f72dd), aim, 5) || memcmp(VA(0x5f7e29), eye, 5) || *(unsigned *)VA(0x5f724d) != 0x6effe4 ||
+        *(unsigned *)VA(0x5f76b0) != 0x6f0550 || *(unsigned *)VA(0x6eb8a8) != 0x5ec4c0 || *(unsigned *)VA(0x6eb8ac) != 0x5ec4b0 ||
+        *(unsigned *)VA(0x6eb958) != 0x5ec4c0 || *(unsigned *)VA(0x6eb95c) != 0x5ec4b0)
+    {
+        wl_log("segarally3: cameras: not the Rally.exe this was made for (9228B72E): CHASE_CAM left out");
+        return 0;
+    }
+    g_normalize = VA(0x401e00);
+    g_eyeOriginal = VA(0x5f2600);
+    g_kmaxOriginal = VA(0x5ec4c0);
+    g_kminOriginal = VA(0x5ec4b0);
+    unsigned mult = (unsigned)g_chaseMult, damp = (unsigned)&g_chaseDamp, kmax = (unsigned)chase_kmax_hook, kmin = (unsigned)chase_kmin_hook;
+    unsigned multWas = 0x6effe4, dampWas = 0x6f0550, kmaxWas = 0x5ec4c0, kminWas = 0x5ec4b0;
+    int ok = wl_patch_code(VA(0x5f724d), &multWas, &mult, 4, "Sega Rally 3's chase camera stiffness (CHASE_CAM)") &&
+             wl_patch_code(VA(0x5f76b0), &dampWas, &damp, 4, "Sega Rally 3's chase camera damping (CHASE_CAM)") &&
+             wl_patch_code(VA(0x6eb8a8), &kmaxWas, &kmax, 4, "Sega Rally 3's chase camera spring (CHASE_CAM)") &&
+             wl_patch_code(VA(0x6eb8ac), &kminWas, &kmin, 4, "Sega Rally 3's chase camera spring (CHASE_CAM)") &&
+             wl_patch_code(VA(0x6eb958), &kmaxWas, &kmax, 4, "Sega Rally 3's far chase camera spring (CHASE_CAM)") &&
+             wl_patch_code(VA(0x6eb95c), &kminWas, &kmin, 4, "Sega Rally 3's far chase camera spring (CHASE_CAM)") &&
+             call_patch(0x5f72dd, 0x401e00, (void *)chase_aim_hook, 0, "Sega Rally 3's chase camera aim (CHASE_CAM)") &&
+             call_patch(0x5f7e29, 0x5f2600, (void *)chase_eye_hook, 0, "Sega Rally 3's chase camera eye (CHASE_CAM)");
+    g_chaseHooked = ok ? 1 : -1;
+    return ok;
+}
+
+// The option's value: a profile's constants, or the game's camera
+static void chase_apply(const char *value)
+{
+    const ChaseProfile *p = NULL;
+    for (int i = 0; i < (int)(sizeof g_chaseProfiles / sizeof g_chaseProfiles[0]); i++)
+        if (value && !_stricmp(value, g_chaseProfiles[i].value))
+            p = &g_chaseProfiles[i];
+    if (!p)
+    {
+        if (g_chase.on)
+            wl_log("segarally3: cameras: the game's chase camera");
+        InterlockedExchange(&g_chase.on, 0);
+        g_chaseMult[0] = 7.5f;
+        g_chaseDamp = -15.0f;
+        return;
+    }
+    if (!chase_hooks())
+        return;
+    InterlockedExchange(&g_chase.on, 0); // the constants changed while the hooks pass
+    g_chase.name = p->name;
+    g_chase.strength = p->strength;
+    g_chase.vmin = p->fadeStart / 3.6f;
+    g_chase.vinv = 3.6f / (p->fadeFull - p->fadeStart);
+    g_chase.slip = 2.0f;
+    if (p->maxAngle >= 180)
+    {
+        g_chase.knee = 3.14159265f;
+        g_chase.range = 1e-4f;
+    }
+    else
+    {
+        float m = p->maxAngle * 3.14159265f / 180;
+        g_chase.knee = p->cap * m;
+        g_chase.range = m - g_chase.knee > 1e-4f ? m - g_chase.knee : 1e-4f;
+    }
+    g_chase.invRange = 1 / g_chase.range;
+    g_chase.distance = p->distance;
+    g_chase.height = p->height;
+    g_chase.fov = p->fov;
+    g_chaseKmin = p->kmin;
+    g_chaseKmax = p->kmax;
+    g_chaseMult[0] = 1.0f;
+    g_chaseDamp = -p->damping;
+    InterlockedExchange(&g_chase.on, 1);
+    wl_log("segarally3: cameras: chase camera %s (stiffness %.0f..%.0f, damping %.1f, path %.2f, swing %.0f deg, %.1f m, %.1f m high, fov %.0f)",
+           p->name, p->kmin, p->kmax, p->damping, p->strength, p->maxAngle, p->distance, p->height, p->fov);
+}
+
+// The cameras of the race's list, the View Change button's cycle: the camera manager
+// [0x9eb4ec]+0x18 (its frame's time at +0), its cameras inside it (the chase +0x510), the one
+// in use at +0x190, the list's count at +0x22c, the index chosen at +0x230 (View Change: + 1,
+// modulo the count), its cameras from +0x234 (21 at most). The game's other cameras, made but
+// never in the arcade's list, appended to it; the car's spin and the free cameras left out (the
+// spin stops the race's clock, the free ones need a mouse). [0xa65794]: the scenery all drawn
+// (the PVS built for eyes near the road leaves holes around the higher or farther ones)
+#define CAM_MAX 21
+#define CAM_SEAT 0x80000000u // the cockpit's camera from the driver's seat (its eye mirrored)
+
+static const struct
+{
+    unsigned off;
+    const char *name;
+} g_camNames[] = {
+    {0x510, "Chase"},          {0x8c4, "Far chase"}, {0x1700, "Bumper"}, {0x189c, "Bonnet"},
+    {0x1a38, "Cockpit"},       {CAM_SEAT | 0x1a38, "Driver's seat"},     {0x1bd0, "Wheel"},
+};
+static const unsigned g_camExtras[] = {0x8c4, 0x1700, 0x189c, 0x1a38, CAM_SEAT | 0x1a38, 0x1bd0};
+
+static volatile LONG g_hiddenOn;
+static int g_framesHooked; // 0 not yet, 1 done, -1 not this Rally.exe
+static struct
+{
+    unsigned char *mgr;
+    int base, total, last, keep, quiet;
+    unsigned char *cams[CAM_MAX];
+    unsigned offs[CAM_MAX];
+} g_list;
+static float g_seatEye[6];
+static float *g_seatSaved;
+
+static const char *cam_name(unsigned off)
+{
+    for (int i = 0; i < (int)(sizeof g_camNames / sizeof g_camNames[0]); i++)
+        if (g_camNames[i].off == off)
+            return g_camNames[i].name;
+    return "Camera";
+}
+
+// The cockpit's camera: from the driver's seat (its eye and look points, car space, x sideways,
+// [cam+0x194], a mirrored copy) while that entry is chosen, its own otherwise
+static void cam_seat(unsigned char *mgr, int seat)
+{
+    unsigned char *cockpit = mgr + 0x1a38;
+    if (*(unsigned *)cockpit != 0x6ebdf0)
+        return;
+    float **eye = (float **)(cockpit + 0x194);
+    if (seat)
+    {
+        if (*eye != g_seatEye && *eye)
+        {
+            g_seatSaved = *eye;
+            for (int i = 0; i < 6; i++)
+                g_seatEye[i] = g_seatSaved[i];
+            g_seatEye[0] = -g_seatEye[0];
+            g_seatEye[3] = -g_seatEye[3];
+            *eye = g_seatEye;
+        }
+    }
+    else if (*eye == g_seatEye)
+        *eye = g_seatSaved;
+}
+
+static void cam_shown(int i)
+{
+    unsigned off = g_list.offs[i];
+    const char *name = cam_name(off);
+    char text[64];
+    if (off == 0x510 && g_chase.on)
+        snprintf(text, sizeof text, "%s (%s)", name, g_chase.name);
+    else
+        snprintf(text, sizeof text, "%s", name);
+    wl_menu_flash(text, i >= g_list.base ? 0xFFD040 : 0xFFFFFF, 2000);
+}
+
+// Each frame, before the picture is presented
+static void __cdecl cams_frame(void)
+{
+    unsigned char *m = *(unsigned char **)VA(0x9eb4ec);
+    if (!m)
+    {
+        g_list.mgr = NULL;
+        return;
+    }
+    m += 0x18;
+    unsigned char *chase = m + 0x510;
+    int *count = (int *)(m + 0x22c), *index = (int *)(m + 0x230);
+    unsigned char **list = (unsigned char **)(m + 0x234), **inUse = (unsigned char **)(m + 0x190);
+    if (*(unsigned *)chase != 0x6eb808 || *count < 1 || *count > CAM_MAX || list[0] != chase)
+        return; // no race's list
+    int ours = g_list.mgr == m && *count == g_list.total;
+    for (int i = g_list.base; ours && i < g_list.total; i++)
+        ours = list[i] == g_list.cams[i];
+    if (!g_hiddenOn)
+    {
+        if (ours && g_list.total > g_list.base) // turned off from the menu: the game's list back
+        {
+            cam_seat(m, 0);
+            if (*index >= g_list.base)
+            {
+                if (*inUse == list[*index])
+                    *inUse = list[0];
+                *index = 0;
+            }
+            *count = g_list.base;
+            *(int *)VA(0xa65794) = 0;
+            wl_log("segarally3: cameras: the game's %d cameras", g_list.base);
+        }
+        g_list.mgr = NULL;
+        return;
+    }
+    if (!ours)
+    {
+        // The game's list (a race, a stage): its cameras' names, the others appended
+        int n = *count;
+        for (int i = 0; i < n; i++)
+        {
+            g_list.cams[i] = list[i];
+            g_list.offs[i] = (unsigned)(list[i] - m);
+        }
+        g_list.base = n;
+        char text[256];
+        int t = snprintf(text, sizeof text, "segarally3: cameras: the game's");
+        for (int i = 0; i < n && t < (int)sizeof text; i++)
+            t += snprintf(text + t, sizeof text - t, " %s (+0x%X)", cam_name(g_list.offs[i]), g_list.offs[i]);
+        for (int e = 0; e < (int)(sizeof g_camExtras / sizeof g_camExtras[0]) && n < CAM_MAX; e++)
+        {
+            unsigned off = g_camExtras[e];
+            unsigned char *cam = m + (off & ~CAM_SEAT);
+            if (!*(unsigned *)cam)
+                continue; // not made
+            int there = 0;
+            for (int i = 0; i < n && !(off & CAM_SEAT); i++)
+                there |= g_list.cams[i] == cam;
+            if (there)
+                continue;
+            g_list.cams[n] = list[n] = cam;
+            g_list.offs[n] = off;
+            n++;
+        }
+        *count = n;
+        g_list.mgr = m;
+        g_list.total = n;
+        g_list.last = -1;
+        g_list.quiet = 1;
+        // The camera chosen before (the previous stage's): the game chose its own
+        if (g_list.keep > 0 && g_list.keep - 1 < n)
+            *index = g_list.keep - 1;
+        if (t < (int)sizeof text)
+            snprintf(text + t, sizeof text - t, "; %d added", n - g_list.base);
+        wl_log("%s", text);
+    }
+    int i = *index;
+    cam_seat(m, i >= 0 && i < g_list.total && g_list.offs[i] == (CAM_SEAT | 0x1a38));
+    if (i == g_list.last)
+        return;
+    if (g_list.last >= 0 && i != (g_list.last + 1) % g_list.total)
+    {
+        // Not View Change (a step forward): the game's reset of its camera (a stage's start, a
+        // continue), the camera chosen kept
+        if (*inUse == list[i])
+            *inUse = list[g_list.last];
+        *index = g_list.last;
+        return;
+    }
+    if (i < 0 || i >= g_list.total)
+        return;
+    g_list.last = i;
+    g_list.keep = i + 1;
+    *(int *)VA(0xa65794) = i >= g_list.base;
+    if (g_list.quiet)
+        g_list.quiet = 0;
+    else
+        cam_shown(i);
+}
+
+static void *g_devAddr; // 0x7ed10c: the game's IDirect3DDevice9
+
+__declspec(naked) static void cams_frame_hook(void)
+{
+    __asm {
+        pushfd
+        pushad
+        call cams_frame
+        popad
+        popfd
+        mov eax, g_devAddr // the instruction replaced: mov eax, [0x7ed10c]
+        mov eax, [eax]
+        ret
+    }
+}
+
+static void hidden_apply(const char *value)
+{
+    int on = value && (!_stricmp(value, "true") || !strcmp(value, "1"));
+    if (on && !g_framesHooked)
+    {
+        g_framesHooked = -1;
+        static const unsigned char was[] = {0xA1, 0x0C, 0xD1, 0x7E, 0x00};
+        unsigned char bytes[5] = {0xE8};
+        *(int *)(bytes + 1) = (int)((unsigned)cams_frame_hook - ((unsigned)VA(0x591c4d) + 5));
+        g_devAddr = VA(0x7ed10c);
+        if (wl_patch_code(VA(0x591c4d), was, bytes, 5, "Sega Rally 3's frame (HIDDEN_CAMERAS)"))
+            g_framesHooked = 1;
+        else
+            wl_log("segarally3: cameras: not the Rally.exe this was made for (9228B72E): HIDDEN_CAMERAS left out");
+    }
+    if (g_framesHooked > 0 && on != (int)g_hiddenOn)
+        wl_log("segarally3: cameras: hidden cameras %s", on ? "in the View Change button's cycle" : "left out");
+    InterlockedExchange(&g_hiddenOn, on && g_framesHooked > 0);
+}
+
+static void cams_setup(void)
+{
+    g_image = (unsigned char *)GetModuleHandleW(NULL);
+    char value[WL_OPTION_VALUE_SIZE];
+    wl_game_option("CHASE_CAM", value, sizeof value);
+    chase_apply(value);
+    hidden_apply(wl_game_option_bool("HIDDEN_CAMERAS") ? "true" : "false");
+}
 #else
 static void revo_setup(const wchar_t *) // the game is 32 bits
+{
+}
+static void cams_setup(void)
+{
+}
+static void chase_apply(const char *)
+{
+}
+static void hidden_apply(const char *)
 {
 }
 #endif
@@ -1042,6 +1666,7 @@ static void sr3_settings(void)
 {
     wl_link_settings(GetModuleHandleW(NULL));
     revo_setup(g_gameDir);
+    cams_setup();
 }
 
 int wl_game_segarally3(const wchar_t *exePath)
@@ -1088,6 +1713,8 @@ int wl_game_segarally3(const wchar_t *exePath)
     // window in front (another emulator's, the desktop's) froze a race or its loading until the game's
     // was clicked; [Display] KEEP_ACTIVE (true by default, display.cpp) keeps that message from it
     wl_game_use_options("segarally3");
+    wl_game_option_hooks("CHASE_CAM", chase_apply, NULL);
+    wl_game_option_hooks("HIDDEN_CAMERAS", hidden_apply, NULL);
     wl_game_on_settings(sr3_settings);
     return 1;
 }

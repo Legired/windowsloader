@@ -11,11 +11,12 @@
 // Code taken from MAME, linuxloader, sm2-emu, Flycast or segatools stays under the license of
 // its own project; such code is marked with its origin.
 
-// The picture is placed by Present itself: the swap chain is made a COPY one (it takes a
-// destination rectangle), the window takes the mode's style and size, and the parts of the
-// client area outside the picture are painted black. A multisampled back buffer cannot be
-// presented that way: the picture then fills the window (the window still has the aspect ratio
-// in WINDOW mode).
+// The game's window takes the mode's style and size, and the parts of its client area outside the
+// picture are painted black. The picture is placed by Direct3D 9's Present itself (the swap chain
+// made a COPY one, which takes a destination rectangle), by a child window the swap chain presents
+// into (Direct3D 10 and 11, and a multisampled Direct3D 9 back buffer, whose swap chain cannot be a
+// COPY one), or copied by windowsloader ([Display] PRESENT = GDI, and an OpenGL game drawing in
+// windowsloader's framebuffer).
 
 #include <windows.h>
 #include <d3d9.h>
@@ -29,6 +30,7 @@
 #include "game.h"
 #include "hooks.h"
 #include "log.h"
+#include "controls.h"
 #include "menu.h"
 #include "settings.h"
 #include "wlshared.h"
@@ -56,11 +58,20 @@ static volatile LONG g_toggle;     // Alt+Enter: window <-> full screen
 static volatile LONG g_repaint;    // the black bars must be painted again
 
 static HWND g_wnd;
-static WNDPROC g_proc;
-static int g_unicode;
+// The windows whose procedure is display_wndproc, each with the one it replaced: a game that makes
+// its device again on another window keeps F11, KEEP_ACTIVE and the menu's keys there; a window
+// destroyed is let go (WM_NCDESTROY)
+static struct
+{
+    HWND wnd;
+    WNDPROC proc;
+    int unicode;
+} g_procs[8];
+static SRWLOCK g_procsLock = SRWLOCK_INIT;
 static int g_bbW, g_bbH;           // the game's picture
 static int g_copy;                 // the swap chain takes a destination rectangle
-static HWND g_child;               // or it shows the picture in this child window (Direct3D 11)
+static HWND g_child;               // or it shows the picture in this child window (Direct3D 11, a multisampled Direct3D 9 one)
+static int g_childDxgi;            // that child shows a DXGI swap chain's picture (else Direct3D 9's)
 static int g_gdiSetting;           // [Display] PRESENT: GDI (1) or DIRECT (0, the default)
 static int g_gdi;                  // windowsloader copies the picture itself, by GDI
 static RECT g_childRect;
@@ -78,6 +89,45 @@ static RECT g_src;                 // the back buffer's part shown (Direct3D 9's
 static int g_full = 1;             // the picture is the whole client area
 static int g_glPicture;            // an OpenGL game whose picture windowsloader copies into its window (glhook.cpp)
 static int g_hidden;               // a program of the cabinet's that shows nothing (wl_display_hidden)
+static int g_monitor;              // [Display] MONITOR: Windows' display n, 0 the window's own
+
+struct MonitorFind
+{
+    const wchar_t *name;
+    HMONITOR found;
+};
+
+static BOOL CALLBACK monitor_find(HMONITOR m, HDC, LPRECT, LPARAM p)
+{
+    MonitorFind *f = (MonitorFind *)p;
+    MONITORINFOEXW mi;
+    mi.cbSize = sizeof mi;
+    if (GetMonitorInfoW(m, &mi) && !_wcsicmp(mi.szDevice, f->name))
+    {
+        f->found = m;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+// The screen the window goes on: [Display] MONITOR's (Windows' \\.\DISPLAYn), or the one it is on
+static HMONITOR chosen_monitor(void)
+{
+    if (g_monitor)
+    {
+        wchar_t name[32];
+        swprintf(name, 32, L"\\\\.\\DISPLAY%d", g_monitor);
+        MonitorFind f = {name, NULL};
+        EnumDisplayMonitors(NULL, NULL, monitor_find, (LPARAM)&f);
+        if (f.found)
+            return f.found;
+        static int told;
+        if (!told++)
+            wl_log("display: MONITOR %d: no such screen, the window's own", g_monitor);
+    }
+    return MonitorFromWindow(g_wnd, MONITOR_DEFAULTTOPRIMARY);
+}
+static int g_windowVsync = 1;      // [Display] WINDOW_VSYNC: a game in a window waits for the screen in its Present
 static volatile LONG g_showFrame;  // [Display] SHOW_FRAME: the frame's number in the window's title
 static volatile LONG g_keepActive = 1; // [Display] KEEP_ACTIVE: the game never told it lost the activation
 static int g_hideCursor = 1;           // [Display] HIDE_CURSOR: no mouse pointer over a full screen picture
@@ -157,6 +207,18 @@ static const char *g_defaults =
     "# window (a console, the frontend, a message, a return to Windows) keeps it behind for 3 seconds.\r\n"
     "# false: only while the game starts (its first 10 seconds), as a PC's game. Default: false\r\n"
     "KEEP_FRONT = false\r\n"
+    "# The screen the game is shown on: AUTO, the one its window opens on (the main one, mostly); 1, 2...:\r\n"
+    "# Windows' display n (\\\\.\\DISPLAYn, its number in Windows' display settings). Default: AUTO\r\n"
+    "MONITOR = AUTO\r\n"
+    "\r\n"
+    "# Set to true to log every 10 s where the game's time between two frames goes (Present, its Sleep and\r\n"
+    "# waits and who calls them, its CPU, the rest), to find what holds a game under 60 fps. Default: false\r\n"
+    "FRAME_STATS = false\r\n"
+    "\r\n"
+    "# false: a Direct3D 9 game kept in a window (WINDOW, BORDERLESS) presents without waiting for the\r\n"
+    "# screen's refresh (its interval IMMEDIATE); Windows' compositor still shows whole frames, at the\r\n"
+    "# screen's rate. For a game held under 60 fps by its Present's wait. Default: true\r\n"
+    "WINDOW_VSYNC = true\r\n"
     "\r\n"
     "[Input]\r\n"
     "# The settings menu's controls page numbers a joystick's buttons from 1, as Windows and vJoy do (true),\r\n"
@@ -189,8 +251,13 @@ static const char *g_defaults =
     "# cannot be written: nothing is written at all, the usual files only read, no log, a notice on the screen;\r\n"
     "# but for the files named in TEMP_WRITES (and those the game's module names), kept in working copies in\r\n"
     "# Windows' temporary folder during the run, then removed.\r\n"
-    "# For Example: C:\\Racecab\\Saves\\windowsloader. Default: empty\r\n"
+    "# For Example: C:\\Games\\Saves\\windowsloader. Default: empty\r\n"
     "WRITE_DIR = \"\"\r\n"
+    "# With a write folder (or --seed-dir): SEED_DIR\\<game> holds the files WRITE_DIR\\<game> starts with, in\r\n"
+    "# the same tree (its settings, calibration, free play, a cabinet's link ID), each copied there at the\r\n"
+    "# game's start when it is absent; a file already there is never replaced. Relative to the launcher's\r\n"
+    "# folder, or a full path. Empty: none. For Example: saves_single. Default: empty\r\n"
+    "SEED_DIR = \"\"\r\n"
     "# A write folder that cannot be written: the files a game cannot run without, by their names' wildcards,\r\n"
     "# \";\" between them (* and ?), written to working copies in %TEMP%\\windowsloader-nosave-<pid>, read back\r\n"
     "# during the run and removed at the end (or at the next start). Wangan Midnight's *BK_*.bin are named by\r\n"
@@ -285,7 +352,14 @@ static BOOL WINAPI game_GetClientRect(HWND wnd, LPRECT r)
         SetRect(r, 0, 0, g_bbW, g_bbH);
         return TRUE;
     }
-    return oGetClientRect(wnd, r);
+    // Before that, a window Windows made smaller than asked (larger than the screen): the size asked,
+    // that of its back buffer (d3d9hook.cpp's asked_size). Chase H.Q. 2 (RenderWare) reads it before
+    // making its device and drew in 800x231 at the top of its 800x600 on a 1920x240 screen
+    BOOL ok = oGetClientRect(wnd, r);
+    int w, h;
+    if (ok && r && !placed() && wl_window_asked_client(wnd, &w, &h) && (r->right < w || r->bottom < h))
+        SetRect(r, 0, 0, w, h);
+    return ok;
 }
 
 void wl_display_load(void)
@@ -303,15 +377,23 @@ void wl_display_load(void)
     g_cropBarrel = wl_settings_get_bool("Display", "CROP_BARREL", 0);
     g_barrelCenter = clamp(wl_settings_get_int("Display", "BARREL_CENTER", 60), 0, 100);
     g_barrelRadius = clamp(wl_settings_get_int("Display", "BARREL_RADIUS", 50), 1, 1000);
-    // DIRECT by default since 28/10/2026: GDI held Sega Rally 3 at 26 frames a second on racecab1 (each
-    // frame read back and drawn by the processor); GDI for the PCs that show nothing of DIRECT
+    // DIRECT by default: GDI held Sega Rally 3 at 26 frames a second on a cabinet's PC (each frame
+    // read back and drawn by the processor); GDI for the PCs that show nothing of DIRECT
     wl_settings_get("Display", "PRESENT", "DIRECT", v, sizeof v);
     g_gdiSetting = !_stricmp(v, "GDI");
     g_showFrame = wl_settings_get_bool("Display", "SHOW_FRAME", 0);
     g_keepActive = wl_settings_get_bool("Display", "KEEP_ACTIVE", 1);
     g_hideCursor = wl_settings_get_bool("Display", "HIDE_CURSOR", 1);
     g_keepFront = wl_settings_get_bool("Display", "KEEP_FRONT", 0);
-    g_width =wl_settings_get_int("Display", "WIDTH", 0);
+    g_windowVsync = wl_settings_get_bool("Display", "WINDOW_VSYNC", 1);
+    if (!g_windowVsync)
+        wl_log("display: WINDOW_VSYNC false: a game in a window presents without waiting for the screen");
+    char mon[16];
+    wl_settings_get("Display", "MONITOR", "AUTO", mon, sizeof mon);
+    g_monitor = atoi(mon) > 0 ? atoi(mon) : 0;
+    if (g_monitor)
+        wl_log("display: MONITOR %d (\\\\.\\DISPLAY%d)", g_monitor, g_monitor);
+    g_width = wl_settings_get_int("Display", "WIDTH", 0);
     g_height = wl_settings_get_int("Display", "HEIGHT", 0);
     if (g_width <= 0 || g_height <= 0)
         g_width = g_height = 0;
@@ -409,6 +491,11 @@ void wl_display_set_crop(int position, int barrel, int center, int radius)
     InterlockedExchange(&g_repaint, 1);
 }
 
+int wl_display_window_vsync(void)
+{
+    return g_windowVsync;
+}
+
 int wl_display_show_frame(void)
 {
     return g_showFrame != 0;
@@ -464,13 +551,25 @@ void wl_display_set_internal(int width, int height)
 // Placing the window and the picture
 // ------------------------------------------------------------------------------
 
-// Shape of the frame the picture is shown in
+// A DXGI swap chain shows the picture, in windowsloader's child window
+int wl_display_dxgi_shown(void)
+{
+    return g_child && g_childDxgi;
+}
+
+// A Direct3D 9 swap chain shows the picture in windowsloader's child window
+static int d3d9_child(void)
+{
+    return g_child && !g_childDxgi;
+}
+
 // The picture is placed by windowsloader (else it fills the window whatever the layout)
 static int placed(void)
 {
     return g_copy || g_child || g_gdi;
 }
 
+// Shape of the frame the picture is shown in
 static double frame_aspect(void)
 {
     int a = g_aspect;
@@ -639,7 +738,7 @@ static void screen_resolution(int full)
         return;
     MONITORINFOEXW mi;
     mi.cbSize = sizeof mi;
-    if (!GetMonitorInfoW(MonitorFromWindow(g_wnd, MONITOR_DEFAULTTOPRIMARY), &mi))
+    if (!GetMonitorInfoW(chosen_monitor(), &mi))
         return;
     // The screen's smallest mode holding the picture (its own size when the screen has it), as SDL
     // chooses for linuxloader
@@ -685,7 +784,7 @@ static void apply_mode(void)
     int mode = g_mode;
     screen_resolution(mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH);
     MONITORINFO mi = {sizeof mi};
-    GetMonitorInfoW(MonitorFromWindow(g_wnd, MONITOR_DEFAULTTOPRIMARY), &mi);
+    GetMonitorInfoW(chosen_monitor(), &mi);
     DWORD ex = (DWORD)GetWindowLongW(g_wnd, GWL_EXSTYLE) & ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME);
     int cover = mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH || mode == WL_MODE_BORDERLESS ||
                 mode == WL_MODE_BORDERLESS_STRETCH;
@@ -796,7 +895,7 @@ static void apply_mode(void)
     InterlockedExchange(&g_repaint, 1);
     wl_log("display: %s %s, window %dx%d at %d,%d, picture %ldx%ld at %ld,%ld%s", g_modeNames[mode], g_aspectNames[g_aspect], w, h, x, y,
            g_dest.right - g_dest.left, g_dest.bottom - g_dest.top, g_dest.left, g_dest.top,
-           placed() || g_glPicture || g_full ? "" : " (multisampled back buffer: the picture fills the window)");
+           placed() || g_glPicture || g_full ? "" : " (the picture fills the window: it is not placed)");
 }
 
 static void paint_bars(void)
@@ -964,9 +1063,9 @@ static void front_window(char *out, size_t n)
     _snprintf_s(out, n, _TRUNCATE, "%p, %s, class '%s'%s", (void *)fg, exe, cls, pid == GetCurrentProcessId() ? ", the game's" : "");
 }
 
-// What ends or puts aside the game's window, logged (Battle Gear 4 Pro and Tuned on racecab1, one
-// start in three: the game saved its settings, hid its window and quit by itself 3.5 s after its
-// start, a DXUT game that closes on WM_CLOSE or Escape)
+// What ends or puts aside the game's window, logged (Battle Gear 4 Pro and Tuned, one start in
+// three: the game saved its settings, hid its window and quit by itself 3.5 s after its start, a
+// DXUT game that closes on WM_CLOSE or Escape)
 static void log_window_event(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     const char *what = NULL;
@@ -1001,6 +1100,89 @@ static void log_window_event(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     wl_log("display: window %p: %s%s, in front %s", (void *)h, what, extra, front);
 }
 
+// The procedure display_wndproc replaced in this window; NULL when windowsloader has not taken it
+static WNDPROC original_proc(HWND h, int *unicode)
+{
+    WNDPROC proc = NULL;
+    AcquireSRWLockShared(&g_procsLock);
+    for (int i = 0; i < (int)(sizeof g_procs / sizeof g_procs[0]); i++)
+        if (g_procs[i].wnd == h)
+        {
+            proc = g_procs[i].proc;
+            if (unicode)
+                *unicode = g_procs[i].unicode;
+            break;
+        }
+    ReleaseSRWLockShared(&g_procsLock);
+    return proc;
+}
+
+static void forget_proc(HWND h)
+{
+    AcquireSRWLockExclusive(&g_procsLock);
+    for (int i = 0; i < (int)(sizeof g_procs / sizeof g_procs[0]); i++)
+        if (g_procs[i].wnd == h)
+        {
+            g_procs[i].wnd = NULL;
+            g_procs[i].proc = NULL;
+        }
+    ReleaseSRWLockExclusive(&g_procsLock);
+}
+
+static LRESULT call_original(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    int unicode = 0;
+    WNDPROC proc = original_proc(h, &unicode);
+    if (!proc)
+        return IsWindowUnicode(h) ? DefWindowProcW(h, msg, wp, lp) : DefWindowProcA(h, msg, wp, lp);
+    LRESULT r = unicode ? CallWindowProcW(proc, h, msg, wp, lp) : CallWindowProcA(proc, h, msg, wp, lp);
+    if (msg == WM_NCDESTROY)
+        forget_proc(h); // its handle may be another window's later
+    return r;
+}
+
+static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
+
+// The window's procedure taken (display_wndproc), once per window
+static int take_proc(HWND wnd)
+{
+    if (original_proc(wnd, NULL))
+        return 1;
+    int unicode = IsWindowUnicode(wnd);
+    WNDPROC cur = (WNDPROC)(unicode ? GetWindowLongPtrW(wnd, GWLP_WNDPROC) : GetWindowLongPtrA(wnd, GWLP_WNDPROC));
+    int slot = -1;
+    AcquireSRWLockExclusive(&g_procsLock);
+    for (int i = 0; i < (int)(sizeof g_procs / sizeof g_procs[0]) && slot < 0; i++)
+        if (!g_procs[i].wnd)
+        {
+            slot = i;
+            g_procs[i].proc = cur; // kept before the window's first message to display_wndproc
+            g_procs[i].unicode = unicode;
+            g_procs[i].wnd = wnd;
+        }
+    ReleaseSRWLockExclusive(&g_procsLock);
+    if (slot < 0)
+    {
+        wl_log("display: window %p's procedure not taken (too many windows)", wnd);
+        return 0;
+    }
+    WNDPROC was = (WNDPROC)(unicode ? SetWindowLongPtrW(wnd, GWLP_WNDPROC, (LONG_PTR)display_wndproc)
+                                    : SetWindowLongPtrA(wnd, GWLP_WNDPROC, (LONG_PTR)display_wndproc));
+    if (!was)
+    {
+        forget_proc(wnd);
+        wl_log("display: window %p's procedure not taken (error %lu)", wnd, GetLastError());
+        return 0;
+    }
+    if (was != cur)
+    {
+        AcquireSRWLockExclusive(&g_procsLock);
+        g_procs[slot].proc = was; // changed meanwhile
+        ReleaseSRWLockExclusive(&g_procsLock);
+    }
+    return 1;
+}
+
 static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     // Alt+F4 quits. Any other close asked of the window (WM_CLOSE, the window menu's Close,
@@ -1022,6 +1204,8 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     LRESULT result;
     log_window_event(h, msg, wp, lp);
+    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(lp & (1 << 30)))
+        wl_controls_key_pressed((int)wp);
     // A game that pauses when its window loses the activation (Sega Rally 3: its threads stopped, a
     // race's loading or the race itself frozen while another program's window is in front, until the
     // game's is clicked; Battle Gear 4 too): a cabinet's game runs on, the loss not passed on (KEEP_ACTIVE)
@@ -1103,7 +1287,7 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_PAINT || msg == WM_SIZE || msg == WM_ERASEBKGND)
         InterlockedExchange(&g_repaint, 1);
     // Full screen and borderless: the window stays where windowsloader put it, the whole screen,
-    // whatever the game does to it after (seen at 1024x768 on the cabinets: D1GP shrunk to the work
+    // whatever the game does to it after (seen at 1024x768: D1GP shrunk to the work
     // area above the taskbar, SWDC back to its 853x640, Crazy Ride its framed window, Initial D
     // Zero 1040x754, larger than the screen). Minimized or hidden, it is left alone
     if (g_keepWindow && h == g_wnd && msg == WM_WINDOWPOSCHANGING && lp && !IsIconic(h))
@@ -1144,7 +1328,7 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     // its cabinet's screen) gets Windows' own limits back
     if (msg == WM_GETMINMAXINFO && lp)
     {
-        LRESULT r = g_unicode ? CallWindowProcW(g_proc, h, msg, wp, lp) : CallWindowProcA(g_proc, h, msg, wp, lp);
+        LRESULT r = call_original(h, msg, wp, lp);
         MINMAXINFO *mm = (MINMAXINFO *)lp;
         mm->ptMaxTrackSize.x = GetSystemMetrics(SM_CXMAXTRACK);
         mm->ptMaxTrackSize.y = GetSystemMetrics(SM_CYMAXTRACK);
@@ -1153,23 +1337,75 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return r;
     }
     // The game sees its window at its picture's size (as by GetClientRect above)
-    if (msg == WM_SIZE && wp != SIZE_MINIMIZED && g_bbW > 0 && g_bbH > 0)
+    if (msg == WM_SIZE && h == g_wnd && wp != SIZE_MINIMIZED && g_bbW > 0 && g_bbH > 0)
         lp = MAKELPARAM(g_bbW, g_bbH);
-    return g_unicode ? CallWindowProcW(g_proc, h, msg, wp, lp) : CallWindowProcA(g_proc, h, msg, wp, lp);
+    return call_original(h, msg, wp, lp);
 }
 
 // ------------------------------------------------------------------------------
 // From the Direct3D 9 hooks
 // ------------------------------------------------------------------------------
 
-void wl_display_prepare(D3DPRESENT_PARAMETERS *pp)
+static int g_noMultisample;
+
+void wl_display_no_multisample(void)
+{
+    g_noMultisample = 1;
+}
+
+static HWND child_window(HWND parent);
+
+void wl_display_prepare(D3DPRESENT_PARAMETERS *pp, HWND focus)
 {
     if (!g_wl.windowed || !pp || !pp->Windowed)
         return;
+    // FULLSCREEN: the screen's mode changed before the device is made, not after (its device then
+    // lost for good: SuperCars' Present failed at once, 20000 times a second, the screen not drawn)
+    if ((g_mode == WL_MODE_FULLSCREEN || g_mode == WL_MODE_FULLSCREEN_STRETCH) && !g_screen[0] && pp->BackBufferWidth &&
+        pp->BackBufferHeight)
+    {
+        g_bbW = (int)pp->BackBufferWidth;
+        g_bbH = (int)pp->BackBufferHeight;
+        screen_resolution(1);
+        if (g_screen[0])
+        {
+            // the change told to the windows (WM_DISPLAYCHANGE) before the device is made
+            MSG msg;
+            for (int i = 0; i < 20; i++, Sleep(50))
+                while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+        }
+    }
+    if (g_noMultisample && pp->MultiSampleType != D3DMULTISAMPLE_NONE && !g_gdiSetting)
+    {
+        wl_log("display: the game's multisampled back buffer (%d) made a plain one, to be placed", (int)pp->MultiSampleType);
+        pp->MultiSampleType = D3DMULTISAMPLE_NONE;
+        pp->MultiSampleQuality = 0;
+    }
     wchar_t swap[16] = L"";
     GetEnvironmentVariableW(L"WINDOWSLOADER_SWAP", swap, 16);
     g_gdi = g_gdiSetting;
-    g_copy = !g_gdi && pp->MultiSampleType == D3DMULTISAMPLE_NONE && _wcsicmp(swap, L"discard");
+    int discard = !_wcsicmp(swap, L"discard");
+    // A multisampled back buffer takes no destination rectangle (its swap chain cannot be a COPY
+    // one): it is presented into a child window placed where the picture goes, as Direct3D 11's.
+    // Once made, that child keeps the picture (a Reset to a plain back buffer too)
+    HWND parent = pp->hDeviceWindow ? pp->hDeviceWindow : focus;
+    if (!g_gdi && !discard && parent && (pp->MultiSampleType != D3DMULTISAMPLE_NONE || d3d9_child()))
+    {
+        int had = d3d9_child();
+        HWND child = child_window(parent);
+        if (child != parent)
+        {
+            pp->hDeviceWindow = child;
+            if (!had)
+                wl_log("display: the game's multisampled back buffer (%d) presented in window %p, placed where the picture goes",
+                       (int)pp->MultiSampleType, child);
+        }
+    }
+    g_copy = !g_gdi && !discard && pp->MultiSampleType == D3DMULTISAMPLE_NONE && !d3d9_child();
     if (g_copy)
     {
         pp->SwapEffect = D3DSWAPEFFECT_COPY;
@@ -1179,8 +1415,13 @@ void wl_display_prepare(D3DPRESENT_PARAMETERS *pp)
 
 void wl_display_device(HWND wnd, const D3DPRESENT_PARAMETERS *pp)
 {
-    if (pp)
-        wl_display_window(wnd, (int)pp->BackBufferWidth, (int)pp->BackBufferHeight);
+    if (pp) // the game's window, not the child its picture is presented in
+        wl_display_window(wnd && wnd == g_child ? GetParent(wnd) : wnd, (int)pp->BackBufferWidth, (int)pp->BackBufferHeight);
+}
+
+HWND wl_display_present_window(HWND wnd)
+{
+    return wnd && d3d9_child() && wnd == GetParent(g_child) ? g_child : wnd;
 }
 
 // The child window the picture is shown in: the mouse goes through it to the game's window, and
@@ -1191,17 +1432,54 @@ static LRESULT CALLBACK child_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return HTTRANSPARENT;
     if (msg == WM_ERASEBKGND)
         return 1;
+    // Its place is windowsloader's: another size (Batman's: DXGI's at its buffers' 1360x768, the
+    // picture then in a corner, not stretched) put back to the picture's
+    if (msg == WM_WINDOWPOSCHANGING && lp && h == g_child)
+    {
+        WINDOWPOS *p = (WINDOWPOS *)lp;
+        RECT r = g_childRect;
+        int rw = r.right - r.left, rh = r.bottom - r.top;
+        if (rw > 0 && rh > 0)
+        {
+            int moved = !(p->flags & SWP_NOMOVE) && (p->x != r.left || p->y != r.top);
+            int sized = !(p->flags & SWP_NOSIZE) && (p->cx != rw || p->cy != rh);
+            if (moved || sized)
+            {
+                static int logged;
+                if (logged++ < 4)
+                    wl_log("display: the picture's window asked %dx%d at %d,%d: kept at %dx%d at %ld,%ld", p->cx, p->cy, p->x, p->y, rw, rh, r.left,
+                           r.top);
+                p->x = r.left;
+                p->y = r.top;
+                p->cx = rw;
+                p->cy = rh;
+            }
+        }
+    }
     return DefWindowProcW(h, msg, wp, lp);
 }
 
 HWND wl_display_child(HWND parent)
+{
+    HWND child = child_window(parent);
+    if (child != parent)
+        g_childDxgi = 1;
+    return child;
+}
+
+static HWND child_window(HWND parent)
 {
     if (!g_wl.windowed || !parent || g_hidden)
         return parent;
     wchar_t swap[16] = L"";
     GetEnvironmentVariableW(L"WINDOWSLOADER_SWAP", swap, 16);
     if (!_wcsicmp(swap, L"discard"))
-        return parent; // the game's own swap chain, as for Direct3D 9
+        return parent; // the game's own swap chain, on its window
+    if (g_child && !IsWindow(g_child)) // destroyed with the game's window: made again in the new one
+    {
+        g_child = NULL;
+        g_childDxgi = 0;
+    }
     if (g_child)
         return GetParent(g_child) == parent ? g_child : parent;
     static ATOM cls;
@@ -1271,13 +1549,15 @@ void wl_display_window(HWND wnd, int width, int height)
         g_bbW = r.right;
         g_bbH = r.bottom;
     }
-    if (!g_proc)
+    if (!original_proc(wnd, NULL))
     {
-        g_applyMsg = RegisterWindowMessageW(L"windowsloader apply display mode");
-        g_unicode = IsWindowUnicode(wnd);
-        g_proc = (WNDPROC)(g_unicode ? SetWindowLongPtrW(wnd, GWLP_WNDPROC, (LONG_PTR)display_wndproc)
-                                     : SetWindowLongPtrA(wnd, GWLP_WNDPROC, (LONG_PTR)display_wndproc));
-        focus_start();
+        static int started;
+        if (!started)
+            g_applyMsg = RegisterWindowMessageW(L"windowsloader apply display mode");
+        if (take_proc(wnd) && started)
+            wl_log("display: window %p's procedure taken too (the game's picture now in it)", wnd);
+        if (!started++)
+            focus_start();
     }
     apply_mode();
     focus_step();
@@ -1327,7 +1607,10 @@ static void title_fps(HWND wnd)
     if (!got)
     {
         got = 1;
-        GetWindowTextW(wnd, title, 128);
+        // Read without a message: GetWindowText sends WM_GETTEXT to the window's thread and waits
+        // for it (Crazy Speed's loading thread presents while its main thread waits on a lock the
+        // loading thread holds: both stopped for good)
+        InternalGetWindowText(wnd, title, 128);
     }
     wchar_t text[320]; // the title (128 at most) and the rest fit
     int n = swprintf(text, 320, L"%s", title);
@@ -1372,7 +1655,7 @@ const RECT *wl_display_dest(void)
     f11Was = f11;
     if (InterlockedExchange(&g_apply, 0))
     {
-        if (owns(g_wnd) || !g_proc)
+        if (owns(g_wnd) || !original_proc(g_wnd, NULL))
             apply_mode();
         else
             PostMessageW(g_wnd, g_applyMsg, 0, 0);
@@ -1536,7 +1819,7 @@ static int draw_barrel(HDC dc, Dib *bi, const void *pixels, int pitch, int width
 // pace keeps every frame), its other frames only presented to the hidden window. Wasteland Racers
 // 2071 loads one texture per frame on its "Get Ready To Race" screen: with a copy each frame (its
 // 2560x1440 multisampled back buffer read back and stretched by GDI, about 60 a second), its map
-// took 141 s on the cabinets instead of 12 (938 frames a second with PRESENT = DIRECT)
+// took 141 s on a cabinet's PC instead of 12 (938 frames a second with PRESENT = DIRECT)
 int wl_display_gdi_due(int immediate)
 {
     if (!immediate)

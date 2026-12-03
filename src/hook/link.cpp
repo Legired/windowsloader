@@ -53,6 +53,7 @@ static ULONG g_address[LINK_MAX]; // network order, cabinet 1's first
 static ULONG g_virtualNet;        // a game's own addresses (wl_link_virtual_net): their first three bytes, network order; 0 none
 static int g_virtualFirst = 1;    // the host of cabinet 1 there (wl_link_virtual_net_from)
 static int g_nameIsAddress;       // wl_link_name_is_address
+static int g_nameVirtual;         // wl_link_virtual_name
 
 int wl_link_count(void)
 {
@@ -64,20 +65,12 @@ int wl_link_cabinet(void)
     return g_cabinet;
 }
 
-static const char *ip_text(ULONG ip, char *buf, size_t size);
-
 int wl_link_address(int k, char *buf, size_t size)
 {
     if (k < 1 || k > g_count)
         return 0;
-    ip_text(g_address[k - 1], buf, size);
+    wl_ip_text(g_address[k - 1], buf, size);
     return 1;
-}
-
-static const char *ip_text(ULONG ip, char *buf, size_t size)
-{
-    snprintf(buf, size, "%lu.%lu.%lu.%lu", ip & 0xFF, ip >> 8 & 0xFF, ip >> 16 & 0xFF, ip >> 24);
-    return buf;
 }
 
 static void link_patch(HMODULE exe);
@@ -113,22 +106,24 @@ int wl_link_settings(HMODULE exe)
     }
     if (g_count && cabinet < 1)
     {
-        WSADATA wsa;
-        WSAStartup(MAKEWORD(2, 2), &wsa);
-        wl_busy_enter();
-        for (int i = 0; i < g_count && cabinet < 1; i++)
-        {
-            SOCKET t = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-            sockaddr_in a = {};
-            a.sin_family = AF_INET;
-            a.sin_addr.s_addr = g_address[i];
-            if (t != INVALID_SOCKET && !bind(t, (const sockaddr *)&a, sizeof a))
-                cabinet = i + 1;
-            if (t != INVALID_SOCKET)
-                closesocket(t);
-        }
+        // The first of LINK's addresses this PC's cards have, read from their table: called from
+        // DllMain, where Winsock must not be started (WSAStartup loads its providers)
+        typedef DWORD(WINAPI * Table)(PMIB_IPADDRTABLE, PULONG, BOOL);
+        wl_busy_enter(); // the PC's own table, not netenv.cpp's
+        HMODULE iphlp = GetModuleHandleW(L"iphlpapi.dll");
+        if (!iphlp)
+            iphlp = LoadLibraryW(L"iphlpapi.dll");
+        Table table = iphlp ? (Table)GetProcAddress(iphlp, "GetIpAddrTable") : NULL;
+        ULONG size = 0;
+        MIB_IPADDRTABLE *t = NULL;
+        if (table && table(NULL, &size, FALSE) == ERROR_INSUFFICIENT_BUFFER && (t = (MIB_IPADDRTABLE *)malloc(size)) != NULL &&
+            table(t, &size, FALSE) == NO_ERROR)
+            for (int i = 0; i < g_count && cabinet < 1; i++)
+                for (DWORD k = 0; k < t->dwNumEntries && cabinet < 1; k++)
+                    if (t->table[k].dwAddr == g_address[i] && !(t->table[k].wType & (MIB_IPADDR_DISCONNECTED | MIB_IPADDR_DELETED)))
+                        cabinet = i + 1;
+        free(t);
         wl_busy_leave();
-        WSACleanup();
         if (cabinet < 1)
             wl_log("link: none of LINK's addresses is this PC's (CABINET not set): the cabinet stays alone");
     }
@@ -142,7 +137,7 @@ int wl_link_settings(HMODULE exe)
     char t[20];
     if (g_count)
     {
-        wl_log("link: cabinet %d of %d, its PC %s; the game talks to LINK's PCs only", g_cabinet, g_count, ip_text(g_address[g_cabinet - 1], t, sizeof t));
+        wl_log("link: cabinet %d of %d, its PC %s; the game talks to LINK's PCs only", g_cabinet, g_count, wl_ip_text(g_address[g_cabinet - 1], t, sizeof t));
         link_patch(exe);
     }
     return g_count;
@@ -347,7 +342,7 @@ static DWORD WINAPI auto_thread(void *)
         }
         else if (k == g_cabinet && clashes++ < 5)
             wl_log("link: %s says it is cabinet %d too (started at the same time?): restart one of them",
-                   ip_text(g_peers[i].ip, t, sizeof t), k);
+                   wl_ip_text(g_peers[i].ip, t, sizeof t), k);
         else if (k >= 1 && k <= g_count && g_address[k - 1] != g_peers[i].ip)
         {
             // Its PC's former number (restarted with another) forgotten, then its new one
@@ -355,7 +350,7 @@ static DWORD WINAPI auto_thread(void *)
                 if (j != g_cabinet - 1 && g_address[j] == g_peers[i].ip)
                     InterlockedExchange((volatile LONG *)&g_address[j], 0);
             InterlockedExchange((volatile LONG *)&g_address[k - 1], (LONG)g_peers[i].ip);
-            wl_log("link: cabinet %d is %s", k, ip_text(g_peers[i].ip, t, sizeof t));
+            wl_log("link: cabinet %d is %s", k, wl_ip_text(g_peers[i].ip, t, sizeof t));
         }
     }
 }
@@ -402,7 +397,7 @@ static int link_auto(void)
     LARGE_INTEGER c;
     QueryPerformanceCounter(&c);
     g_autoTag = (unsigned)(c.LowPart ^ GetCurrentProcessId() << 16 ^ GetTickCount() * 2654435761u);
-    wl_log("link: LINK = AUTO on %s, UDP %d: the cabinets running %s found for %d ms (up to %d)", ip_text(g_autoMine, t, sizeof t), AUTO_PORT,
+    wl_log("link: LINK = AUTO on %s, UDP %d: the cabinets running %s found for %d ms (up to %d)", wl_ip_text(g_autoMine, t, sizeof t), AUTO_PORT,
            g_autoGame, wait, g_autoMax);
 
     // Choosing: heard for wait ms, then a number; kept when no cabinet before it in the order has
@@ -461,10 +456,10 @@ static int link_auto(void)
         }
     wl_busy_leave();
     char line[300];
-    int at = snprintf(line, sizeof line, "link: AUTO: this cabinet is %d (%s)", id, ip_text(g_autoMine, t, sizeof t));
+    int at = snprintf(line, sizeof line, "link: AUTO: this cabinet is %d (%s)", id, wl_ip_text(g_autoMine, t, sizeof t));
     for (int k = 1; k <= g_count; k++)
         if (k != id && g_address[k - 1])
-            at += snprintf(line + at, sizeof line - at, ", cabinet %d %s", k, ip_text(g_address[k - 1], t, sizeof t));
+            at += snprintf(line + at, sizeof line - at, ", cabinet %d %s", k, wl_ip_text(g_address[k - 1], t, sizeof t));
     wl_log("%s%s", line, others ? "" : ", alone for now (the others added when they start)");
     HANDLE th = CreateThread(NULL, 0, auto_thread, NULL, 0, NULL);
     if (th)
@@ -586,7 +581,7 @@ static void count(int pc, int sent, int bytes)
 }
 
 // The first packets with each PC, each way and on each local port (a game's later sessions open
-// ports of their own: DiRT Showdown's race on 1000 after its cabinets' 1001): ports, size, first bytes
+// ports of their own: DiRT Showdown's race on 1000 after its cabinets' 1001): ports, size, first 32 bytes
 #define LINK_PORTS 16
 static void packet(const char *what, int pc, const sockaddr_in *peer, SOCKET s, const char *data, int n)
 {
@@ -610,18 +605,18 @@ static void packet(const char *what, int pc, const sockaddr_in *peer, SOCKET s, 
     }
     if (i == LINK_PORTS || InterlockedIncrement(&logged[pc - 1][way][i]) > 25)
         return;
-    char hex[3 * 16 + 1] = "", t[20];
-    for (int i = 0; data && i < n && i < 16; i++)
+    char hex[3 * 32 + 1] = "", t[20];
+    for (int i = 0; data && i < n && i < 32; i++)
         snprintf(hex + 3 * i, sizeof hex - 3 * i, "%02x ", (unsigned char)data[i]);
     // A text (Wasteland Racers' "Host Election:3232235780"): up to its end or 80 characters
     int text = 0;
     while (data && text < n && text < 80 && data[text] >= 0x20 && data[text] < 0x7F)
         text++;
     if (text >= 8 && (text == n || text == 80 || !data[text]))
-        wl_log("link: %s cabinet %d (%s:%u), local port %u: %d bytes \"%.*s\"", what, pc, ip_text(peer->sin_addr.s_addr, t, sizeof t),
+        wl_log("link: %s cabinet %d (%s:%u), local port %u: %d bytes \"%.*s\"", what, pc, wl_ip_text(peer->sin_addr.s_addr, t, sizeof t),
                ntohs(peer->sin_port), ntohs(me.sin_port), n, text, data);
     else
-        wl_log("link: %s cabinet %d (%s:%u), local port %u: %d bytes %s", what, pc, ip_text(peer->sin_addr.s_addr, t, sizeof t), ntohs(peer->sin_port),
+        wl_log("link: %s cabinet %d (%s:%u), local port %u: %d bytes %s", what, pc, wl_ip_text(peer->sin_addr.s_addr, t, sizeof t), ntohs(peer->sin_port),
                ntohs(me.sin_port), n, hex);
 }
 
@@ -636,7 +631,7 @@ static void refused(const char *what, const sockaddr_in *a)
     static volatile LONG logged;
     char t[20];
     if (InterlockedIncrement(&logged) <= 30)
-        wl_log("link: %s %s:%u refused: not a PC of LINK", what, ip_text(a->sin_addr.s_addr, t, sizeof t), ntohs(a->sin_port));
+        wl_log("link: %s %s:%u refused: not a PC of LINK", what, wl_ip_text(a->sin_addr.s_addr, t, sizeof t), ntohs(a->sin_port));
 }
 
 // TCP sockets with a PC of LINK, for the counts and the ends
@@ -738,8 +733,8 @@ static ULONG link_broadcast(void)
         free(t);
     }
     char a[20], b[20];
-    wl_log("link: this PC's card of LINK (%s): its network's broadcast %s", ip_text(g_address[g_cabinet - 1], a, sizeof a),
-           found ? ip_text(found, b, sizeof b) : "not found");
+    wl_log("link: this PC's card of LINK (%s): its network's broadcast %s", wl_ip_text(g_address[g_cabinet - 1], a, sizeof a),
+           found ? wl_ip_text(found, b, sizeof b) : "not found");
     return found;
 }
 
@@ -768,9 +763,46 @@ static void tcp_end(SOCKET s, int pc, const char *what, DWORD err)
 // ------------------------------------------------------------------------------
 
 static int(WSAAPI *o_bind)(SOCKET, const sockaddr *, int);
+// The cabinets of a link on one PC (a test: LINK's addresses 127.x, each cabinet its own): each
+// game's socket bound to any address (0.0.0.0) is bound to its cabinet's, so that two games have the
+// same port; each named mutex is its cabinet's ("JGT-2"), for a game that runs once per PC
+static int on_this_pc(void)
+{
+    return g_count && (g_address[g_cabinet - 1] & 0xFF) == 127;
+}
+
+static HANDLE(WINAPI *o_CreateMutexA)(LPSECURITY_ATTRIBUTES, BOOL, LPCSTR);
+static HANDLE WINAPI l_CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCSTR name)
+{
+    if (!on_this_pc() || !name || !*name)
+        return o_CreateMutexA(sa, owner, name);
+    char own[MAX_PATH];
+    snprintf(own, sizeof own, "%s-cab%d", name, g_cabinet);
+    wl_log("link: on this PC, the game's mutex \"%s\" made \"%s\"", name, own);
+    return o_CreateMutexA(sa, owner, own);
+}
+
+static HANDLE(WINAPI *o_CreateMutexW)(LPSECURITY_ATTRIBUTES, BOOL, LPCWSTR);
+static HANDLE WINAPI l_CreateMutexW(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCWSTR name)
+{
+    if (!on_this_pc() || !name || !*name)
+        return o_CreateMutexW(sa, owner, name);
+    wchar_t own[MAX_PATH];
+    swprintf(own, MAX_PATH, L"%s-cab%d", name, g_cabinet);
+    wl_log("link: on this PC, the game's mutex \"%S\" made \"%S\"", name, own);
+    return o_CreateMutexW(sa, owner, own);
+}
+
 static int WSAAPI l_bind(SOCKET s, const sockaddr *a, int len)
 {
     sockaddr_in mine;
+    if (on_this_pc() && is_inet(a, len) && ((const sockaddr_in *)a)->sin_addr.s_addr == INADDR_ANY)
+    {
+        memcpy(&mine, a, sizeof mine);
+        mine.sin_addr.s_addr = g_address[g_cabinet - 1];
+        a = (const sockaddr *)&mine;
+        len = sizeof mine;
+    }
     if (g_count && g_virtualNet && is_inet(a, len) && (((const sockaddr_in *)a)->sin_addr.s_addr & 0x00FFFFFF) == g_virtualNet)
     {
         int k = virtual_cabinet(((const sockaddr_in *)a)->sin_addr.s_addr);
@@ -799,7 +831,7 @@ static int WSAAPI l_bind(SOCKET s, const sockaddr *a, int len)
         if (!r && udp)
             udp_bound(s, port);
         char t[20], from[300];
-        wl_log("link: bind %s:%u -> %d (%lu), %s socket %Iu [%s]", ip_text(((const sockaddr_in *)a)->sin_addr.s_addr, t, sizeof t), port, r, r ? err : 0,
+        wl_log("link: bind %s:%u -> %d (%lu), %s socket %Iu [%s]", wl_ip_text(((const sockaddr_in *)a)->sin_addr.s_addr, t, sizeof t), port, r, r ? err : 0,
                udp ? "UDP" : "TCP", (ULONG_PTR)s, callers(WL_CALLER, from, sizeof from));
     }
     WSASetLastError(err);
@@ -857,7 +889,7 @@ static int WSAAPI l_connect(SOCKET s, const sockaddr *a, int len)
         static volatile LONG logged[LINK_MAX];
         char t[20];
         if (r == 0 || err == WSAEWOULDBLOCK || InterlockedIncrement(&logged[pc - 1]) <= 10)
-            wl_log("link: connect cabinet %d (%s:%u) -> %d (%lu)", pc, ip_text(to->sin_addr.s_addr, t, sizeof t), ntohs(to->sin_port), r, r ? err : 0);
+            wl_log("link: connect cabinet %d (%s:%u) -> %d (%lu)", pc, wl_ip_text(to->sin_addr.s_addr, t, sizeof t), ntohs(to->sin_port), r, r ? err : 0);
     }
     WSASetLastError(err);
     return r;
@@ -876,7 +908,7 @@ static SOCKET WSAAPI l_accept(SOCKET s, sockaddr *a, int *len)
     {
         int pc = pc_of(peer->sin_addr.s_addr);
         char t[20];
-        wl_log("link: accept %s:%u (%s)", ip_text(peer->sin_addr.s_addr, t, sizeof t), ntohs(peer->sin_port), pc ? "a PC of LINK" : "not of LINK");
+        wl_log("link: accept %s:%u (%s)", wl_ip_text(peer->sin_addr.s_addr, t, sizeof t), ntohs(peer->sin_port), pc ? "a PC of LINK" : "not of LINK");
         if (pc)
             socket_pc(r, pc);
         if (a)
@@ -907,7 +939,7 @@ static void WINAPI l_GetAcceptExSockaddrs(PVOID buffer, DWORD data, DWORD localS
     static volatile LONG logged;
     char t[20];
     if (InterlockedIncrement(&logged) <= 30)
-        wl_log("link: accepted %s:%u (AcceptEx, %s)", ip_text(peer->sin_addr.s_addr, t, sizeof t), ntohs(peer->sin_port),
+        wl_log("link: accepted %s:%u (AcceptEx, %s)", wl_ip_text(peer->sin_addr.s_addr, t, sizeof t), ntohs(peer->sin_port),
                pc ? "a PC of LINK" : "not of LINK");
     to_game(*remote);
 }
@@ -934,7 +966,7 @@ static int WSAAPI l_sendto(SOCKET s, const char *buf, int n, int flags, const so
         static volatile LONG toldGroup;
         char g[20];
         if (group && !InterlockedExchange(&toldGroup, 1))
-            wl_log("link: the game's multicast to %s:%u goes to each PC of LINK", ip_text(ip, g, sizeof g), port);
+            wl_log("link: the game's multicast to %s:%u goes to each PC of LINK", wl_ip_text(ip, g, sizeof g), port);
         if (network)
         {
             // Several of the game's sockets on that port (its own PC's, the others' the same):
@@ -1015,7 +1047,7 @@ static int WSAAPI l_recvfrom(SOCKET s, char *buf, int n, int flags, sockaddr *fr
         static volatile LONG logged;
         char t[20];
         if (InterlockedIncrement(&logged) <= 20)
-            wl_log("link: a datagram from %s (not a PC of LINK) not heard", ip_text(ip, t, sizeof t));
+            wl_log("link: a datagram from %s (not a PC of LINK) not heard", wl_ip_text(ip, t, sizeof t));
     }
 }
 
@@ -1102,7 +1134,7 @@ static hostent *WSAAPI l_gethostbyname(const char *name)
     static char *aliases[1] = {NULL};
     static char hostName[256];
     static hostent h;
-    address = own();
+    address = g_nameVirtual && g_virtualNet ? g_virtualNet | (ULONG)(g_virtualFirst + g_cabinet - 1) << 24 : own();
     snprintf(hostName, sizeof hostName, "%s", me);
     h.h_name = hostName;
     h.h_aliases = aliases;
@@ -1112,8 +1144,13 @@ static hostent *WSAAPI l_gethostbyname(const char *name)
     static volatile LONG logged;
     char t[20];
     if (InterlockedIncrement(&logged) <= 3)
-        wl_log("link: gethostbyname(\"%s\"), this PC: %s alone", name, ip_text(address, t, sizeof t));
+        wl_log("link: gethostbyname(\"%s\"), this PC: %s alone", name, wl_ip_text(address, t, sizeof t));
     return &h;
+}
+
+void wl_link_virtual_name(void)
+{
+    g_nameVirtual = 1;
 }
 
 void wl_link_name_is_address(void)
@@ -1121,7 +1158,7 @@ void wl_link_name_is_address(void)
     g_nameIsAddress = 1;
     char t[20];
     if (g_count)
-        wl_log("link: the PC's name, for the game, is its address of LINK (%s)", ip_text(own(), t, sizeof t));
+        wl_log("link: the PC's name, for the game, is its address of LINK (%s)", wl_ip_text(own(), t, sizeof t));
 }
 
 static int(WSAAPI *o_gethostname)(char *, int);
@@ -1130,7 +1167,7 @@ static int WSAAPI l_gethostname(char *name, int size)
     if (!g_count || !g_nameIsAddress || !name)
         return o_gethostname(name, size);
     char t[20];
-    ip_text(own(), t, sizeof t);
+    wl_ip_text(own(), t, sizeof t);
     if (size <= (int)strlen(t))
     {
         WSASetLastError(WSAEFAULT);
@@ -1175,13 +1212,27 @@ static DWORD WINAPI l_GetAdaptersInfo(PIP_ADAPTER_INFO info, PULONG size)
     if (r != NO_ERROR || !g_count || !info)
         return r;
     char t[20];
-    ip_text(own(), t, sizeof t);
+    wl_ip_text(own(), t, sizeof t);
     PIP_ADAPTER_INFO mine = NULL;
     int n = 0;
     for (PIP_ADAPTER_INFO a = info; a; a = a->Next, n++)
         for (PIP_ADDR_STRING ip = &a->IpAddressList; ip && !mine; ip = ip->Next)
             if (!strcmp(ip->IpAddress.String, t))
                 mine = a;
+    if (!mine && on_this_pc() && info->AddressLength >= 6)
+    {
+        // A link on this PC: no card has the cabinet's address (127.x); the first one shown with it,
+        // its MAC address the cabinet's own (its last byte changed), as two cabinets' would be
+        strcpy_s(info->IpAddressList.IpAddress.String, sizeof info->IpAddressList.IpAddress.String, t);
+        strcpy_s(info->IpAddressList.IpMask.String, sizeof info->IpAddressList.IpMask.String, "255.0.0.0");
+        info->IpAddressList.Next = NULL;
+        info->Address[5] = (BYTE)(info->Address[5] ^ g_cabinet);
+        info->Next = NULL;
+        static volatile LONG said;
+        if (InterlockedIncrement(&said) <= 3)
+            wl_log("link: on this PC, the PC's cards (GetAdaptersInfo): one shown, with %s and its MAC's last byte %02x", t, info->Address[5]);
+        return r;
+    }
     if (!mine)
         return r;
     if (mine != info)
@@ -1224,7 +1275,7 @@ static ULONG WINAPI l_GetAdaptersAddresses(ULONG family, ULONG flags, PVOID rese
     static volatile LONG logged;
     char t[20];
     if (InterlockedIncrement(&logged) <= 3)
-        wl_log("link: the PC's cards (GetAdaptersAddresses): the one of %s shown%s, of %d", ip_text(own(), t, sizeof t), list->Next ? " and the loopback" : "", n);
+        wl_log("link: the PC's cards (GetAdaptersAddresses): the one of %s shown%s, of %d", wl_ip_text(own(), t, sizeof t), list->Next ? " and the loopback" : "", n);
     return r;
 }
 
@@ -1303,7 +1354,7 @@ static int WSAAPI l_WSASendTo(SOCKET s, LPWSABUF bufs, DWORD n, LPDWORD sent, DW
         static volatile LONG logged;
         char t[20];
         if (InterlockedIncrement(&logged) <= 30)
-            wl_log("link: DirectPlay sent to %s:%u (%s): %lu bytes -> %d (%lu)", ip_text(in->sin_addr.s_addr, t, sizeof t), ntohs(in->sin_port),
+            wl_log("link: DirectPlay sent to %s:%u (%s): %lu bytes -> %d (%lu)", wl_ip_text(in->sin_addr.s_addr, t, sizeof t), ntohs(in->sin_port),
                    broadcast(in->sin_addr.s_addr) ? "a broadcast" : local(in->sin_addr.s_addr) ? "this PC" : "not a PC of LINK", bufs[0].len, r,
                    r ? err : 0);
     }
@@ -1403,8 +1454,10 @@ static void link_patch(HMODULE exe)
         {"WSOCK32.dll", 57, "gethostname", (void *)l_gethostname, (void **)&o_gethostname},
         {"IPHLPAPI.DLL", 0, "GetAdaptersInfo", (void *)l_GetAdaptersInfo, (void **)&o_GetAdaptersInfo},
         {"IPHLPAPI.DLL", 0, "GetAdaptersAddresses", (void *)l_GetAdaptersAddresses, (void **)&o_GetAdaptersAddresses},
+        {"KERNEL32.dll", 0, "CreateMutexA", (void *)l_CreateMutexA, (void **)&o_CreateMutexA},
+        {"KERNEL32.dll", 0, "CreateMutexW", (void *)l_CreateMutexW, (void **)&o_CreateMutexW},
     };
-    char found[256] = "";
+    char found[320] = "";
     int at = 0;
     for (size_t i = 0; i < sizeof table / sizeof table[0]; i++)
         if (patch(exe, table[i].dll, table[i].ordinal, table[i].name, table[i].fn, table[i].original))

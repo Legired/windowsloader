@@ -87,6 +87,7 @@ void wl_display_set_crop(int position, int barrel, int center, int radius);
 
 // SHOW_FRAME: the number of the frame presented in the window's title (read when the title is written)
 int wl_display_show_frame(void);
+int wl_display_window_vsync(void); // [Display] WINDOW_VSYNC
 void wl_display_set_show_frame(int on);
 
 // WIDTH x HEIGHT, 0 x 0 for AUTO: the one the game started with, and the one to save (used at the
@@ -103,16 +104,27 @@ void wl_display_set_keep_active(int on);
 int wl_display_internal_supported(void);
 
 // From the Direct3D 9 hooks
-void wl_display_prepare(D3DPRESENT_PARAMETERS *pp);          // before CreateDevice / Reset
+// Before CreateDevice / Reset (focus: the device's focus window): a multisampled back buffer is
+// given a child window as its device window, placed where the picture goes (its swap chain cannot
+// take a destination rectangle); the others a COPY swap chain
+void wl_display_prepare(D3DPRESENT_PARAMETERS *pp, HWND focus);
+// The game's multisampled back buffer made a plain one (by its module): presented by the game,
+// Dirty Drivin's never reached the screen
+void wl_display_no_multisample(void);
 void wl_display_device(HWND wnd, const D3DPRESENT_PARAMETERS *pp); // after: the window set for the mode
 const RECT *wl_display_dest(void);                           // each Present: where the picture goes, NULL for the whole window
 const RECT *wl_display_source(void);                         // and the part of the back buffer shown (a crop), NULL for all
+HWND wl_display_present_window(HWND wnd);                    // a Present's window: the game's own made that child when it has one
 
 // From the other renderers (Direct3D 11), whose Present fills its whole window: the swap chain is
 // given wl_display_child's window instead of the game's, a child placed where the picture goes,
 // with the black bars painted around it; then the game's window set for the mode once the swap
 // chain exists. wl_display_dest is still called each Present (placing, F11, Alt+Enter).
 HWND wl_display_child(HWND parent);
+// 1 once a DXGI swap chain shows the game's picture (wl_display_child's window made): a Direct3D 9
+// device the game makes afterwards is a helper of its (Mario Kart DX's Direct3D 9Ex, its window's
+// size, 0x0), not its picture
+int wl_display_dxgi_shown(void);
 void wl_display_window(HWND wnd, int width, int height);
 // A program of the cabinet's that shows nothing but has a window (Initial D Zero's server box): its
 // window hidden once its swap chain exists, left alone after (no child, no copy, no mode)
@@ -134,10 +146,10 @@ void wl_display_picture(RECT *r);
 // window is the game's
 int wl_display_frame(RECT *r);
 
-// The picture shown by GDI ([Display] PRESENT = GDI, the default): windowsloader copies it into the
-// window (at wl_display_picture); the game's Present goes to a hidden window (Direct3D 9) or a
-// hidden child (Direct3D 11). A Direct3D blt into a window shows nothing on some PCs (this
-// laptop's Windows 11).
+// The picture shown by GDI ([Display] PRESENT = GDI; the default, DIRECT, is the game's own
+// Present): windowsloader copies it into the window (at wl_display_picture); the game's Present
+// goes to a hidden window (Direct3D 9) or a hidden child (Direct3D 11). A Direct3D blt into a
+// window shows nothing on some PCs (a laptop whose screen is on another graphics chip).
 int wl_display_gdi(void);
 // The picture (top-down rows: 32-bit BGRX, or 16-bit 565 when green6, else 555) drawn where it goes
 void wl_display_gdi_draw(const void *pixels, int pitch, int width, int height, int bits, int green6);

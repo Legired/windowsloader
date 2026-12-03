@@ -43,6 +43,7 @@
 #include <time.h>
 
 #include "display.h"
+#include "filecrc.h"
 #include "game.h"
 #include "hooks.h"
 #include "log.h"
@@ -265,6 +266,8 @@ static int inflate_zlib(const unsigned char *in, int n, unsigned char *out, int 
             for (int i = 0; i < nlit + ndist && !b.bad;)
             {
                 int sym = decode(&b, &codes), repeat = 0, value = 0;
+                if (sym < 0)
+                    return -1;
                 if (sym < 16)
                 {
                     lengths[i++] = (unsigned char)sym;
@@ -964,25 +967,13 @@ static int title_decode(const unsigned char *body, int n, char *json, int room)
     return len;
 }
 
-static unsigned crc32(const unsigned char *p, int n)
-{
-    unsigned c = 0xFFFFFFFF;
-    while (n-- > 0)
-    {
-        c ^= *p++;
-        for (int k = 0; k < 8; k++)
-            c = c >> 1 ^ (0xEDB88320 & (0 - (c & 1)));
-    }
-    return ~c;
-}
-
 // An answer: its header, 01 01, the status (0), the JSON's CRC-32 and its length, big-endian (the
 // library checks both, +0x264478a: -8 otherwise), 4 bytes more, then the JSON, if any, packed
 static int title_encode_v(const unsigned char *request, const char *json, unsigned char *out, int room, unsigned char v0, unsigned char v1)
 {
     unsigned char *head = out;
     int n = json ? (int)strlen(json) : 0;
-    unsigned crc = crc32((const unsigned char *)json, n);
+    unsigned crc = wl_crc32(json, n);
     head[0] = v0, head[1] = v1, head[2] = 0, head[3] = 0;
     for (int i = 0; i < 4; i++)
     {

@@ -261,11 +261,11 @@ static void read_binding(const char *section, const char *action, Binding *b)
     if (!action)
         return;
     wchar_t ws[64], wk[96], wv[1024];
-    char v[1024];
+    char v[3 * 1024]; // 3 UTF-8 bytes at most per UTF-16 unit
     MultiByteToWideChar(CP_UTF8, 0, section, -1, ws, 64);
     MultiByteToWideChar(CP_UTF8, 0, action, -1, wk, 96);
     GetPrivateProfileStringW(ws, wk, L"", wv, 1024, g_ini);
-    WideCharToMultiByte(CP_UTF8, 0, wv, -1, v, sizeof v, NULL, NULL);
+    wl_u8(wv, v, sizeof v);
 
     char *ctx = NULL;
     for (char *alt = strtok_s(v, ",", &ctx); alt && b->count < MAX_ALTERNATIVES; alt = strtok_s(NULL, ",", &ctx))
@@ -318,6 +318,7 @@ static SRWLOCK g_devicesLock = SRWLOCK_INIT;
 // ------------------------------------------------------------------------------
 
 static SDL_Haptic *g_haptic;
+static volatile LONG g_ffbStopped; // the game ends: its effects stopped, the wheel not opened again (ffb_stop_now)
 static int g_hapticEffect = -1;
 static int g_springEffect = -1, g_sineEffect = -1, g_damperEffect = -1; // ffb.h's effects the wheel holds, made at their first use
 static int g_springTried, g_sineTried, g_damperTried;
@@ -325,6 +326,12 @@ static unsigned g_effectsSerial;
 static int g_hapticPlayer = -1; // 0: the effects are on player 1's device; -1 another one or none
 static unsigned g_ffbSerial;
 static double g_ffbStrength = 1.0;
+
+// FFB_Strength held to 0 to 200 % (a mistyped value never multiplies the forces past the device's range)
+static double ffb_strength(double s)
+{
+    return s < 0 ? 0 : s > 2 ? 2 : s;
+}
 static int g_ffbInvert;
 
 #define MAX_FFB_DEVICES 16
@@ -377,7 +384,7 @@ static void read_ffb_device(void)
     {
         wchar_t w[128];
         GetPrivateProfileStringW(L"Config", L"FFB_Device", L"", w, 128, g_ini);
-        WideCharToMultiByte(CP_UTF8, 0, w, -1, v, sizeof v, NULL, NULL);
+        wl_u8(w, v, sizeof v); // cut to g_ffbDevice's size
     }
     trim(v);
     ffb_lock();
@@ -511,6 +518,8 @@ static int extra_effect(SDL_HapticEffect *e, unsigned feature, const char *name)
 static void open_haptic(void)
 {
     close_haptic();
+    if (g_ffbStopped)
+        return;
     list_ffb_devices();
     SDL_Joystick *joy = g_players[0].joy;
     SDL_Haptic *player1 = joy && SDL_IsJoystickHaptic(joy) ? SDL_OpenHapticFromJoystick(joy) : NULL, *own = player1;
@@ -611,7 +620,7 @@ static void update_haptic(void)
     g_ffbSerial = serial;
     // > 0 pushes left, as SDL's: its direction is where the force comes from, the cartesian (1, 0) the
     // right (90 degrees in DirectInput, as vJoy reports it), so a positive level pushes to the left
-    // (linuxloader's forceFeedback.c the same; seen at a cabinet's wheel on Sega Rally 3, 28/10/2026)
+    // (linuxloader's forceFeedback.c the same; checked on a cabinet's wheel with Sega Rally 3)
     double level = f * g_ffbStrength * (g_ffbInvert ? -1 : 1);
     if (level > 1)
         level = 1;
@@ -663,7 +672,7 @@ static void open_devices(void)
         swprintf(key, 16, L"P%d_GUID", p + 1);
         if (!GetPrivateProfileStringW(L"ControllerGUIDs", key, L"", wguid, 64, g_ini))
             continue;
-        WideCharToMultiByte(CP_UTF8, 0, wguid, -1, guid, sizeof guid, NULL, NULL);
+        wl_u8(wguid, guid, sizeof guid);
         for (int i = 0; i < count && i < 64; i++)
         {
             char g[64];
@@ -999,23 +1008,47 @@ static const char *g_defaults =
     "# Hazard lights button (Taito games: Battle Gear 4...). Default: KEY_H\r\n"
     "Hazard = KEY_H\r\n"
     "\r\n"
-    "# Overtake button (Taito games). Default: KEY_O, GC0_BUTTON_DPADUP\r\n"
-    "Overtake = KEY_O, GC0_BUTTON_DPADUP\r\n"
+    "# Overtake button, a signal to the others: headlights (Taito games), horn (Let's Go Safari), bill\r\n"
+    "# (SnoCross), chatter (Cars). Default: KEY_O, GC0_BUTTON_B\r\n"
+    "Overtake = KEY_O, GC0_BUTTON_B\r\n"
     "\r\n"
-    "# Nitro or boost button. Default: KEY_N, GC0_BUTTON_A\r\n"
-    "Nitro = KEY_N, GC0_BUTTON_A\r\n"
+    "# Nitro or boost button (GRID and DiRT Showdown's boost too). Default: KEY_LShift, GC0_BUTTON_A\r\n"
+    "Nitro = KEY_LShift, GC0_BUTTON_A\r\n"
     "\r\n"
     "# Nitro on the shifter (Taito games). Default: KEY_J\r\n"
     "ShiftNitro = KEY_J\r\n"
     "\r\n"
-    "# The game's action button: an item, a weapon (GTI Club 3, Mario Kart DX). Default: KEY_C\r\n"
+    "# The game's action button: an item, a weapon, a jump (GTI Club 3, Mario Kart DX, Sonic & Sega\r\n"
+    "# All-Stars Racing, Wangan Midnight, the Raw Thrills games; the Taito games' lever, Let's Go\r\n"
+    "# Safari's firework). Default: KEY_C\r\n"
     "Action = KEY_C\r\n"
     "\r\n"
-    "# Aime card held on the reader (Sega ALLS games: SWDC...). Default: KEY_Insert\r\n"
+    "# Card held on the reader (Aime: Sega ALLS games, SWDC...; Batman: the player's profile opened by its Aime card). Default: KEY_Insert\r\n"
     "P1_Card = KEY_Insert\r\n"
     "\r\n"
     "# Pauses the game, as its own pause button (the Codemasters games: GRID, DiRT Showdown). Default: KEY_P\r\n"
     "Pause = KEY_P\r\n"
+    "\r\n"
+    "# Puts the car back on the track (GRID, DiRT Showdown). Default: KEY_Backspace\r\n"
+    "ResetCar = KEY_Backspace\r\n"
+    "\r\n"
+    "# Instant replay (GRID, DiRT Showdown). Default: KEY_I\r\n"
+    "Replay = KEY_I\r\n"
+    "\r\n"
+    "# Looks behind (GRID, DiRT Showdown). Default: KEY_L\r\n"
+    "LookBack = KEY_L\r\n"
+    "\r\n"
+    "# Next music, or the music button (GRID, DiRT Showdown, the Raw Thrills games). Default: KEY_T\r\n"
+    "MusicUp = KEY_T\r\n"
+    "\r\n"
+    "# Previous music (GRID, DiRT Showdown). Default: KEY_G\r\n"
+    "MusicDown = KEY_G\r\n"
+    "\r\n"
+    "# Volume up, the cabinet's volume button (the Raw Thrills games). Default: KEY_8\r\n"
+    "VolumeUp = KEY_8\r\n"
+    "\r\n"
+    "# Volume down (the Raw Thrills games). Default: KEY_7\r\n"
+    "VolumeDown = KEY_7\r\n"
     "\r\n"
     "# Puts the player's NESYS entry key in the cabinet's reader, or takes it out (Battle Gear 4\r\n"
     "# Tuned). Default: KEY_K\r\n"
@@ -1036,17 +1069,21 @@ static const char *g_defaults =
     "# Selection confirmed. Default: KEY_Return\r\n"
     "SelectEnter = KEY_Return\r\n"
     "\r\n"
-    "# View button 1, red (Daytona, Initial D...). Default: KEY_B, GC0_BUTTON_A\r\n"
-    "View1 = KEY_B, GC0_BUTTON_A\r\n"
+    "# View button 1, red (Daytona, Sega Racing Classic...); also Sega World Drivers Championship's red\r\n"
+    "# button and Let's Go Safari's course button 1. Default: KEY_B, GC0_BUTTON_DPADUP\r\n"
+    "View1 = KEY_B, GC0_BUTTON_DPADUP\r\n"
     "\r\n"
-    "# View button 2, blue (Daytona, Initial D...). Default: KEY_N, GC0_BUTTON_B\r\n"
-    "View2 = KEY_N, GC0_BUTTON_B\r\n"
+    "# View button 2, blue; also Sega World Drivers Championship's blue button and Let's Go Safari's\r\n"
+    "# course button 2. Default: KEY_N, GC0_BUTTON_DPADRIGHT\r\n"
+    "View2 = KEY_N, GC0_BUTTON_DPADRIGHT\r\n"
     "\r\n"
-    "# View button 3, yellow (Daytona, Initial D...). Default: KEY_M, GC0_BUTTON_X\r\n"
-    "View3 = KEY_M, GC0_BUTTON_X\r\n"
+    "# View button 3, yellow; also Sega World Drivers Championship's yellow button and Let's Go Safari's\r\n"
+    "# course button 3. Default: KEY_M, GC0_BUTTON_DPADDOWN\r\n"
+    "View3 = KEY_M, GC0_BUTTON_DPADDOWN\r\n"
     "\r\n"
-    "# View button 4, green (Daytona, Initial D...). Default: KEY_Comma, GC0_BUTTON_Y\r\n"
-    "View4 = KEY_Comma, GC0_BUTTON_Y\r\n"
+    "# View button 4, green; also Sega World Drivers Championship's green button and Let's Go Safari's\r\n"
+    "# course button 4. Default: KEY_Comma, GC0_BUTTON_DPADLEFT\r\n"
+    "View4 = KEY_Comma, GC0_BUTTON_DPADLEFT\r\n"
     "\r\n"
     "# H shifter, 1st gear (held while in gear). Default: KEY_Q\r\n"
     "Gear1 = KEY_Q\r\n"
@@ -1066,23 +1103,25 @@ static const char *g_defaults =
     "# H shifter, 6th gear. Default: KEY_U\r\n"
     "Gear6 = KEY_U\r\n"
     "\r\n"
+    "# The shift lever pushed left (Initial D 6, 7 and 8; up and down are GearUp and GearDown).\r\n"
+    "# Default: KEY_S\r\n"
+    "ShiftLeft = KEY_S\r\n"
+    "\r\n"
+    "# The shift lever pushed right (Initial D 6, 7 and 8). Default: KEY_D\r\n"
+    "ShiftRight = KEY_D\r\n"
+    "\r\n"
     "# Left foot pedal of a motorbike (Frenzy Express). Default: KEY_Z, GC0_BUTTON_LEFTSHOULDER\r\n"
     "PedalLeft = KEY_Z, GC0_BUTTON_LEFTSHOULDER\r\n"
     "\r\n"
     "# Right foot pedal of a motorbike (Frenzy Express). Default: KEY_X, GC0_BUTTON_RIGHTSHOULDER\r\n"
     "PedalRight = KEY_X, GC0_BUTTON_RIGHTSHOULDER\r\n"
     "\r\n"
-    "# The four colour buttons of Sega World Drivers Championship's panel. Default: KEY_D\r\n"
-    "P1_Yellow = KEY_D\r\n"
+    "# Stops the motion seat (Crazy Ride's \"Pause Seat Motion\", Wasteland Racers 2071's STOP).\r\n"
+    "# Default: KEY_Delete\r\n"
+    "SeatStop = KEY_Delete\r\n"
     "\r\n"
-    "# Default: KEY_F\r\n"
-    "P1_Green = KEY_F\r\n"
-    "\r\n"
-    "# Default: KEY_G\r\n"
-    "P1_Blue = KEY_G\r\n"
-    "\r\n"
-    "# Default: KEY_L\r\n"
-    "P1_Red = KEY_L\r\n"
+    "# Windscreen wiper (Let's Go Safari). Default: KEY_F\r\n"
+    "Wiper = KEY_F\r\n"
     "\r\n"
     "# The steering wheel, an axis turned left to right (a gamepad's left stick, else the first\r\n"
     "# controller's X). Default: GC0_AXIS_LEFTX, JOY0_AXIS_0\r\n"
@@ -1164,13 +1203,80 @@ static volatile LONG g_running;
 static volatile LONG g_reload; // controls.ini changed by the settings menu: reload the bindings
 static void capture_step(void);
 
+// The game ending (wl_controls_ffb_stop): the wheel's effects are infinite (SDL_HAPTIC_INFINITY),
+// they would be left to the device's driver as the process goes. Stopped by the controls thread,
+// the one that talks to SDL; asked by another thread, which then waits for it a little
+static DWORD g_controlsThread;
+static volatile LONG g_ffbStopAsked;
+static HANDLE g_ffbStopDone;
+
+static void ffb_stop_now(void)
+{
+    if (InterlockedExchange(&g_ffbStopped, 1))
+        return;
+    if (g_haptic)
+    {
+        SDL_StopHapticEffects(g_haptic);
+        wl_log("controls: force feedback: the effects stopped on %s (the game ends)", SDL_GetHapticName(g_haptic));
+    }
+    else
+        wl_log("controls: force feedback: no wheel open, nothing to stop (the game ends)");
+    close_haptic();
+}
+
+void wl_controls_ffb_stop(void)
+{
+    if (!g_running || g_ffbStopped)
+        return;
+    if (GetCurrentThreadId() == g_controlsThread)
+    {
+        ffb_stop_now();
+        return;
+    }
+    InterlockedExchange(&g_ffbStopAsked, 1);
+    if (g_ffbStopDone)
+        WaitForSingleObject(g_ffbStopDone, 300);
+}
+
 // ExitGame pressed: the game ends at once, as with the menu's "Quitter le jeu" (the launcher then
 // closes the programs it started with it). Not while the settings menu is open (Escape is its own
 // there), nor for a press already held before: only a new one counts
+static volatile LONG g_keyPresses[256]; // WM_KEYDOWN seen by the game's window since the last poll
+
+void wl_controls_key_pressed(int vk)
+{
+    if (vk > 0 && vk < 256)
+        InterlockedExchange(&g_keyPresses[vk], 1);
+}
+
+// A key counts when it is held, or was pressed in the game's window since the last poll
+// (wl_controls_key_pressed)
+static int exit_pressed(void)
+{
+    for (int i = 0; i < g_exitGame.count; i++)
+    {
+        int all = 1;
+        for (int j = 0; j < g_exitGame.alt[i].count && all; j++)
+        {
+            const Source *s = &g_exitGame.alt[i].parts[j];
+            if (s->kind != SRC_KEY)
+            {
+                all = pressed(s);
+                continue;
+            }
+            int counted = s->index > 0 && s->index < 256 && InterlockedExchange(&g_keyPresses[s->index], 0); // taken in any case
+            all = g_keyboardFocus && (counted || (GetAsyncKeyState(s->index) & 0x8000));
+        }
+        if (all)
+            return 1;
+    }
+    return 0;
+}
+
 static void exit_step(void)
 {
     static int was = 1;
-    int down = binding_pressed(&g_exitGame);
+    int down = exit_pressed();
     if (down && !was && !wl_menu_is_open())
     {
         wl_log("controls: ExitGame: the game ends");
@@ -1179,11 +1285,38 @@ static void exit_step(void)
     was = down;
 }
 
+// XInput DLLs left in the game's folder by another tool (x360kb, x360ce: keyboard or pad
+// emulators): SDL loads XInput by its name alone, which finds them first (F&F Drift: two
+// "Xbox 360 Wireless Controller" before the wheel, a brake stuck). Windows' own loaded first by
+// their full path, so that the name gives them, to SDL and to the game
+static void system_xinput(void)
+{
+    static const wchar_t *names[] = {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"};
+    wchar_t exe[MAX_PATH], sys[MAX_PATH], path[MAX_PATH];
+    if (!GetModuleFileNameW(NULL, exe, MAX_PATH) || !GetSystemDirectoryW(sys, MAX_PATH))
+        return;
+    wchar_t *slash = wcsrchr(exe, L'\\');
+    if (!slash)
+        return;
+    slash[1] = 0;
+    for (int i = 0; i < 3; i++)
+    {
+        swprintf(path, MAX_PATH, L"%s%s", exe, names[i]);
+        if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+            continue;
+        swprintf(path, MAX_PATH, L"%s\\%s", sys, names[i]);
+        HMODULE m = LoadLibraryW(path);
+        wl_log("controls: %S in the game's folder (another tool's): Windows' own %s", names[i], m ? "used" : "missing, the folder's used");
+    }
+}
+
 static DWORD WINAPI controls_thread(LPVOID)
 {
+    g_controlsThread = GetCurrentThreadId();
     InterlockedExchange(&g_running, 1);
     wl_busy_enter(); // SDL's own file and device calls go through the hooks untouched
 
+    system_xinput();
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC))
     {
@@ -1215,7 +1348,13 @@ static DWORD WINAPI controls_thread(LPVOID)
             WlInput *in = wl_input_at(i);
             if (!in->action || in->held)
                 continue;
-            InterlockedExchange(&in->raw, wl_input_raw_of(in, input_value(in, &g_binds[i])));
+            // held is checked again under the agent's lock: a hold made meanwhile wins
+            wl_input_set_unheld(in, wl_input_raw_of(in, input_value(in, &g_binds[i])));
+        }
+        if (InterlockedExchange(&g_ffbStopAsked, 0))
+        {
+            ffb_stop_now();
+            SetEvent(g_ffbStopDone);
         }
         update_haptic();
         Sleep(2);
@@ -1229,7 +1368,7 @@ void wl_controls_load(const wchar_t *iniPath)
     wcsncpy_s(g_ini, MAX_PATH, iniPath, _TRUNCATE);
     write_defaults();
     load_bindings();
-    g_ffbStrength = GetPrivateProfileIntW(L"Config", L"FFB_Strength", 100, g_ini) / 100.0;
+    g_ffbStrength = ffb_strength(GetPrivateProfileIntW(L"Config", L"FFB_Strength", 100, g_ini) / 100.0);
     g_ffbInvert = GetPrivateProfileIntW(L"Config", L"FFB_Invert", 0, g_ini) != 0;
     read_ffb_device();
 }
@@ -1244,6 +1383,7 @@ void wl_controls_start(const wchar_t *iniPath)
     wl_controls_load(iniPath);
     if (!wl_inputs_count())
         return;
+    g_ffbStopDone = CreateEventW(NULL, TRUE, FALSE, NULL);
     HANDLE t = CreateThread(NULL, 0, controls_thread, NULL, 0, NULL);
     if (t)
         CloseHandle(t);
@@ -1378,7 +1518,7 @@ static int controls_rows_read(const char *section, WlControlRow *rows, int max)
     for (const wchar_t *line = all; *line && n < max; line += wcslen(line) + 1)
     {
         char text[1024];
-        WideCharToMultiByte(CP_UTF8, 0, line, -1, text, sizeof text, NULL, NULL);
+        wl_u8(line, text, sizeof text); // a longer line is cut
         char *eq = strchr(text, '=');
         if (!eq || text[0] == ';' || text[0] == '#')
             continue;
@@ -1534,7 +1674,7 @@ void wl_controls_ffb_settings(double *strength, int *invert)
 
 void wl_controls_set_ffb(double strength, int invert)
 {
-    g_ffbStrength = strength;
+    g_ffbStrength = ffb_strength(strength);
     g_ffbInvert = invert;
     g_ffbSerial--; // the current force is sent again with the new settings
     g_effectsSerial--;

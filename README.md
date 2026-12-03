@@ -13,10 +13,11 @@ its hardware ([MinHook](https://github.com/TsudaKageyu/minhook)).
 
 The games it plays, one line per version told apart (the picker's table, `src/launcher/gamelist.cpp`;
 `windowsloader.exe --list-games` prints it with each program's CRC-32; game by game:
-[BILAN.md](BILAN.md)). Version "—": the copies do not tell it, the one played is the Racecab
-cabinets'. CRC32: that of the program the Racecab cabinets launch, the one known to play (named
-when the game has several); "—": not on the cabinets. For information: windowsloader does not
-check it. Status "plays": checked in agent mode; "with reservations": something is left
+[BILAN.md](BILAN.md)). Version "—": the copies do not tell it, the one played is the known
+copies'. CRC32: that of the known copy's program, the one known to play (named
+when the game has several); "—": not known. For information, except for the Raw Thrills
+games (all of them `sdaemon.exe`), Crazy Speed Arcade and Road Fighters 3D, which windowsloader tells
+apart by their program's CRC32. Status "plays": checked in agent mode; "with reservations": something is left
 (BILAN.md); "in progress": does not play yet. Force feedback and link: "partly" when not all of it
 is checked. Another version of a game whose versions are told apart is listed by the picker as
 "version not supported".
@@ -51,7 +52,7 @@ is checked. Another version of a game whose versions are told apart is listed by
 | Mario Kart Arcade GP DX 1.10 | 1.10 | Namco System ES3 | `MK_AGP3_FINAL.exe` | `4D386327` | plays | partly | yes |
 | Crazy Ride | 1.9.0 | UNIS PC (64 bits) | `CrazyTaxiGame-Win64-Shipping.exe` | `0C97E693` | plays | partly | yes |
 | Storm Racer G | — | Sega (PC) | `racing.exe` | `E5A27313` | plays, with reservations | partly | yes |
-| Storm Rider | 1.2.6 | Wahlap (PC), 2013 | `motobike.exe` | `ED34CEB0` | in progress | no | yes |
+| Storm Rider | 1.2.6 | Wahlap (PC), 2013 | `motobike.exe` | `ED34CEB0` | plays | no | yes |
 | Initial D Arcade Stage Zero Ver.1.31 | 1.31 | Sega Nu (64 bits), 2017 | `InitialD0_DX11_Nu.exe` | `CF32AFCE` | plays, with reservations | yes | no |
 | Initial D Arcade Stage Zero Ver.2 | 2.30 | Sega Nu (64 bits), 2017 | `InitialD0_DX11_Nu.exe` | `C7F92CFF` | plays, with reservations | yes | no |
 | Frenzy Express | — | Uniana (PC), 2001 | `xwin.exe` | `DBAF1475` | plays | yes | no |
@@ -59,6 +60,23 @@ is checked. Another version of a game whose versions are told apart is listed by
 | Wangan Midnight Maximum Tune 6 | — | Namco System ES3X (64 bits), 2018 | `wmn6r.exe` | `C4B9C773` | plays, with reservations | yes | yes |
 | Wangan Midnight Maximum Tune 5 DX+ | — | Namco System ES3X (64 bits), 2016 | `wmn5r.exe` | `32E089BC` | plays, with reservations | yes | yes |
 | Wangan Midnight Maximum Tune 5 | — | Namco System ES3X (64 bits), 2014 | `wmn5r.exe` | `51060B63` | plays, with reservations | yes | yes |
+| Road Fighters 3D | — | Konami PC, 2010 | `jgt.dll` (run in `wl_avsboot.exe`), `jgt_link_cab2.dll` | `68306E6F` (`jgt.dll`), `94023423` (`jgt_link_cab2.dll`) | plays | yes | yes |
+| Crazy Speed Arcade | — | UNIS PC, 2010 | `Client_r.exe` | `42B6AC2D` | plays | partly | yes |
+| Thrill Drive 4: Crazy Streets | — | Konami PC, 2007 | `td4.exe` | `D363889F` | plays | yes | no |
+| NASCAR Team Racing | 2.0.2 | Global VR, 2009 | `NASCAR_GVR.exe` | `BEBCEA21` | in progress | partly | no |
+| NASCAR Racing | 1.1 | Global VR, 2007 | `NASCAR_GVR.exe` | `999502FC` | in progress | partly | no |
+| Need for Speed Underground | 1.1 | Global VR, 2005 | `UndergroundGVR.exe` | `9442A1EA` | in progress | partly | no |
+| The Fast and the Furious | — | Raw Thrills PC, 2004 | `sdaemon.exe` | `9AEBF60F` | plays | partly | yes |
+| The Fast and the Furious Drift | — | Raw Thrills PC, 2007 | `sdaemon.exe` | `8467C744` | plays | yes | yes |
+| The Fast and the Furious Super Bikes | — | Raw Thrills PC, 2006 | `sdaemon.exe` | `25ED956B` | plays | no | yes |
+| The Fast and the Furious Super Bikes 2 | — | Raw Thrills PC, 2010 | `sdaemon.exe` | `66E8AD40` | plays | no | yes |
+| The Fast and the Furious SuperCars | — | Raw Thrills PC, 2010 | `sdaemon.exe` | `B01B9D7D` | plays | partly | yes |
+| Nicktoons Nitro Racing | — | Raw Thrills PC, 2009 | `sdaemon.exe` | `EC2F7B39` | plays | partly | yes |
+| H2Overdrive | — | Raw Thrills PC, 2009 | `sdaemon.exe` | `30E58AB0` | plays | partly | yes |
+| Dirty Drivin' | 1.14 | Raw Thrills PC, 2011 | `sdaemon.exe` (`-WinPC -Windowed -r 1360x768`) | `A933D4E5` | plays | partly | yes |
+| Cars | — | Raw Thrills PC, 2012 | `sdaemon.exe` | `E0444E25` | plays | partly | yes |
+| Batman | — | Raw Thrills PC, 2013 | `sdaemon.exe` | `0F66E24E` | plays | yes | yes |
+| Winter X Games SnoCross | 1.58 | Raw Thrills PC, 2022 | `sdaemon.exe` | `873E033B` | plays | partly | yes |
 
 On a PC with two GPUs (a laptop), a Direct3D 11 game asking for the default adapter gets the one
 with the most video memory (`WINDOWSLOADER_GPU=default` keeps Windows' choice): a 32-bit game runs
@@ -121,9 +139,12 @@ windowsloader               (alone: the game picker)
                            --set Display.ASPECT_RATIO=4:3_CROP
   --write-dir <folder>     everything written goes there, the launcher's and the game's folders
                            only read (default: [Paths] WRITE_DIR of the settings file)
+  --seed-dir <folder>      with a write folder: <folder>\<short name> holds the files
+                           WRITE_DIR\<short name> starts with, each copied when absent, never over a
+                           file already there (default: [Paths] SEED_DIR of the settings file)
   --list-games     the games windowsloader knows, one line per program it takes: the game, its
                    short name, its version, its force feedback and its link between cabinets
-                   (yes, partly, no), the program, the program's CRC32 in the cabinets' copies
+                   (yes, partly, no), the program, the program's CRC32 in the known copies
                    ("--------" when not known)
 ```
 
@@ -140,7 +161,7 @@ The log itself gives each error's calls too (`calls:`).
 
 The short name is the game's in the settings (`[Game.<name>]`, `<name>.ini`) and in the write folder
 (`WRITE_DIR\<name>`). Daytona Championship USA's two editions are `daytona3` and `daytona3nse`, the
-cabinets' names. The CRC32 is that of the cabinets' copies, for information only: a program
+cabinets' names. The CRC32 is that of the known copies, for information only: a program
 with another CRC32 is recognized and played all the same (a game is told by its program's name, the
 files beside it and, for a few, the program's time stamp).
 
@@ -159,8 +180,8 @@ by their program's build date) is listed as "version not supported". Enter or a 
 click to play. The game runs through `windowsloader.exe` again, its log in `windowsloader.log` next
 to the launcher, and the picker comes back when it ends. The games folder is `[Launcher] GAMES_DIR` of
 `windowsloader.ini` (relative to the launcher's folder, or a full path), else a `games` folder next
-to the launcher or one or two levels up (`C:\Racecab\Games` for
-`C:\Racecab\Emulators\windowsloader`); its field at the top of the picker (typed, Enter to take it) or its "Choisir..." button picks another and saves
+to the launcher or one or two levels up (`C:\Arcade\Games` for
+`C:\Arcade\Emulators\windowsloader`); its field at the top of the picker (typed, Enter to take it) or its "Choisir..." button picks another and saves
 it there. Each of its folders is a game when a program windowsloader knows is found in it, six
 levels down at most (the table is `src/launcher/gamelist.cpp`). A picture shows when the folder has
 `snap`, `title`, `art`, `cover` or its own name as `.png` or `.jpg`. Arrows or a gamepad to choose,
@@ -188,15 +209,21 @@ keys and meanings: `ASPECT_RATIO` (`ORIGINAL`; `4:3`, `16:9`, `4:3_LETTERBOX`: t
 that frame, black bars; `4:3_STRETCH`, `16:9_STRETCH`: the frame filled, deformed; `4:3_CROP`,
 `16:9_CROP`: the frame filled, the picture cut), `CROP_POSITION` (-100 left or top to 100),
 `CROP_BARREL` (the cut parts bent onto the edges, as on a cylinder; with `PRESENT = GDI` only),
-`BARREL_CENTER` and `BARREL_RADIUS` (in % of the frame), `PRESENT` (`DIRECT`, the default since
-28/10/2026: the game presents its own picture; `GDI`: windowsloader reads each frame back and draws it
+`BARREL_CENTER` and `BARREL_RADIUS` (in % of the frame), `PRESENT` (`DIRECT`, the default:
+the game presents its own picture; `GDI`: windowsloader reads each frame back and draws it
 into the window, much slower, for a PC that shows nothing of `DIRECT`, such as a laptop whose screen
 is on another graphics chip than the game's), `SHOW_FRAME` (`true`: the number of the frame
 presented in the window's title, beside the frames per second, 4 times a second; a game that stops
 presenting keeps its last number; also on the menu's display page), `KEEP_ACTIVE` (`true` by
 default: the game is never told its window lost the activation, another program's window in front,
 and runs on as on a cabinet; Sega Rally 3 and Battle Gear 4 Tuned paused then; `false`: told, as
-Windows does; also on the menu's display page), `DISPLAY_MODE` (`WINDOW`,
+Windows does; also on the menu's display page), `MONITOR` (`AUTO`, the screen the window opens on;
+`1`, `2`…: Windows' display n, `\\.\DISPLAYn`), `WINDOW_VSYNC` (`true` by default; `false`: a
+Direct3D 9 game kept in a window presents without waiting for the screen, Windows' compositor still
+showing whole frames), `FRAME_STATS` (`true`: every 10 s the log tells where the time between two
+frames goes: Present and its wait, the game's Sleep and waits and their callers, its CPU, the rest)
+and `FRAME_PROFILE` (`true`, with `FRAME_STATS`: the presenting thread sampled every millisecond, the
+modules and the game's code its CPU goes to, and the game's fiber switches), `DISPLAY_MODE` (`WINDOW`,
 `WINDOW_STRETCH`; `FULLSCREEN`, `FULLSCREEN_STRETCH`: the screen switched to its smallest mode holding the game's picture;
 `BORDERLESS`, `BORDERLESS_STRETCH`: a borderless window covering the screen at the desktop's
 resolution) and `WIDTH` / `HEIGHT` (the game's render resolution, `AUTO` by default). F11 or
@@ -229,6 +256,68 @@ file the NESYS Revival Project's KeyManager keeps), else from the one windowsloa
 write folder (two letters, `T`, four digits; the I/O test's `KEY ID`). Sonic &
 Sega All-Stars Racing (`[Game.ssasr]`): `FREE_PLAY = false` for one game per coin (free play by
 default; the game's test menu has no coin settings, the cabinet's system menu has them).
+
+Road Fighters 3D is a DLL, `jgt.dll`: `windowsloader "<game folder>\jgt.dll" [--avs-log]` runs it in
+`wl_avsboot.exe`, beside the launcher (32-bit), which boots Konami's AVS and e-Amusement offline from
+the game's `prop\` files (`--avs-log`: AVS's own log in windowsloader's; after the game's path, as the
+game's arguments). Without e-Amusement the game stops on a network warning (5-2002-0000): SERVICE goes
+on. `[Game.rf3d]`: `VIEW = 2D` (the default) starts it in 2D, the sharp picture of an ordinary
+screen, `3D` in the cabinet's stereo (two views interlaced line by line, for its polarized screen and
+glasses); the 2D/3D button (action `View1`) changes it during the game. Thrill Drive 4 (`td4.exe`,
+the export build F04:E:A:A:20070330): its PJEI board (`P1_Start`, also the nitro, `GearUp`, `GearDown`,
+`ViewChange`, the wheel and pedals, its lamps) and its D44H wheel motor are emulated; at each start
+its motor calibrates the wheel (about 40 s, no force sent meanwhile). NASCAR Team Racing and NASCAR
+Racing (`[Game.nascar]`) are their race alone, `NASCAR\Game\NASCAR_GVR.exe`, without the cabinet's
+menu (its Anark player, .NET 1.1 plug-ins and database): each start is one race. Before it, a
+screen of windowsloader's lists the copy's tracks (`PICK_TRACK`, true by default): the wheel or the
+lever moves through them, Start chooses (the keyboard's arrows and Enter too); `PICK_TIMEOUT`
+seconds without Start take the one selected (0, the default, waits). The fantasy tracks are not
+listed: the race alone refuses them. `TRACK` (a folder of `GameData\Tracks`, `daytona` by default)
+is the one selected at first, or the race's track without the screen; `CAR` its car (`20`). A
+command line that gives `-track` shows no screen. Richmond (Team Racing's night race, the only track
+without a sun shadow map) was drawn black on today's graphics cards (its shaders divide by a shadow
+projection left all zeros: NaN); windowsloader draws it without that shadow. Keep the disc's layout: the launcher puts `NASCAR\Shell\bin`
+(`GvrIO.dll`) and `WINDOWS\system32` (`gvrNetComm.dll`, the 7.1 C runtime) on the race's PATH.
+Need for Speed Underground (`[Game.nfsu]`) is its race alone too, `Underground\UndergroundGVR.exe`,
+without the cabinet's menu and database: the launcher gives it `-nosql` and puts `WINDOWS\system32`
+(`GVRInputRaw.dll`, `PLUSDE.dll`, the 7.1 C runtime) on its PATH. The race is a .NET 1.1 program:
+Windows runs it with its .NET 2.0 runtime (.NET Framework 3.5).
+Dirty Drivin'
+(`[Game.dirtydrivin]`) is told a 1360x768 screen at least (`VIRTUAL_DISPLAY`), its loading stopping
+on a lower one, and started with `-WinPC -Windowed -r 1360x768` by the picker, as windowsarcadeloader
+does.
+
+**Setting up a link between cabinets.** Every game whose Link column says yes or partly (the table
+above) links the same way:
+
+1. The cabinets' PCs are on the same local network, each at a fixed address.
+2. On each PC, `windowsloader.ini` gets the game's section, `[Game.<short name>]` (the short name:
+   `--list-games`, second column), with **the same** `LINK` line on every cabinet: the PCs' addresses,
+   separated by commas, cabinet 1 first (the one that hosts or leads the race in most games). Leave
+   `CABINET = 0`: each PC finds its own number from its address in `LINK`. Or set it by hand, a
+   different number on each cabinet (the game's options page, in the picker or the Tab menu: "Numéro
+   de la borne (link)"). `LINK` is set in the file only. When the game has its own `<short
+   name>.ini` next to `windowsloader.ini`, the section goes in that file.
+3. Windows' firewall lets the game's program in on each PC (UDP and TCP). The games that link
+   through DirectPlay (below) also need Windows' DirectPlay feature on.
+4. Nothing else to set in the game: windowsloader gives it the cabinet's number and the others'
+   addresses from `LINK`. The few games whose test menu still needs a setting are named below
+   (Mario Kart DX's PCB-ID, GTI Club's CABINET ID, Sonic's and Sega Racing Classic's GAME
+   ASSIGNMENTS).
+5. Start the game on every cabinet. How a linked race starts depends on the game (below): in most of
+   them, one cabinet starts and the others join with Start.
+
+```ini
+[Game.grid]
+LINK = 192.168.1.21,192.168.1.22
+CABINET = 0
+```
+
+Without `LINK`, the cabinet plays alone. When none of `LINK`'s addresses is the PC's own (and
+`CABINET` is 0), or `CABINET` is beyond `LINK`'s count, it plays alone too and the log says why. The
+log (`link:` lines) gives the cabinet's number and traces the traffic with the other PCs: it is the
+first place to look when the cabinets do not find each other, which is most often the firewall, or a
+`LINK` line that differs between the PCs.
 
 Mario Kart Arcade GP DX (`[Game.mkdx]`, 1.18 and 1.10), cabinets linked over the PC's network:
 `LINK = 192.168.1.21,192.168.1.22` lists the cabinets' PCs (up to 4, cabinet 1 first), the same
@@ -263,24 +352,23 @@ Showdown (`[Game.showdown]`), Sega Rally 3 (`[Game.segarally3]`, cabinets 1 to 4
 (`[Game.grid]`, cabinets 1 to 6, 1 hosts; its discovery server's territory and track pack, none, made the searches' 0), Wasteland Racers 2071 (`[Game.wasteland]`, the lowest
 address hosts, its race in DirectPlay) , Sonic & Sega All-Stars Racing (`[Game.ssasr]`: the game
 gives itself 192.168.88.<its test menu's CABINET ID>, translated to `LINK`'s PCs, so that CABINET
-ID must be the cabinet's place in `LINK`, set in gametest.exe's GAME ASSIGNMENTS; raced on the cabinets), Sega Racing Classic (`[Game.src]`: `PALETTE_FIX`, true by default, its shader reading its colour RAM in the middle of a texel, without the red specks of NVIDIA boards; its 192.168.75.k
+ID must be the cabinet's place in `LINK`, set in gametest.exe's GAME ASSIGNMENTS), Sega Racing Classic (`[Game.src]`: `PALETTE_FIX`, true by default, its shader reading its colour RAM in the middle of a texel, without the red specks of NVIDIA boards; its 192.168.75.k
 are `LINK`'s PCs; its test menu's GAME ASSIGNMENTS: cabinet 1 MAIN, TOTAL NODES the count, cabinet
-k SUB with CAR NUMBER k, set twice on a blank save; raced on the cabinets), K.O. Drive
+k SUB with CAR NUMBER k, set twice on a blank save), K.O. Drive
 (`[Game.kodrive]`, 2 to 6 cabinets: its 192.168.99.k of group A are `LINK`'s PCs, its LINK ID,
 TOTAL MACHINE and GROUP ID taken from `LINK`, nothing to set in its test menu; cabinet 1 leads the
-race; UDP 11882; raced on the cabinets), Storm Rider (`[Game.stormrider]`, up to 4 bikes: a broadcast
+race; UDP 11882), Storm Rider (`[Game.stormrider]`, up to 4 bikes: a broadcast
 on UDP 9000, then TCP 5001 and UDP 5002; the first to start a race serves it; raced on the
 cabinets), Storm Racer G
-(`[Game.srg]`, up to 8: its multicast group 234.7.7.7 on UDP 5002, sent to each PC of `LINK`;
-raced on the cabinets),
+(`[Game.srg]`, up to 8: its multicast group 234.7.7.7 on UDP 5002, sent to each PC of `LINK`),
 Crazy Ride (`[Game.crazyride]`: `Plugins\McastUDP.dll`'s multicast 234.2.2.1 on UDP 8888, sent to
 each PC of `LINK`; linked, its `bEnableOnline` setting is read true, for its matching screen,
-and its ping answered; raced on the cabinets), Wangan Midnight Maximum Tune 5, 5 DX+ and 6
+and its ping answered), Wangan Midnight Maximum Tune 5, 5 DX+ and 6
 (`[Game.wmmt5]`, `[Game.wmmt5dxp]`, `[Game.wmmt6]`: cabinet k is 192.168.92.(10+k) to the game, its
 board ID k − 1 and its key serial its own, nothing to set in the test menu; its announcements to the
 group 225.0.0.1 on UDP 50765 are sent to each PC of `LINK`, its own included, as the group's loopback
 does; a player accepts VS in "Select VS acceptance", another one starting on a second cabinet is asked
-"Challenge other racers?", YES with the wheel held right; raced on the cabinets) — and Battle Gear 4 and 4 Tuned (`[Game.bg4eng]`, `[Game.bg4]`: its
+"Challenge other racers?", YES with the wheel held right) — and Battle Gear 4 and 4 Tuned (`[Game.bg4eng]`, `[Game.bg4]`: its
 MACHINE NO from `LINK`) find their cabinets on their network by a broadcast, then talk to each
 other's addresses: `LINK` lists the cabinets' PCs (up to 8, the same line on each), `CABINET` is
 found from it (or set). Their traffic goes between those PCs only, at their real addresses: a
@@ -296,9 +384,25 @@ the firewall let the game in.
 Ford Racing's `CabinetPostion` and Showdown's
 `[Network] CabinetID` are read from `LINK` and `CABINET`; GTI Club's CABINET ID is its test
 menu's (NETWORK OPTIONS), different on each cabinet. The log traces the link (each bind, connect
-and accept, the first packets with each PC on each port, the traffic every 10 s). The four raced
-two linked cabinets (racecab1 and 2); in Sega Rally 3, once a cabinet picks Quick Race, the other
+and accept, the first packets with each PC on each port, the traffic every 10 s). The four race
+two linked cabinets; in Sega Rally 3, once a cabinet picks Quick Race, the other
 presses Start within its countdown (about 15 s) to join.
+The Raw Thrills games (`[Game.<name>]`, up to 8 cabinets), Road Fighters 3D (`[Game.rf3d]`) and
+Crazy Speed Arcade (`[Game.crazyspeed]`, its LAN mode) link the same way, `LINK` and `CABINET` on
+each cabinet. The Fast and the Furious, its Drift, Super Bikes and Nicktoons take their machine ID
+and their networking (DIP switches 1-3 and 8 of their board) from `CABINET`; SuperCars, Super
+Bikes 2 and SnoCross keep theirs in their `prefs` (their test menu's "Enable networking and set
+network ID here"), read as `CABINET` when linked, the file left as it is. A Raw Thrills game reboots its cabinet when those
+settings change: it ends, and the launcher starts it again. H2Overdrive's player number and
+Cars' network ID come from `CABINET` too. Road Fighters 3D's CABINET ID (its NETWORK OPTIONS) is
+`CABINET`, over its test menu's; `jgt.dll` serves each cabinet; its in-store battle (店内対戦) is
+chosen on each cabinet, as Crazy Speed's IN-STORE TOURNAMENT (its GAME MODE, at the wheel).
+Raced linked on one PC (two games, 127.0.0.2 and .3): The Fast and the Furious, its Drift, Super
+Bikes 1 and 2, SuperCars, Nicktoons, Dirty Drivin', Cars, Batman, Road Fighters 3D and Crazy
+Speed, SnoCross (one cabinet starts, the other joins: "JOIN IN NOW!"); H2Overdrive's players
+find each other. All of them race linked (Batman linked, its
+rival not seen yet). SuperCars, Super Bikes 2 and SnoCross read their machine ID (their prefs)
+from `CABINET`.
 Sega World Drivers Championship (`[Game.swdc]`) plays as a cabinet alone: the launcher starts
 amdaemon (the ALLS platform's service) 5 s before the game, with the game's `config.json` and
 windowsloader's settings for a cabinet alone (written in the temporary folder: ALL.Net's
@@ -321,6 +425,34 @@ login screen: Start, Left for はい, Start). `LANGUAGE = ENGLISH` (the default)
 `CHINESE`: the language of amdaemon's own messages (its errors and warnings); the game's texts are
 Japanese. Not yet: the matching server ("GAME SERVER BAD" at the start, no network battles).
 
+A game that refuses a screen smaller than it needs (a cabinet's CRT at 512x384 or 1024x384: Crazy Ride
+and Sega World Drivers Championship "The current resolution is too low to run this game", Sonic & Sega
+All-Stars Racing "Résolution de jeu non supportée") is told a larger one: `VIRTUAL_DISPLAY` in its
+`[Game.crazyride]`, `[Game.swdc]`, `[Game.ssasr]`, `[Game.srg]` section, `AUTO` by default (its minimum,
+1280x720, 1920x1080 for Crazy Ride, 1360x768 for Storm Racer G (its race at 8 to 12 frames/s on a 1920x240
+screen otherwise), only when the real screen is smaller; on a larger screen that lacks it, that
+size only added to the modes' lists), a size (`1280x720`, always) or `OFF`. The game then sees that screen
+wherever it asks (GetSystemMetrics, EnumDisplaySettings(Ex) and their modes' list, GetMonitorInfo,
+GetDeviceCaps, Direct3D 9's adapter modes, DXGI's output and its modes) and draws at that size; its
+picture is put on the real screen by `DISPLAY_MODE` and `ASPECT_RATIO` (on a super resolution CRT,
+`BORDERLESS_STRETCH` with `ASPECT_RATIO = 4:3`). windowsloader's own calls and Windows' still get the
+real screen. Crazy Ride and SWDC (Unreal Engine 4) refuse a screen under 640x480 and draw at the screen's
+size: SWDC told 1280x720, its 16:9 picture; Crazy Ride told 1920x1080 (under that size it draws its 3D
+view at 4:3 in the left three quarters of its picture). Sonic & Sega All-Stars Racing looks for its
+`Settings.ini` size (1280x720) at 60 Hz among Direct3D 9's modes: the mode is added at 60 Hz and at the
+screen's rate. Tried at 512x384, 640x480, 1024x384, 1280x240 and 1920x1080.
+A size larger than the real screen is taken too (`VIRTUAL_DISPLAY = 2560x1440` on a 1920x1080 screen,
+or 1920x1080 on a CRT): a game that draws at the screen's size then draws at that one, its picture
+reduced on the real screen (a sharper picture, at the cost of the graphics card); written by hand in
+the `[Game.<name>]` section of any other game, it is taken the same way (`AUTO` there: the real screen).
+A game that fixes its own resolution (its settings file, Sega Rally 3's `[Display] WIDTH`/`HEIGHT`) draws
+at that one whatever it is told; one with a 2D interface drawn for a size may misplace it.
+
+The Taito Type X games' `D:\` and `E:\` are their own folder (nothing written on the PC's real D: or
+E:). A folder there that the game writes in without making it (D1GP's `bk_info` and `card_backup`, which
+a cabinet's drive has) is made in the game's folder when the game creates a file in it, or in the
+write folder (`WRITE_DIR`) when there is one.
+
 Sega Rally 3 pauses when its window loses the activation (another program's window in front: a
 race's loading or the race itself frozen until its window was clicked): windowsloader does not pass
 that loss on (`[Display] KEEP_ACTIVE`, for all the games), the game runs on as on a cabinet.
@@ -331,21 +463,39 @@ folder or a full path. The Revo tracks found there (up to 24: tropical, canyon, 
 safari, arctic) are added to Quick Race, read from that folder (nothing copied); its track select then
 lists the environments first, then, the environment chosen, its tracks (Sega Rally 3's own first, then
 Revo's). A Revo track's time limits are those of the Sega Rally 3 track of its environment (Desert for
-safari, Alpine for arctic), its audio events too. For `Rally.exe` 9228B72E (the cabinets' editions)
-only; not in a link (each cabinet would vote its own track). The championship keeps its four stages,
-and Revo championships of four stages are added, one per environment with four Revo tracks (two with
-five: A its first four, B its last four; none for Lakeside, with one): after the gearbox, a page lists
-Sega Rally 3's own championship first, then the Revo ones. Their races keep the championship's 22
-places (5 cars on the track, the others met as the player overtakes): a Revo track has none of the
-start points Sega Rally 3's tracks give those 5 cars, which windowsloader then places 150 segments
-apart, as the game does when a track has fewer than five (its own completion writes nothing when it has
-none). The Revo tracks are named after their environment and their route's number (Alpine 6 for
-alpine6; Revo's own names are in its encoded language files), the environment's name in the game's
-language, Arctic and Safari in English; in the race, the environment's name. Their cards are Revo's
-(its frontend track cards, the same file in Sega Rally 3's folder, which the game never loads: loaded
-while Quick Race's track select is shown only, the game's resources holding 16 libraries at most). Sega
-Rally 3's own tracks stay: Tropical, Canyon and Alpine first in their environment's list, Lakeside as
-the championship's last stage (never in Quick Race, as in the game), Desert.
+safari, Alpine for arctic), its audio events too. For `Rally.exe` 9228B72E (the known editions)
+only. Linked too (Quick Race): every cabinet votes on the tracks chosen, Revo's counted (the most
+chosen, on a tie Tropical, Canyon, Alpine then the Revo tracks in their list's order), and the track
+select's second page gets what is left of its 15 seconds (5 at least); the cabinets must have the same
+Revo tracks: windowsloader gives the game a network id of its own made from them (the game info
+screen's NETWORK ID; the game's own is 1, 1001 on a twin cabinet), so that a cabinet links only with
+those of the same tracks, never with one without Revo. Revo's championships are not in a link. The
+championship keeps its four stages, and Revo championships of four stages are added, one per
+environment with four Revo tracks (two with five: A its first four, B its last four; none for Lakeside,
+with one): after the gearbox, a page lists Sega Rally 3's own championship first, then the Revo ones.
+Their races keep the championship's 22 places (5 cars on the track, the others met as the player
+overtakes): a Revo track has none of the start points Sega Rally 3's tracks give those 5 cars, which
+windowsloader then places 150 segments apart, as the game does when a track has fewer than five (its
+own completion writes nothing when it has none). The Revo tracks are named after their environment and
+their route's number (Alpine 6 for alpine6; Revo's own names are in its encoded language files), the
+environment's name in the game's language, Arctic and Safari in English; in the race, the environment's
+name. Their cards are Revo's (its frontend track cards, the same file in Sega Rally 3's folder, which
+the game never loads: loaded while Quick Race's track select is shown only, the game's resources
+holding 16 libraries at most). Sega Rally 3's own tracks stay: Tropical, Canyon and Alpine first in
+their environment's list, Lakeside as the championship's last stage (never in Quick Race, as in the
+game), Desert.
+
+Sega Rally 3's cameras (from SR3CamLab's findings and profiles, by Ninja Dynamics, MIT license:
+https://github.com/ninjadynamics/SR3CamLab), both in its "Options du jeu" page and changed there at
+once: `[Game.segarally3] CHASE_CAM` gives the camera behind the car other settings (`DAYTONA`,
+`CHASE`, `CHASE_FAR`, `DRONE`; `OFF`, the default: the game's own), the camera turning toward the
+car's path rather than its nose, its distance, height and field of view (the far chase camera the same,
+farther and higher); `HIDDEN_CAMERAS = true` adds the game's cameras absent from the arcade's View
+Change cycle (Chase, Bumper, Bonnet): Far chase, Cockpit (from the passenger's seat, as the game
+places it), Driver's seat (the same mirrored), Wheel; each camera's name is shown at each change, and
+the camera chosen is kept from one stage to the next. The car's spin and free cameras (they stop the
+race's clock or need a mouse) are left out. The game's code is only changed once one of them is
+wanted.
 
 A real board can replace an emulated one on a serial port (passthrough, linuxloader's keys):
 `[Emulation] EMULATE_JVS = false` with `[Paths] JVS_PATH = COM5` for the JVS board,
@@ -423,6 +573,10 @@ the left (SDL gives the direction a force comes from). Up to the 20261028-3 rele
 sent it the other way round: a `controls.ini` saved with `FFB_Invert = 1` to make up for it must go
 back to `FFB_Invert = 0` ("Inverser le sens" unticked).
 
+When the game ends (its own end, `ExitGame`, the menu's or the agent's quit), the wheel's force
+feedback effects are stopped and the wheel closed before the process goes (SDL_StopHapticEffects,
+by the controls thread); a crash or a game killed from outside leaves them to the wheel's driver.
+
 `[Common] ExitGame` ends the game, as linuxloader's (and Escape under TeknoParrot): by default
 `KEY_Escape, GC0_BUTTON_START + GC0_BUTTON_BACK` (also `JOY0_BUTTON_11 + JOY0_BUTTON_10` up to the
 20261118-1 release), added to an existing
@@ -497,8 +651,8 @@ the first time: change those, not the ones beside the launcher; when one beside 
 than its copy, its changes are not read and the launcher's console, the log and the top of the menu's
 "Jeu" page say so, as linuxloader does) and `windowsloader.log`; while it is in use, the "Jeu" page
 also says so with the folder the game's writes go to;
-`WRITE_DIR\<game>` what the game writes, under its full path (`C:\Racecab\Games\X\save.bin` is
-`WRITE_DIR\wmmt5\C\Racecab\Games\X\save.bin`), so a game writing above its program's folder or on a
+`WRITE_DIR\<game>` what the game writes, under its full path (`C:\Arcade\Games\X\save.bin` is
+`WRITE_DIR\wmmt5\C\Arcade\Games\X\save.bin`), so a game writing above its program's folder or on a
 drive redirected into it is taken too. The system's folders have their own: the user's AppData in
 `WRITE_DIR\<game>\appdata` (Roaming, Local, LocalLow), the temporary folder in `temp`, ProgramData in
 `programdata`, Windows' in `windows`, so a disk under a write filter (UWF) on everything but the write
@@ -509,6 +663,17 @@ only in its first place stays there. A game's companion (Initial D 7 and 8's `pi
 `amdaemon.exe`, which the launcher starts beside it) writes in its game's `WRITE_DIR\<game>`, so the
 files they share stay shared. The picker reads and writes the write folder's `windowsloader.ini`. Without a write folder (`WRITE_DIR` empty), everything is written in its usual
 place.
+The seed folder (`--seed-dir`, or `[Paths] SEED_DIR` of the same settings file as `WRITE_DIR`, the
+`windowsloader.ini` beside the launcher unless `-c` names another; relative to the launcher's folder
+or a full path; linuxloader's key and rule) holds, in `SEED_DIR\<game>`, the files a game's write
+folder starts with, in the write folder's own tree (`C\Arcade\Games\X\...`, `appdata\...`,
+`programdata\...`). At the game's start, before it reads anything, each of them absent from
+`WRITE_DIR\<game>` is copied there; a file already there is never replaced. The log says how many
+were seeded, or that `SEED_DIR\<game>` is not there. It is only used with a write folder that can
+be written. For a cabinet's own copy of a file the test menu writes beside the game (Sega Racing
+Classic's MAIN or SUB, Sonic's and GTI Club's CABINET ID, Mario Kart DX's PCB-ID), in a game folder
+shared by solo and by every cabinet: a launcher folder for the link whose `windowsloader.ini` has
+`SEED_DIR = saves` and `saves\<game>` the cabinet's files.
 Mario Kart DX 1.05's program is limited to 2 GB, too little for its title's textures here (a black
 screen after the attract, the item button not read). The limit comes from the program's header, when
 the process is made: the launcher starts a copy with only that flag changed, in
@@ -534,7 +699,8 @@ after a crash; nothing else is written there (as linuxloader's working copies).
 Network outputs (`[Outputs] OUTPUTS_NETWORK = true`, linuxloader's keys and protocol, MAME's, as in the
 njz3 forks of Supermodel and sm2-emu): a TCP server on `OUTPUTS_NETWORK_PORT` (8000) sends
 `name = value\r` lines to BackForceFeeder or MAMEHooker, `mame_start = <game>` and the known values
-to each client that connects, and `mame_stop = 1` when the game ends; a UDP datagram announces the
+to each client that connects, and `mame_stop = 1` when the game ends (after a servo board frame of no
+torque when windowsloader made them from the force); a UDP datagram announces the
 start to 127.0.0.1:`OUTPUTS_NETWORK_UDP_PORT` (8001, 0 for none). The values: `RawLamps`,
 `RawLamps1`... and `lamp0`... (the JVS board's general purpose outputs), `RawDrive` (the bytes the game
 sends to a Sega servoboard; for the other boards, the Sega servoboard's frames made from the force:
@@ -574,4 +740,5 @@ MinHook (`src/minhook`) is under the BSD 2-clause license of its author, Tsuda K
 Direct3D 11 and Win32 backends) is under the MIT license of Omar Cornut. d3d8to9 (`src/d3d8to9`, from
 https://github.com/crosire/d3d8to9 at commit 255338f, its entry point changed for windowsloader) is
 under the BSD 2-clause license of Patrick Mours (`src/d3d8to9/LICENSE.md`): Direct3D 8 games are
-played on Direct3D 9.
+played on Direct3D 9. Sega Rally 3's cameras are reimplemented from SR3CamLab's findings and profiles (MIT
+license, Copyright (c) 2026 Ninja Dynamics).

@@ -14,8 +14,9 @@
 // The settings menu, on Tab (as linuxloader's, Flycast's and Supermodel's). It opens in the Present hook, on the game's render thread, and keeps that thread
 // until it is closed: the game's logic stands still, its clocks and its sound too (pause.cpp).
 // Each frame of the menu draws the game's last frame, then Dear ImGui over it, and presents.
-// Direct3D 9 (Sega Rally 3) and Direct3D 11 (Daytona Championship USA) each have their frame;
-// ImGui is set up for the first renderer the menu opens on.
+// Direct3D 9 (Sega Rally 3), Direct3D 10 (Mario Kart Arcade GP DX), Direct3D 11 (Daytona
+// Championship USA) and OpenGL (Initial D 6 to 8) each have their frame; ImGui is set up for the
+// first renderer the menu opens on (on Direct3D 9, moved to the game's device made again).
 //
 // The picture seldom has the window's size (a 1920x1080 picture in a 1674x942 window, or with
 // black bars around it): ImGui works in the picture's size, and the mouse is scaled from the part
@@ -62,7 +63,8 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 static volatile LONG g_open;
 static volatile LONG g_request = -1; // the agent's: 1 open, 0 close
 static int g_ready;                  // 1 set up, -1 failed
-static int g_backend;                // 9, 10 or 11: the renderer ImGui was set up for
+static int g_backend;                // 9, 10 or 11 (Direct3D), 2 (OpenGL): the renderer ImGui was set up for
+static IDirect3DDevice9 *g_dev9;     // the Direct3D 9 device ImGui draws with (its backend holds a reference)
 static HWND g_wnd;
 static int g_bbW, g_bbH;
 
@@ -133,6 +135,57 @@ static int menu_key_pressed(void)
 // Window procedure
 // ------------------------------------------------------------------------------
 
+// The thread drawing the menu (run_menu), 0 while it is closed; the window's messages that come on
+// another thread, kept for it (ImGui is not to be fed from two threads)
+static volatile DWORD g_menuThread;
+static struct
+{
+    HWND h;
+    UINT msg;
+    WPARAM wp;
+    LPARAM lp;
+} g_queue[64];
+static int g_queued;
+static SRWLOCK g_queueLock = SRWLOCK_INIT;
+
+static void imgui_message(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_MOUSEWHEEL)
+        ImGui::GetIO().AddMouseWheelEvent(0, (float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
+    else
+        ImGui_ImplWin32_WndProcHandler(h, msg, wp, lp);
+}
+
+// To ImGui at once on the menu's thread, else queued for it
+static void menu_message(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    DWORD menu = g_menuThread;
+    if (!menu || menu == GetCurrentThreadId())
+    {
+        imgui_message(h, msg, wp, lp);
+        return;
+    }
+    AcquireSRWLockExclusive(&g_queueLock);
+    if (g_queued < (int)(sizeof g_queue / sizeof g_queue[0]))
+    {
+        g_queue[g_queued].h = h;
+        g_queue[g_queued].msg = msg;
+        g_queue[g_queued].wp = wp;
+        g_queue[g_queued++].lp = lp;
+    }
+    ReleaseSRWLockExclusive(&g_queueLock);
+}
+
+// On the menu's thread, before its frame: the messages the window's thread kept
+static void menu_messages_taken(void)
+{
+    AcquireSRWLockExclusive(&g_queueLock);
+    for (int i = 0; i < g_queued; i++)
+        imgui_message(g_queue[i].h, g_queue[i].msg, g_queue[i].wp, g_queue[i].lp);
+    g_queued = 0;
+    ReleaseSRWLockExclusive(&g_queueLock);
+}
+
 int wl_menu_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT *result)
 {
     *result = 0;
@@ -143,18 +196,18 @@ int wl_menu_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT *result)
         return 0;
     if (msg == WM_MOUSEWHEEL)
     {
-        ImGui::GetIO().AddMouseWheelEvent(0, (float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
+        menu_message(h, msg, wp, lp);
         return 1;
     }
     if (msg >= WM_KEYFIRST && msg <= WM_KEYLAST)
     {
         // A key pressed for a binding is not a move in the page nor a button's Enter (Escape still cancels)
         if (!g_captureKeys || wp == VK_ESCAPE)
-            ImGui_ImplWin32_WndProcHandler(h, msg, wp, lp);
+            menu_message(h, msg, wp, lp);
         return 1;
     }
     if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS)
-        ImGui_ImplWin32_WndProcHandler(h, msg, wp, lp);
+        menu_message(h, msg, wp, lp);
     return msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST; // read by feed_mouse, scaled to the picture
 }
 
@@ -164,33 +217,41 @@ int wl_menu_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT *result)
 
 // The mouse wheel: WM_MOUSEWHEEL waits in the game's queue while the menu is open (its loop does
 // not run), so a low-level hook on a thread of ours reads it, in this process's windows only, and
-// keeps it from the game while the menu is open; feed_mouse gives it to ImGui (the pages scroll)
+// keeps it from the game while the menu is open; feed_mouse gives it to ImGui (the pages scroll).
+// The same hook counts the buttons' presses: feed_mouse reads the buttons once a frame, and a click
+// pressed and released between two frames (one SendInput with both) would be lost
 static volatile LONG g_wheelY, g_wheelX; // WHEEL_DELTA a notch
+static volatile LONG g_presses[2];       // the physical left and right buttons' presses since the last frame
 
-static LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp)
+static LRESULT CALLBACK mouse_hook(int code, WPARAM wp, LPARAM lp)
 {
-    if (code == HC_ACTION && g_open && (wp == WM_MOUSEWHEEL || wp == WM_MOUSEHWHEEL) && foreground_is_ours())
+    if (code == HC_ACTION && g_open && foreground_is_ours())
     {
-        short delta = (short)HIWORD(((const MSLLHOOKSTRUCT *)lp)->mouseData);
-        InterlockedExchangeAdd(wp == WM_MOUSEWHEEL ? &g_wheelY : &g_wheelX, delta);
-        return 1;
+        if (wp == WM_MOUSEWHEEL || wp == WM_MOUSEHWHEEL)
+        {
+            short delta = (short)HIWORD(((const MSLLHOOKSTRUCT *)lp)->mouseData);
+            InterlockedExchangeAdd(wp == WM_MOUSEWHEEL ? &g_wheelY : &g_wheelX, delta);
+            return 1;
+        }
+        if (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN)
+            InterlockedIncrement(&g_presses[wp == WM_RBUTTONDOWN]);
     }
     return CallNextHookEx(NULL, code, wp, lp);
 }
 
-static DWORD WINAPI wheel_thread(void *)
+static DWORD WINAPI mouse_thread(void *)
 {
     HMODULE self = NULL;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)wheel_hook, &self);
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)mouse_hook, &self);
     wl_busy_enter(); // windowsloader's own hook, not the game's (system.cpp)
-    HHOOK h = SetWindowsHookExW(WH_MOUSE_LL, wheel_hook, self, 0);
+    HHOOK h = SetWindowsHookExW(WH_MOUSE_LL, mouse_hook, self, 0);
     wl_busy_leave();
     if (!h)
     {
-        wl_log("menu: no mouse wheel hook (error %lu)", GetLastError());
+        wl_log("menu: no low-level mouse hook (error %lu)", GetLastError());
         return 0;
     }
-    wl_log("menu: the mouse wheel read by a low-level hook");
+    wl_log("menu: the mouse wheel and clicks read by a low-level hook");
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0)
         DispatchMessageW(&m);
@@ -202,7 +263,7 @@ static int setup_imgui(HWND wnd)
     g_wnd = wnd ? wnd : GetActiveWindow();
     if (!g_wnd)
         return 0;
-    HANDLE t = CreateThread(NULL, 0, wheel_thread, NULL, 0, NULL);
+    HANDLE t = CreateThread(NULL, 0, mouse_thread, NULL, 0, NULL);
     if (t)
         CloseHandle(t);
 
@@ -242,8 +303,41 @@ static int setup(IDirect3DDevice9 *dev)
         return 0;
     }
     g_backend = 9;
+    g_dev9 = dev;
     wl_log("menu: ready (Direct3D 9, window %p, picture %dx%d)", g_wnd, g_bbW, g_bbH);
     return 1;
+}
+
+// The game presenting with another device than ImGui's (its device made again): ImGui's objects on
+// the old one released, with the backend's reference that kept it alive, and made again on this one
+// at the next frame; the window's backend moved too when the device has another window
+static void follow_device9(IDirect3DDevice9 *dev)
+{
+    if (g_ready <= 0 || g_backend != 9 || dev == g_dev9)
+        return;
+    ImGui_ImplDX9_Shutdown();
+    g_dev9 = NULL;
+    D3DDEVICE_CREATION_PARAMETERS cp = {};
+    dev->GetCreationParameters(&cp);
+    if (cp.hFocusWindow && cp.hFocusWindow != g_wnd)
+    {
+        ImGui_ImplWin32_Shutdown();
+        if (!ImGui_ImplWin32_Init(cp.hFocusWindow))
+        {
+            wl_log("menu: ImGui could not start on window %p", cp.hFocusWindow);
+            g_ready = -1;
+            return;
+        }
+        g_wnd = cp.hFocusWindow;
+    }
+    if (!ImGui_ImplDX9_Init(dev))
+    {
+        wl_log("menu: ImGui could not start on the game's new device");
+        g_ready = -1;
+        return;
+    }
+    g_dev9 = dev;
+    wl_log("menu: moved to the game's new Direct3D 9 device (window %p)", g_wnd);
 }
 
 static int setup11(HWND wnd, ID3D11Device *dev, ID3D11DeviceContext *ctx)
@@ -294,8 +388,15 @@ static void feed_mouse(void)
         io.AddMousePosEvent((pt.x - pic.left) * (float)g_bbW / pw, (pt.y - pic.top) * (float)g_bbH / ph);
     int fg = foreground_is_ours();
     int swap = GetSystemMetrics(SM_SWAPBUTTON);
-    io.AddMouseButtonEvent(0, fg && (GetAsyncKeyState(swap ? VK_RBUTTON : VK_LBUTTON) & 0x8000));
-    io.AddMouseButtonEvent(1, fg && (GetAsyncKeyState(swap ? VK_LBUTTON : VK_RBUTTON) & 0x8000));
+    for (int b = 0; b < 2; b++) // ImGui's 0: the primary button, the physical right one when swapped
+    {
+        int physical = b ^ (swap != 0);
+        int held = fg && (GetAsyncKeyState(physical ? VK_RBUTTON : VK_LBUTTON) & 0x8000);
+        if (InterlockedExchange(&g_presses[physical], 0) && !held && fg)
+            io.AddMouseButtonEvent(b, true); // pressed and released since the last frame: ImGui's queue
+                                             // gives the press and the release to two frames
+        io.AddMouseButtonEvent(b, held);
+    }
     LONG wy = InterlockedExchange(&g_wheelY, 0), wx = InterlockedExchange(&g_wheelX, 0);
     if (wy || wx)
         io.AddMouseWheelEvent(-(float)wx / WHEEL_DELTA, (float)wy / WHEEL_DELTA); // ImGui's x: as its Win32 backend
@@ -355,6 +456,7 @@ static const struct
     {"ShiftNitro", WL_N("Nitro (levier)")},
     {"Action", WL_N("Action")},
     {"EntryKey", WL_N("Clé d'entrée NESYS (mettre / retirer)")},
+    {"P1_Card", WL_N("Carte Aime (poser)")},
     {"SelectUp", WL_N("Choix : haut")},
     {"SelectDown", WL_N("Choix : bas")},
     {"SelectLeft", WL_N("Choix : gauche")},
@@ -372,8 +474,18 @@ static const struct
     {"Gear6", WL_N("6e")},
     {"PedalLeft", WL_N("Pédale gauche")},
     {"PedalRight", WL_N("Pédale droite")},
-    {"Boost", WL_N("Boost")},
-    {"MusicChange", WL_N("Changer de musique")},
+    {"ShiftLeft", WL_N("Levier à gauche")},
+    {"ShiftRight", WL_N("Levier à droite")},
+    {"Pause", WL_N("Pause")},
+    {"ResetCar", WL_N("Replacer la voiture")},
+    {"Replay", WL_N("Revoir l'action")},
+    {"LookBack", WL_N("Regarder derrière")},
+    {"MusicUp", WL_N("Musique suivante")},
+    {"MusicDown", WL_N("Musique précédente")},
+    {"VolumeUp", WL_N("Volume +")},
+    {"VolumeDown", WL_N("Volume −")},
+    {"SeatStop", WL_N("Arrêt du siège mobile")},
+    {"Wiper", WL_N("Essuie-glace")},
 };
 
 static const char *action_label(const char *name)
@@ -1752,12 +1864,12 @@ static void draw_menu(void)
 // ------------------------------------------------------------------------------
 // The notice over the game: a write folder that cannot be written (files.cpp), for 20 s from the
 // game's first frame, the game going on under it. No message box: no one would close it on a
-// cabinet. The owner's text for all his emulators (Flycast's, Supermodel's)
+// cabinet. The same text as the other emulators (Flycast, Supermodel)
 // ------------------------------------------------------------------------------
 
 static ULONGLONG g_noticeStart;
 
-static int notice_due(void)
+static int write_notice_due(void)
 {
     const wchar_t *folder;
     if (wl_files_write_state(&folder) >= 0)
@@ -1771,6 +1883,29 @@ static int notice_due(void)
     return now - g_noticeStart < 20000;
 }
 
+// A short line over the game (wl_menu_flash: a camera's name), at 14 % of its height
+static char g_flash[96];
+static unsigned g_flashColor;
+static volatile ULONGLONG g_flashUntil;
+
+void wl_menu_flash(const char *text, unsigned rgb, int ms)
+{
+    snprintf(g_flash, sizeof g_flash, "%s", text ? text : "");
+    g_flashColor = rgb;
+    g_flashUntil = GetTickCount64() + (ULONGLONG)(ms > 0 ? ms : 0);
+}
+
+static int flash_due(void)
+{
+    return g_flash[0] && GetTickCount64() < g_flashUntil;
+}
+
+static int notice_due(void)
+{
+    int write = write_notice_due();
+    return write || flash_due();
+}
+
 // Its ImGui frame, nothing taken from the game (no mouse, no cursor drawn)
 static void draw_notice(void)
 {
@@ -1779,6 +1914,31 @@ static void draw_notice(void)
     io.MouseDrawCursor = false;
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     ImGui::NewFrame();
+    if (flash_due())
+    {
+        // Large, outlined by a dark half-transparent box, centred
+        float scale = io.DisplaySize.y / 360.0f;
+        if (scale < 1.5f)
+            scale = 1.5f;
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.14f), ImGuiCond_Always, ImVec2(0.5f, 0));
+        ImGui::SetNextWindowBgAlpha(0.55f);
+        if (ImGui::Begin("##flash", NULL,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing))
+        {
+            ImGui::SetWindowFontScale(scale);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(((g_flashColor >> 16) & 0xFF) / 255.0f, ((g_flashColor >> 8) & 0xFF) / 255.0f,
+                                                        (g_flashColor & 0xFF) / 255.0f, 1.0f));
+            ImGui::TextUnformatted(g_flash);
+            ImGui::PopStyleColor();
+        }
+        ImGui::End();
+    }
+    if (!write_notice_due())
+    {
+        ImGui::Render();
+        return;
+    }
     const wchar_t *folder;
     wl_files_write_state(&folder);
     char where[MAX_PATH * 2];
@@ -1812,6 +1972,7 @@ static void draw_notice(void)
 static void run_menu(void (*frame)(void *), void *arg)
 {
     wl_log("menu: open");
+    g_menuThread = GetCurrentThreadId();
     InterlockedExchange(&g_open, 1);
     wl_pause_begin();
     while (g_open)
@@ -1831,8 +1992,15 @@ static void run_menu(void (*frame)(void *), void *arg)
         if (menu_key_pressed() || InterlockedExchange(&g_request, -1) == 0)
             InterlockedExchange(&g_open, 0);
         if (g_open)
+        {
+            menu_messages_taken();
             frame(arg);
+        }
     }
+    g_menuThread = 0;
+    AcquireSRWLockExclusive(&g_queueLock); // the last ones dropped with the menu closed
+    g_queued = 0;
+    ReleaseSRWLockExclusive(&g_queueLock);
     cancel_capture();
     wl_pause_end();
     wl_log("menu: closed");
@@ -1934,6 +2102,7 @@ static void notice9(IDirect3DDevice9 *dev)
 
 void wl_menu_present(IDirect3DDevice9 *dev, WlPresentFn present)
 {
+    follow_device9(dev);
     int want = menu_key_pressed();
     if (InterlockedExchange(&g_request, -1) == 1)
         want = 1;

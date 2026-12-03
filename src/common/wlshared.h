@@ -25,12 +25,21 @@
 #define WL_ENV_INI      L"WINDOWSLOADER_INI"      // windowsloader.ini path (absolute), next to the launcher, or -c's file
 #define WL_ENV_SET      L"WINDOWSLOADER_SET"      // --set's SECTION.KEY=VALUE, one per line, over the file's values
 #define WL_ENV_WRITE_DIR L"WINDOWSLOADER_WRITE_DIR" // the write folder's root (absolute): the game writes in <it>\<game>, not in place
+#define WL_ENV_SEED_DIR L"WINDOWSLOADER_SEED_DIR"       // with a usable write folder: <it>\<game> holds the first files of WRITE_DIR\<game>
 #define WL_ENV_WRITE_DENIED L"WINDOWSLOADER_WRITE_DENIED" // "1": that folder cannot be written: nothing is written, anywhere (no log)
 #define WL_ENV_NOSAVE   L"WINDOWSLOADER_NOSAVE"   // then the essential files' working copies: %TEMP%\windowsloader-nosave-<launcher's pid>
 #define WL_ENV_COMPANION_OF L"WINDOWSLOADER_COMPANION_OF" // a companion's only: the program of the game it goes with
 #define WL_ENV_LANGUAGE L"WINDOWSLOADER_LANGUAGE" // [Launcher] LANGUAGE (or --set's): AUTO or a language's code (lang.h)
 #define WL_ENV_GAME_EXE L"WINDOWSLOADER_GAME_EXE" // set when a copy of the game runs (writedir.h): the game's program, shown as its own
 #define WL_ENV_OLDER    L"WINDOWSLOADER_OLDER"    // the write folder's settings files older than their first place's: "COPY|FIRST", one per line
+
+// A game's exit code when it reboots its cabinet (wl_system_reboot_restarts): the launcher starts it again
+#define WL_EXIT_REBOOT 0x57525354u
+// A RingEdge game handing over to its test mode (mxmaster.foreground.next=3, the cabinet's
+// gametest.bat: the same program with -t) or back to the game (another program number): the
+// launcher starts it again with or without -t
+#define WL_EXIT_TEST_MODE 0x57525355u
+#define WL_EXIT_GAME_MODE 0x57525356u
 
 #define WL_AGENT_PIPE   L"\\\\.\\pipe\\windowsloader-%lu" // with the game's process id
 

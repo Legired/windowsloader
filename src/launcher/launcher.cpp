@@ -25,6 +25,8 @@
 #include "debugstart.h"
 #include "gamelist.h"
 #include "picker.h"
+#include "filecrc.h"
+#include "lang.h"
 #include "wlshared.h"
 #include "writedir.h"
 
@@ -75,8 +77,7 @@ static const char *u8(const wchar_t *w)
     static char bufs[4][MAX_PATH * 4];
     static int next;
     char *b = bufs[next++ & 3];
-    if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, b, (int)sizeof bufs[0], NULL, NULL))
-        b[0] = 0;
+    wl_utf8(w, b, sizeof bufs[0]);
     return b;
 }
 
@@ -97,6 +98,8 @@ static void usage(void)
         "\n"
         "Usage: %s [options] <game.exe> [game arguments...]\n"
         "       %s alone opens the game picker (the games of the games folder, see README.md)\n"
+        "The game may be given by its folder (the program of a game windowsloader knows there). A Konami AVS\n"
+        "game is its DLL (Road Fighters 3D: jgt.dll), run in wl_avsboot.exe from this launcher's folder.\n"
         "\n"
         "Options:\n"
         "  --log <file>     log written by the game side (default: windowsloader.log beside this launcher, or at the\n"
@@ -116,10 +119,16 @@ static void usage(void)
         "                   (repeatable)\n"
         "  --write-dir <folder>  everything written goes there, the launcher's and the game's folders only\n"
         "                   read (default: [Paths] WRITE_DIR of the settings file, none when empty)\n"
+        "  --seed-dir <folder>  with a write folder: <folder>\\<short name> holds the files WRITE_DIR\\<short name>\n"
+        "                   starts with (settings, calibration, free play), each copied there when absent, a\n"
+        "                   file already there never replaced; relative to the launcher's folder (default:\n"
+        "                   [Paths] SEED_DIR of the settings file)\n"
         "  --list-games     the games windowsloader knows, one line per program: the game, its short name,\n"
         "                   its version, its force feedback and link between cabinets (yes, partly, no),\n"
-        "                   the program, the program's CRC32 in the cabinets' copies (for\n"
-        "                   information: a program with another CRC32 is played all the same)\n"
+        "                   the program, the program's CRC32 in the known copies (for\n"
+        "                   information: a program with another CRC32 is played all the same, but for the\n"
+        "                   games told by it: Raw Thrills' sdaemon.exe, Crazy Speed Arcade's Client_r.exe,\n"
+        "                   Road Fighters 3D's jgt.dll)\n"
         "  -h, --help       this help\n"
         "\n"
         "A 32-bit game needs windowsloader.exe + windowsloader32.dll, a 64-bit game windowsloader64.exe +\n"
@@ -131,7 +140,7 @@ static void usage(void)
 // short name (its settings' [Game.<name>], its WRITE_DIR\<name>), its version ("-" when the copies
 // do not tell it), how far windowsloader plays its force feedback and its link between cabinets
 // (yes, partly, no: BILAN.md), the program, its CRC-32 ("--------" when not known). The CRC-32 is that
-// of the cabinets' copies, for information: a program with another one is recognized and played the same
+// of the known copies, for information: a program with another one is recognized and played the same
 static const char *feature_text(int feature)
 {
     return feature == WL_FEATURE_YES ? "yes" : feature == WL_FEATURE_PARTLY ? "partly" : "no";
@@ -178,66 +187,61 @@ static void list_games(void)
 // 32 or 64 for an x86 / x64 PE file, 0 for anything else, -1 when it cannot be read
 static int pe_bits(const wchar_t *path)
 {
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return -1;
+    WlPeHeader pe;
+    int read = wl_pe_header(path, &pe);
+    if (read <= 0)
+        return read;
+    return pe.machine == IMAGE_FILE_MACHINE_I386 ? 32 : pe.machine == IMAGE_FILE_MACHINE_AMD64 ? 64 : 0;
+}
 
-    int bits = 0;
-    IMAGE_DOS_HEADER dos;
-    IMAGE_FILE_HEADER fh;
-    DWORD sig, rd;
-    if (ReadFile(f, &dos, sizeof dos, &rd, NULL) && rd == sizeof dos && dos.e_magic == IMAGE_DOS_SIGNATURE &&
-        SetFilePointer(f, dos.e_lfanew, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
-        ReadFile(f, &sig, sizeof sig, &rd, NULL) && rd == sizeof sig && sig == IMAGE_NT_SIGNATURE &&
-        ReadFile(f, &fh, sizeof fh, &rd, NULL) && rd == sizeof fh)
-    {
-        if (fh.Machine == IMAGE_FILE_MACHINE_I386)
-            bits = 32;
-        else if (fh.Machine == IMAGE_FILE_MACHINE_AMD64)
-            bits = 64;
-    }
-    CloseHandle(f);
-    return bits;
+// A DLL (IMAGE_FILE_DLL): the game of a Konami AVS cabinet, run in wl_avsboot.exe (src/avsboot)
+static int pe_dll(const wchar_t *path)
+{
+    WlPeHeader pe;
+    return wl_pe_header(path, &pe) > 0 && (pe.characteristics & IMAGE_FILE_DLL);
+}
+
+// A folder given as the game: the program of a game of the table there (gamelist.cpp), in path
+// (MAX_PATH). 0 when the folder has none
+static int game_in_folder(wchar_t *path)
+{
+    for (int i = 0; i < g_wlKnownGameCount; i++)
+        for (int k = 0; k < 3 && g_wlKnownGames[i].exes[k]; k++)
+        {
+            wchar_t program[MAX_PATH];
+            swprintf(program, MAX_PATH, L"%s\\%s", path, g_wlKnownGames[i].exes[k]);
+            if (GetFileAttributesW(program) != INVALID_FILE_ATTRIBUTES && wl_known_game(program, NULL))
+            {
+                wcscpy_s(path, MAX_PATH, program);
+                return 1;
+            }
+        }
+    return 0;
 }
 
 // A console program (the PE's subsystem 3, IMAGE_SUBSYSTEM_WINDOWS_CUI): Storm Racer G's racing.exe
 static int pe_console(const wchar_t *path)
 {
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return 0;
-    IMAGE_DOS_HEADER dos;
-    // the signature (4), the file header (20), then the optional header's subsystem at 68
-    unsigned char nt[4 + sizeof(IMAGE_FILE_HEADER) + 70];
-    DWORD rd;
-    int console = 0;
-    if (ReadFile(f, &dos, sizeof dos, &rd, NULL) && rd == sizeof dos && dos.e_magic == IMAGE_DOS_SIGNATURE &&
-        SetFilePointer(f, dos.e_lfanew, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER && ReadFile(f, nt, sizeof nt, &rd, NULL) &&
-        rd == sizeof nt)
-        console = *(WORD *)(nt + 4 + sizeof(IMAGE_FILE_HEADER) + 68) == IMAGE_SUBSYSTEM_WINDOWS_CUI;
-    CloseHandle(f);
-    return console;
+    WlPeHeader pe;
+    return wl_pe_header(path, &pe) > 0 && pe.subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI;
 }
 
 // Mario Kart DX 1.05 needs more than 2 GB here, without saying so in its program's header: with less
 // than 25 MB in one piece left, its title's textures never load, and the title never reads the item
-// button. A process's limit comes from its program's header, when it is made (writedir.h)
-static int needs_large_address(const wchar_t *path)
+// button. Winter X Games SnoCross (2022, its sdaemon.exe told by its CRC-32) the same: its textures
+// failed (D3DERR_OUTOFVIDEOMEMORY) as its race loaded, then a crash (+0xd4c99). A process's limit
+// comes from its program's header, when it is made (writedir.h). The name of its folder in the
+// write folder; NULL when the program does not need it
+static const wchar_t *needs_large_address(const wchar_t *path)
 {
     const wchar_t *base = wcsrchr(path, L'\\');
+    if (!_wcsicmp(base ? base + 1 : path, L"sdaemon.exe"))
+        return wl_file_crc32(path) == 0x873E033B ? L"snocross" : NULL;
     if (_wcsicmp(base ? base + 1 : path, L"MK_AGP3_FINAL.exe"))
-        return 0;
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return 0;
-    IMAGE_DOS_HEADER dos;
-    IMAGE_NT_HEADERS32 nt;
-    DWORD rd;
-    int needs = ReadFile(f, &dos, sizeof dos, &rd, NULL) && rd == sizeof dos && dos.e_magic == IMAGE_DOS_SIGNATURE &&
-                SetFilePointer(f, dos.e_lfanew, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER && ReadFile(f, &nt, sizeof nt, &rd, NULL) &&
-                rd == sizeof nt && nt.FileHeader.TimeDateStamp == 0x582179A8 && !(nt.FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE);
-    CloseHandle(f);
-    return needs;
+        return NULL;
+    WlPeHeader pe;
+    int needs = wl_pe_header(path, &pe) > 0 && pe.timeDateStamp == 0x582179A8 && !(pe.characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE);
+    return needs ? L"mkdx" : NULL;
 }
 
 // The log of the run before kept: x.log renamed x.old.log (the one before it gone), the new one
@@ -561,7 +565,8 @@ static int inject(const PROCESS_INFORMATION *pi, const wchar_t *dll)
 // which its module writes in the temporary folder ({temp}: alls.cpp); the game's -launch= from
 // its option CABINET (g_gameOptionArgs). Initial D 6, 7 and 8's picodaemon.exe, the card
 // reader-writer's daemon, which game.bat starts just before the game. Initial D Zero's two, in the
-// table's order: amdaemon, then the shop's server box. The folders are the game's folder's parents.
+// table's order: amdaemon, then the shop's server box. The folders are the game's folder or one of
+// its parents (up).
 static const struct
 {
     const wchar_t *game; // the game's file name
@@ -581,7 +586,8 @@ static const struct
     // and the shop's server box, the cabinets' link to the game's online server (alls.cpp plays
     // that server on this PC)
     {L"InitialD0_DX11_Nu.exe", 0, L"ServerBoxD8_Nu_x64.exe", L"", 3000},
-    // Initial D 6's game.bat starts it too: without it, error 5101 (417) at "do you have a licence?"
+    // Initial D 6, 7 and 8's game.bat start it too: without it, Initial D 6 stops with error 5101 (417)
+    // at "do you have a licence?"
     {L"id6_dump_.exe", 0, L"picodaemon.exe", L"", 1000},
     {L"InitialD6_GLW_RE_SBUU.exe", 0, L"picodaemon.exe", L"", 1000},
     {L"InitialD7_GLW_RE_SBYD_dumped_.exe", 0, L"picodaemon.exe", L"", 1000},
@@ -601,11 +607,124 @@ static const struct
      5000, 1},
 };
 
+// Folders a game's DLLs are in on its cabinet, found there through the PATH or the system folder:
+// the same folders of the copy (from the game's folder) added to its PATH. Global VR's NASCAR race,
+// C:\NASCAR\Game\NASCAR_GVR.exe: GvrIO.dll in C:\NASCAR\Shell\bin (the cabinet's PATH), gvrNetComm.dll
+// and the 7.1 C runtime in C:\WINDOWS\system32 (the disc's layout, NASCAR\ and WINDOWS\ side by side)
+static const struct
+{
+    const wchar_t *game; // the game's file name
+    const wchar_t *dirs; // from the game's folder, ';' between them
+} g_gameDllPaths[] = {
+    {L"NASCAR_GVR.exe", L"..\\Shell\\bin;..\\..\\WINDOWS\\system32"},
+    // Need for Speed Underground's race, C:\Underground\UndergroundGVR.exe: GVRInputRaw.dll,
+    // PLUSDE.dll and the 7.1 C runtime in C:\WINDOWS\system32 (the discs' layout)
+    {L"UndergroundGVR.exe", L"..\\WINDOWS\\system32"},
+};
+
+// Arguments a game always gets, unless its command line has them: Need for Speed Underground's
+// race started alone, without the cabinet's database (its -nosql: PlusDE not initialized)
+static const struct
+{
+    const wchar_t *game; // the game's file name
+    const wchar_t *arg;
+} g_gameFixedArgs[] = {
+    {L"UndergroundGVR.exe", L"-nosql"},
+};
+
+static void game_fixed_args(const wchar_t *gamePath, wchar_t *cmd, int argc, wchar_t **argv, int first)
+{
+    const wchar_t *base = wcsrchr(gamePath, L'\\');
+    base = base ? base + 1 : gamePath;
+    for (int i = 0; i < (int)(sizeof g_gameFixedArgs / sizeof g_gameFixedArgs[0]); i++)
+    {
+        if (_wcsicmp(base, g_gameFixedArgs[i].game))
+            continue;
+        int given = 0;
+        for (int a = first; a < argc; a++)
+            given |= !_wcsicmp(argv[a], g_gameFixedArgs[i].arg);
+        if (!given)
+            append_arg(cmd, CMDLINE_MAX, g_gameFixedArgs[i].arg);
+    }
+}
+
+// The arguments the cabinet gives the game (the game list's args: Dirty Drivin', Sega World Drivers
+// Championship), in their order, before the options' and the fixed ones (the picker's games and the
+// command line's alike); not those the command line has already, an option's value left out with it
+// (-r 1360x768). Another version of the game (wl_known_game's otherVersion) gets them too, as in the
+// picker
+static void game_cabinet_args(const wchar_t *gamePath, wchar_t *cmd, int argc, wchar_t **argv, int first)
+{
+    int other = 0;
+    const WlKnownGame *g = wl_known_game(gamePath, &other);
+    if (!g || !g->args)
+        return;
+    int keep = -1; // the last option's choice, its value's too; -1 before the first option
+    for (const wchar_t *p = g->args; *p;)
+    {
+        while (*p == L' ')
+            p++;
+        const wchar_t *end = wcschr(p, L' ');
+        size_t len = end ? (size_t)(end - p) : wcslen(p);
+        if (!len)
+            break;
+        wchar_t arg[256];
+        swprintf(arg, 256, L"%.*s", (int)len, p);
+        p += len;
+        if (arg[0] == L'-' || keep < 0)
+        {
+            const wchar_t *eq = wcschr(arg, L'=');
+            size_t named = eq ? (size_t)(eq - arg) + 1 : wcslen(arg);
+            int given = 0;
+            for (int a = first; a < argc; a++)
+                if (eq ? !_wcsnicmp(argv[a], arg, named) : !_wcsicmp(argv[a], arg))
+                    given = 1;
+            keep = !given;
+        }
+        if (keep)
+            append_arg(cmd, CMDLINE_MAX, arg);
+    }
+}
+
+static void game_dll_path(const wchar_t *gamePath, const wchar_t *gameDir)
+{
+    const wchar_t *base = wcsrchr(gamePath, L'\\');
+    base = base ? base + 1 : gamePath;
+    for (int i = 0; i < (int)(sizeof g_gameDllPaths / sizeof g_gameDllPaths[0]); i++)
+    {
+        if (_wcsicmp(base, g_gameDllPaths[i].game))
+            continue;
+        static wchar_t path[32768];
+        DWORD n = GetEnvironmentVariableW(L"PATH", path, 32768);
+        if (n >= 32768)
+            n = 0;
+        path[n] = 0;
+        for (const wchar_t *d = g_gameDllPaths[i].dirs; *d;)
+        {
+            const wchar_t *end = wcschr(d, L';');
+            size_t len = end ? (size_t)(end - d) : wcslen(d);
+            wchar_t rel[MAX_PATH], full[MAX_PATH];
+            swprintf(rel, MAX_PATH, L"%s\\%.*s", gameDir, (int)len, d);
+            DWORD fn = GetFullPathNameW(rel, MAX_PATH, full, NULL); // longer than full: not taken
+            if (fn && fn < MAX_PATH && GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES &&
+                wcslen(path) + wcslen(full) + 2 < 32768)
+            {
+                if (path[0])
+                    wcscat_s(path, 32768, L";");
+                wcscat_s(path, 32768, full);
+                say("  PATH:   %s (the game's DLLs, as on its cabinet)\n", u8(full));
+            }
+            d += len + (end ? 1 : 0);
+        }
+        SetEnvironmentVariableW(L"PATH", path);
+    }
+}
+
 // A game's option that gives it an argument, taken as the game starts: [Game.<short name>] KEY of
 // the settings file (or of <short name>.ini beside windowsloader.ini, as the DLL reads it), or
-// --set Game.KEY=VALUE; the game's module declares it for the settings menu. Each value its
-// argument, the first one the default; nothing added when the command line has an argument of
-// that name already (-launch= for -launch=Cabinet)
+// --set Game.KEY=VALUE or Game.<short name>.KEY=VALUE; the game's module declares it for the
+// settings menu. Each value its argument, the first one the default; nothing added when the command
+// line has an argument of that name already (-launch= for -launch=Cabinet)
 static const struct
 {
     const wchar_t *game;         // the game's file name
@@ -621,7 +740,8 @@ static const struct
     {L"GameProject-Win64-Shipping.exe", L"idac", L"CULTURE", L"EN", L"-culture=en"},
 };
 
-// The option's value: --set's last, else the file's, else def
+// The option's value: --set's last (Game.KEY or Game.<name>.KEY), else that of <name>.ini beside
+// windowsloader.ini when there is one, else the settings file's, else def
 static void game_option(const wchar_t *name, const wchar_t *key, const wchar_t *def, const wchar_t *iniPath, const wchar_t *sets,
                         wchar_t *out, size_t size)
 {
@@ -641,9 +761,20 @@ static void game_option(const wchar_t *name, const wchar_t *key, const wchar_t *
     {
         const wchar_t *end = wcschr(line, L'\n');
         size_t n = end ? (size_t)(end - line) : wcslen(line);
-        size_t k = wcslen(key);
-        if (n > 5 + k && !_wcsnicmp(line, L"Game.", 5) && !_wcsnicmp(line + 5, key, k) && line[5 + k] == L'=')
-            swprintf(out, size, L"%.*s", (int)(n - 6 - k), line + 6 + k);
+        size_t k = wcslen(key), m = wcslen(name);
+        if (n > 5 && !_wcsnicmp(line, L"Game.", 5))
+        {
+            // Game.KEY, or Game.<short name>.KEY (the DLL's settings.cpp reads both)
+            const wchar_t *p = line + 5;
+            size_t rest = n - 5;
+            if (rest > m + 1 && !_wcsnicmp(p, name, m) && p[m] == L'.')
+            {
+                p += m + 1;
+                rest -= m + 1;
+            }
+            if (rest > k && !_wcsnicmp(p, key, k) && p[k] == L'=')
+                swprintf(out, size, L"%.*s", (int)(rest - k - 1), p + k + 1);
+        }
         line = end ? end + 1 : NULL;
     }
 }
@@ -914,6 +1045,7 @@ int wmain(int argc, wchar_t **argv)
     const wchar_t *logArg = L"windowsloader.log";
     int logGiven = 0;
     const wchar_t *writeArg = NULL;
+    const wchar_t *seedArg = NULL;
     int windowed = 1;
     int timeoutSec = 0;
     int ioLimit = 500;
@@ -946,6 +1078,8 @@ int wmain(int argc, wchar_t **argv)
         }
         else if (!wcscmp(a, L"--write-dir") && hasValue)
             writeArg = argv[++i];
+        else if (!wcscmp(a, L"--seed-dir") && hasValue)
+            seedArg = argv[++i];
         else if (!wcscmp(a, L"--fullscreen"))
             windowed = 0;
         else if (!wcscmp(a, L"--timeout") && hasValue)
@@ -991,8 +1125,11 @@ int wmain(int argc, wchar_t **argv)
     }
 
     wchar_t gamePath[MAX_PATH], gameDir[MAX_PATH], logPath[MAX_PATH], selfDir[MAX_PATH], dllPath[MAX_PATH];
-    if (!GetFullPathNameW(argv[i], MAX_PATH, gamePath, NULL) || !GetFullPathNameW(logArg, MAX_PATH, logPath, NULL))
+    DWORD gameLen = GetFullPathNameW(argv[i], MAX_PATH, gamePath, NULL), logLen = GetFullPathNameW(logArg, MAX_PATH, logPath, NULL);
+    if (!gameLen || gameLen >= MAX_PATH || !logLen || logLen >= MAX_PATH) // longer than MAX_PATH too: not copied
     {
+        if (gameLen >= MAX_PATH || logLen >= MAX_PATH)
+            SetLastError(ERROR_FILENAME_EXCED_RANGE);
         say_error("GetFullPathName");
         return 1;
     }
@@ -1004,6 +1141,21 @@ int wmain(int argc, wchar_t **argv)
     // any)
     if (!logGiven)
         swprintf(logPath, MAX_PATH, L"%s\\windowsloader.log", selfDir);
+
+    // A folder: the program of a game windowsloader knows there
+    DWORD gameAttributes = GetFileAttributesW(gamePath);
+    if (gameAttributes != INVALID_FILE_ATTRIBUTES && (gameAttributes & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        wchar_t folder[MAX_PATH];
+        wcscpy_s(folder, MAX_PATH, gamePath);
+        if (!game_in_folder(gamePath))
+        {
+            say("windowsloader: %s holds no program of a game windowsloader knows (see --list-games).\n", u8(folder));
+            return 1;
+        }
+        wcscpy_s(gameDir, MAX_PATH, gamePath);
+        parent_dir(gameDir);
+    }
 
     int bits = pe_bits(gamePath);
     if (bits < 0)
@@ -1019,6 +1171,20 @@ int wmain(int argc, wchar_t **argv)
     if (bits != WL_SELF_BITS)
         return run_sibling(selfDir, bits);
 
+    // A Konami AVS game's DLL: started in wl_avsboot.exe, its program (src/avsboot), beside this
+    // launcher; shown to the game as <the DLL's folder>\wl_avsboot.exe (WL_ENV_GAME_EXE)
+    wchar_t avsHost[MAX_PATH] = L"";
+    if (pe_dll(gamePath))
+    {
+        swprintf(avsHost, MAX_PATH, L"%s\\wl_avsboot.exe", selfDir);
+        if (WL_SELF_BITS != 32 || GetFileAttributesW(avsHost) == INVALID_FILE_ATTRIBUTES)
+        {
+            say("windowsloader: %s is a game's DLL, and wl_avsboot.exe (32-bit), its program, is missing next to this launcher.\n",
+                u8(gamePath));
+            return 1;
+        }
+    }
+
     swprintf(dllPath, MAX_PATH, L"%s\\%s", selfDir, WL_SELF_DLL);
     if (GetFileAttributesW(dllPath) == INVALID_FILE_ATTRIBUTES)
     {
@@ -1032,8 +1198,11 @@ int wmain(int argc, wchar_t **argv)
     swprintf(controlsPath, MAX_PATH, L"%s\\controls.ini", selfDir);
     wchar_t iniPath[MAX_PATH];
     swprintf(iniPath, MAX_PATH, L"%s\\windowsloader.ini", selfDir);
-    if (configArg && !GetFullPathNameW(configArg, MAX_PATH, iniPath, NULL))
+    DWORD iniLen = configArg ? GetFullPathNameW(configArg, MAX_PATH, iniPath, NULL) : 1;
+    if (!iniLen || iniLen >= MAX_PATH) // longer than MAX_PATH too: not copied
     {
+        if (iniLen >= MAX_PATH)
+            SetLastError(ERROR_FILENAME_EXCED_RANGE);
         say_error("GetFullPathName");
         return 1;
     }
@@ -1041,6 +1210,10 @@ int wmain(int argc, wchar_t **argv)
     // log at its root, the game's writes in WRITE_DIR\<game> (the DLL's)
     wchar_t writeDir[MAX_PATH] = L"";
     int write = wl_write_dir_root(selfDir, writeArg, iniPath, writeDir, MAX_PATH);
+    // The seed folder (--seed-dir, else [Paths] SEED_DIR of the same settings file as WRITE_DIR's,
+    // writedir.h): only with a write folder that can be used; the DLL copies from it
+    wchar_t seedDir[MAX_PATH] = L"";
+    int seed = wl_seed_dir_root(selfDir, seedArg, iniPath, seedDir, MAX_PATH);
     // A file of the launcher's folder changed after its copy was made (a hand edit on a cabinet):
     // the copy is still the one read; said here, in the game's log and in its menu (the DLL's)
     static wchar_t older[4 * MAX_PATH + 8];
@@ -1088,7 +1261,13 @@ int wmain(int argc, wchar_t **argv)
     if (logOff)
         logPath[0] = 0;
     SetEnvironmentVariableW(WL_ENV_OLDER, older[0] ? older : NULL);
+    if (seed && write <= 0)
+        say("windowsloader: the seed folder %s is not used: %s\n", u8(seedDir),
+            write ? "the write folder cannot be used, nothing is written" : "only with a write folder (--write-dir or [Paths] WRITE_DIR)");
+    else if (seed < 0)
+        say("windowsloader: the seed folder %s is not found: nothing is seeded\n", u8(seedDir));
     SetEnvironmentVariableW(WL_ENV_WRITE_DIR, write ? writeDir : NULL);
+    SetEnvironmentVariableW(WL_ENV_SEED_DIR, seed > 0 && write > 0 ? seedDir : NULL);
     SetEnvironmentVariableW(WL_ENV_WRITE_DENIED, write < 0 ? L"1" : NULL);
     // Its essential files' working copies (the DLL's files.cpp): one folder for the game and its
     // companions, named after this launcher, removed at the end
@@ -1121,16 +1300,22 @@ int wmain(int argc, wchar_t **argv)
 
     static wchar_t cmd[CMDLINE_MAX];
     cmd[0] = 0;
+    if (avsHost[0])
+        append_arg(cmd, CMDLINE_MAX, avsHost);
     append_arg(cmd, CMDLINE_MAX, gamePath);
     for (int a = i + 1; a < argc; a++)
         append_arg(cmd, CMDLINE_MAX, argv[a]);
+    game_cabinet_args(gamePath, cmd, argc, argv, i + 1);
     game_option_args(gamePath, cmd, argc, argv, i + 1, iniPath, setsLen ? sets : NULL);
+    game_fixed_args(gamePath, cmd, argc, argv, i + 1);
 
     clean_working_copies(0);
     say("windowsloader " WL_BUILD_VERSION " " WL_EDITION " (%d-bit): %s\n", WL_SELF_BITS, u8(gamePath));
     say("  folder: %s\n  log:    %s\n  mode:   %s\n", u8(gameDir),
         logPath[0] ? u8(logPath) : logOff ? "none ([Launcher] LOG = false)" : "none (the write folder cannot be written)",
         windowed ? "windowed" : "full screen allowed");
+    if (avsHost[0])
+        say("  host:   %s (the game's program)\n", u8(avsHost));
     if (write > 0)
         say("  writes: %s\\<game> (the game's folder only read)\n", u8(writeDir));
     else if (write < 0)
@@ -1154,6 +1339,9 @@ int wmain(int argc, wchar_t **argv)
         }
     }
 
+    int reboots = 0;
+handover: // a RingEdge game handing over to its test mode or back (WL_EXIT_TEST_MODE, _GAME_MODE), or the game started
+          // again after it rebooted its cabinet (WL_EXIT_REBOOT): its companions too
     // The companions first (companion_of): their own logs, neither controllers nor agent (the game's)
     PROCESS_INFORMATION cpi[COMPANIONS] = {};
     wchar_t compExe[MAX_PATH], compDir[MAX_PATH], compLog[MAX_PATH];
@@ -1242,21 +1430,29 @@ int wmain(int argc, wchar_t **argv)
         sie.lpAttributeList = attrs;
         flags |= EXTENDED_STARTUPINFO_PRESENT;
     }
-    if (pe_console(gamePath))
+    if (pe_console(avsHost[0] ? avsHost : gamePath))
         flags |= CREATE_NO_WINDOW;
     // A copy of the program started from the write folder, or beside the launcher without one; in
     // the game's folder, and shown to it as its own (the DLL's WL_ENV_GAME_EXE). Nothing written when
-    // the write folder cannot be written: the owner's rule, the game then runs with its 2 GB
+    // the write folder cannot be written (nothing written elsewhere), the game then runs with its 2 GB
     static wchar_t startedPath[MAX_PATH];
     wcscpy_s(startedPath, MAX_PATH, gamePath);
     SetEnvironmentVariableW(WL_ENV_GAME_EXE, NULL);
-    if (needs_large_address(gamePath))
+    if (avsHost[0])
+    {
+        wcscpy_s(startedPath, MAX_PATH, avsHost);
+        wchar_t shown[MAX_PATH];
+        swprintf(shown, MAX_PATH, L"%s\\wl_avsboot.exe", gameDir);
+        SetEnvironmentVariableW(WL_ENV_GAME_EXE, shown);
+    }
+    const wchar_t *largeName = needs_large_address(gamePath);
+    if (largeName)
     {
         wchar_t copy[MAX_PATH];
         if (write < 0)
             say("windowsloader: this version needs a copy of its program with more than 2 GB, and the write folder cannot be written: "
                 "started as it is, it may stop on a black screen after its attract\n");
-        else if (wl_write_dir_large_address(write ? writeDir : selfDir, L"mkdx", gamePath, copy, MAX_PATH))
+        else if (wl_write_dir_large_address(write ? writeDir : selfDir, largeName, gamePath, copy, MAX_PATH))
         {
             wcscpy_s(startedPath, MAX_PATH, copy);
             SetEnvironmentVariableW(WL_ENV_GAME_EXE, gamePath);
@@ -1266,6 +1462,7 @@ int wmain(int argc, wchar_t **argv)
             say("windowsloader: the copy of the program with more than 2 GB cannot be written (error %lu): started as it is, it may stop on "
                 "a black screen after its attract\n", wl_write_dir_error());
     }
+    game_dll_path(gamePath, gameDir);
     PROCESS_INFORMATION pi;
     BOOL started = debugStart ? wl_debug_start(startedPath, cmd, listed, flags, gameDir, &sie.StartupInfo, &pi, logPath, debug_out)
                               : CreateProcessW(startedPath, cmd, NULL, NULL, listed, flags, NULL, gameDir, &sie.StartupInfo, &pi);
@@ -1349,11 +1546,37 @@ int wmain(int argc, wchar_t **argv)
             TerminateProcess(cpi[c].hProcess, 0);
             WaitForSingleObject(cpi[c].hProcess, 5000);
             CloseHandle(cpi[c].hProcess);
+            cpi[c].hProcess = NULL;
         }
     if (stopped)
     {
         say("windowsloader: game stopped after %d s (--timeout).\n", timeoutSec);
         code = 0; // the expected end of a timed test
+    }
+    else if ((code == WL_EXIT_TEST_MODE || code == WL_EXIT_GAME_MODE) && !agent && ++reboots <= 50)
+    {
+        // A RingEdge game handing over to its test mode (-t, the cabinet's gametest.bat) or back
+        // to the game: the same program started again with or without -t
+        size_t n = wcslen(cmd);
+        int hasT = n >= 3 && !wcscmp(cmd + n - 3, L" -t");
+        if (code == WL_EXIT_TEST_MODE && !hasT)
+            append_arg(cmd, CMDLINE_MAX, L"-t");
+        else if (code == WL_EXIT_GAME_MODE && hasT)
+            cmd[n - 3] = 0;
+        say("windowsloader: the game hands over to %s: started again%s.\n", code == WL_EXIT_TEST_MODE ? "its test mode" : "the game",
+            code == WL_EXIT_TEST_MODE ? " with -t" : " without -t");
+        goto handover;
+    }
+    else if (code == WL_EXIT_REBOOT)
+    {
+        // its settings changed (Raw Thrills: the link, its machine ID), taken at the cabinet's reboot
+        if (!agent && ++reboots <= 3)
+        {
+            say("windowsloader: the game rebooted its cabinet to take its new settings: started again.\n");
+            goto handover; // its companions with it, as at the cabinet's start
+        }
+        say("windowsloader: the game rebooted its cabinet to take its new settings: start it again.\n");
+        code = 0;
     }
     else
         say("windowsloader: game exited with code %lu (0x%08lX).\n", code, code);

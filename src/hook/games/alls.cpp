@@ -41,6 +41,7 @@
 #include "display.h"
 #include "servoboard.h"
 #include "settings.h"
+#include "filecrc.h"
 #include "game.h"
 #include "link.h"
 #include "hooks.h"
@@ -49,13 +50,14 @@
 #include "lang.h"
 #include "log.h"
 #include "nfcreader.h"
+#include "vscreen.h"
 #include "outputs.h"
 #include "vdev.h"
 #include "vhid.h"
 
 // The games, on two of amdaemon's platforms. Sega Nu's, Initial D Arcade Stage Zero: the game and
 // amdaemon side by side in the copy's folder, its drives in TeknoParrot\Y and TeknoParrot\AMFS
-// (the copy of the cabinets), its I/O board a JVS one through the \\.\mxjvs driver
+// (the known copy), its I/O board a JVS one through the \\.\mxjvs driver
 struct AllsGame
 {
     const wchar_t *exe; // the game's program
@@ -291,7 +293,7 @@ enum
 };
 
 // controls.ini's names shared with the other games (they had their own, P1_View, P1_Up, P1_ShiftUp...,
-// bound in no controls.ini: 03/11), the four colours their own
+// bound in no controls.ini), the four colours their own
 static WlInput g_inputs[IN_COUNT] = {
     {"Steering", "P1_Steer", WL_INPUT_AXIS, 0, 0xFFFF, 0x8000},
     {"Accelerator", "P1_Gas", WL_INPUT_ANALOG, 0, 0xFFFF, 0},
@@ -420,6 +422,18 @@ static void io4_input(unsigned char *r, int length)
     put16(r + 29, buttons[0]);
     put16(r + 31, buttons[1]);
     r[33] = (unsigned char)g_io4Status;
+    // The switches as the board reports them, each change (the first 60): what the game is given
+    static unsigned was = 0xFFFFFFFFu;
+    static int told;
+    unsigned now = buttons[0] | buttons[1] << 16;
+    if (now != was && told < 60)
+    {
+        told++;
+        wl_log("io4: switches player 1 %04x, player 2 %04x (Start %s), wheel %04x, accelerator %04x, brake %04x", buttons[0], buttons[1],
+               (buttons[0] & 0x80) ? "pressed" : "up", (unsigned)input_raw(IN_STEERING) & 0xFFFF, (unsigned)input_raw(IN_GAS) & 0xFFFF,
+               (unsigned)input_raw(IN_BRAKE) & 0xFFFF);
+    }
+    was = now;
 }
 
 static void io4_output(const unsigned char *r, int length)
@@ -748,18 +762,6 @@ static BOOL eeprom_ioctl(DWORD code, const void *in, DWORD inSize, void *out, DW
     return amex_ioctl(code, out, outSize, returned, 1, 224, 32, 1);
 }
 
-static unsigned crc32(const unsigned char *p, int n)
-{
-    unsigned c = 0xFFFFFFFF;
-    while (n-- > 0)
-    {
-        c ^= *p++;
-        for (int k = 0; k < 8; k++)
-            c = c >> 1 ^ (0xEDB88320 & (0 - (c & 1)));
-    }
-    return ~c;
-}
-
 static BOOL ds_ioctl(DWORD code, const void *in, DWORD inSize, void *out, DWORD outSize, DWORD *returned)
 {
     *returned = 0;
@@ -771,7 +773,7 @@ static BOOL ds_ioctl(DWORD code, const void *in, DWORD inSize, void *out, DWORD 
         memset(r, 0, 32);
         r[8] = 4; // the region: 1 Japan, 4 export (amdaemon's "EXP")
         memcpy(r + 9, "AAVE-01A99999999", 16); // segatools' default serial number
-        *(unsigned *)r = crc32(r + 4, 28);
+        *(unsigned *)r = wl_crc32(r + 4, 28);
         *returned = 32;
         return TRUE;
     }
@@ -1271,15 +1273,18 @@ static CRITICAL_SECTION g_ledLock;
 static void led_answer(int cmd, const unsigned char *data, int n)
 {
     unsigned char f[48] = {g_ledHost, g_ledBoard, (unsigned char)(3 + n), 0x01, (unsigned char)cmd, 0x01};
-    memcpy(f + 6, data, n);
+    if (n < 0 || n > (int)sizeof f - 6 || (n && !data))
+        return;
+    // its start byte, each byte escaped at worst, its sum escaped at worst: not written unless it fits
+    if (g_ledOutLength + 1 + 2 * (6 + n) + 2 > (int)sizeof g_ledOut)
+        return;
+    if (n)
+        memcpy(f + 6, data, n);
     unsigned char sum = 0;
-    if (g_ledOutLength < (int)sizeof g_ledOut)
-        g_ledOut[g_ledOutLength++] = 0xE0;
+    g_ledOut[g_ledOutLength++] = 0xE0;
     for (int i = 0; i < 6 + n; i++)
     {
         sum += f[i];
-        if (g_ledOutLength + 2 > (int)sizeof g_ledOut)
-            return;
         unsigned char b = f[i];
         if (b == 0xE0 || b == 0xD0)
         {
@@ -1608,7 +1613,7 @@ static WlHook g_daemonHooks[] = {
 // for them among the volumes (FindFirstVolumeW, QueryDosDeviceW's \Device\CdRom, GetDriveTypeW)
 // and stops on "Error 0919 DVD Drive Remain Error" (0917 for a USB flash drive), a drive left in
 // the cabinet after an install. D:, E: and Y: are the copy's folders (drive()): fixed disks,
-// whatever the PC has under these letters (a racecab's DVD drive is its E:)
+// whatever the PC has under these letters (a cabinet PC's DVD drive may be its E:)
 static int copy_letter(wchar_t c)
 {
     c = (wchar_t)towupper(c);
@@ -1720,13 +1725,19 @@ static int nu_root(const wchar_t *exePath)
     return GetFileAttributesW(game) != INVALID_FILE_ATTRIBUTES;
 }
 
+// The drives' folders, made once the write folder is known (swdc_folders)
+static wchar_t g_driveFolders[3][MAX_PATH];
+static int g_driveCount;
+
 static void drive(const char *letter, const wchar_t *folder)
 {
     wchar_t rel[MAX_PATH], path[MAX_PATH];
     swprintf(rel, MAX_PATH, L"%s\\%s", g_root, folder);
-    if (!GetFullPathNameW(rel, MAX_PATH, path, NULL)) // a folder above the copy's: ..\ resolved
+    DWORD n = GetFullPathNameW(rel, MAX_PATH, path, NULL); // a folder above the copy's: ..\ resolved
+    if (!n || n >= MAX_PATH)
         wcscpy_s(path, MAX_PATH, rel);
-    CreateDirectoryW(path, NULL);
+    if (g_driveCount < 3)
+        wcscpy_s(g_driveFolders[g_driveCount++], MAX_PATH, path);
     char to[MAX_PATH];
     WideCharToMultiByte(CP_ACP, 0, path, -1, to, sizeof to, NULL, NULL);
     wl_files_redirect(letter, to);
@@ -1744,14 +1755,8 @@ static int has_icf(const wchar_t *folder)
 // Sega's network or other cabinets off (ALL.Net's accounting, the network delivery, the electronic
 // money, ABaaS's logs, the LAN install), and the language of its own messages (errors, warnings:
 // am_resources). The launcher gives amdaemon this file (-c); written here, in amdaemon, before it
-// reads its settings. The game's own texts are Japanese whatever the language.
-
-// amdaemon's languages, those of its resources (am_resources\error.<language>.dll), by their English names
-
-// The cabinet the game plays: the launcher gives it -launch= (launcher.cpp, g_gameOptionArgs)
-
-// Initial D Zero's: the same language of amdaemon's messages
-
+// reads its settings. The game's own texts are Japanese whatever the language. The language by
+// its English name, that of amdaemon's resources (am_resources\error.<language>.dll)
 static void amdaemon_settings(void)
 {
     char language[32];
@@ -2217,12 +2222,6 @@ static void nu_free_play(void)
     wl_log("idz: EEPROM credit record: free play %s", freePlay ? "on" : "off");
 }
 
-static void swdc_daemon_settings(void)
-{
-    amdaemon_settings();
-    swdc_sysfile();
-}
-
 static void nu_daemon_settings(void)
 {
     amdaemon_settings();
@@ -2593,6 +2592,81 @@ static void nu_setup(int daemon, int box)
     wl_servoboard_register("COM1");
 }
 
+// A folder and the ones above it made (inside wl_busy_enter: windowsloader's own, the path
+// already the right one)
+static void make_folders(const wchar_t *path)
+{
+    wchar_t p[MAX_PATH * 2];
+    if (wcscpy_s(p, MAX_PATH * 2, path))
+        return;
+    for (wchar_t *s = p + 3; *s; s++)
+        if (*s == L'\\' || *s == L'/')
+        {
+            wchar_t c = *s;
+            *s = 0;
+            CreateDirectoryW(p, NULL);
+            *s = c;
+        }
+    CreateDirectoryW(p, NULL);
+}
+
+// Where windowsloader makes a file or folder of the game's: in the write folder when there is one
+// (its copy's place there), beside the game without one; NULL when it cannot be written
+static const wchar_t *swdc_place(const wchar_t *path, wchar_t *buf, size_t size)
+{
+    const wchar_t *folder;
+    int state = wl_files_write_state(&folder);
+    if (state < 0)
+        return NULL;
+    return state ? wl_files_write_path(path, buf, size) : path;
+}
+
+static int g_swdcDaemon;
+
+// Once the settings (and the write folder) are known: amdaemon's own, then the drives' folders and
+// the main cabinet's empty LanServer.dat (the only cabinet here: the game knows it by that file)
+static void swdc_settings(void)
+{
+    if (g_swdcDaemon)
+    {
+        amdaemon_settings();
+        swdc_sysfile(); // free play in amdaemon's sysfile.dat
+    }
+    wchar_t buf[MAX_PATH * 2], lanServer[MAX_PATH];
+    const wchar_t *at;
+    wl_busy_enter();
+    for (int i = 0; i < g_driveCount; i++)
+        if ((at = swdc_place(g_driveFolders[i], buf, MAX_PATH * 2)) != NULL)
+            make_folders(at);
+    swprintf(lanServer, MAX_PATH, L"%s\\Y\\SDDS\\LanServer.dat", g_root);
+    // LanServer.dat: the game's process only (it knows whether it is linked, and which cabinet)
+    if (g_swdcDaemon)
+        ;
+    else if ((at = swdc_place(lanServer, buf, MAX_PATH * 2)) != NULL)
+    {
+        wchar_t parent[MAX_PATH * 2];
+        wcscpy_s(parent, MAX_PATH * 2, at);
+        wchar_t *slash = wcsrchr(parent, L'\\');
+        if (slash)
+        {
+            *slash = 0;
+            make_folders(parent);
+        }
+        // Linked ([Game.swdc] LINK), cabinet 1 is the main one: the others have no LanServer.dat
+        if (wl_link_count() && wl_link_cabinet() != 1)
+            DeleteFileW(at);
+        else
+        {
+            HANDLE f = CreateFileW(at, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (f != INVALID_HANDLE_VALUE)
+                CloseHandle(f);
+        }
+    }
+    else
+        wl_log("alls: the write folder cannot be written: the drives' folders and LanServer.dat not made");
+    wl_busy_leave();
+}
+
 int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
 {
     const wchar_t *base = wcsrchr(exePath, L'\\');
@@ -2635,20 +2709,16 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
     wl_game_set_boards("Controls on USB I/O board, Sega 837-15257 \"IO4\" (amdaemon)", "Motor board: (COM1, the game)");
     wl_game_use_options("swdc");
     wl_game_option_hooks("AIME_ACCESS_CODE", aime_access_apply, NULL);
-    if (daemon)
-        wl_game_on_settings(swdc_daemon_settings);
+    // Unreal Engine 4's launch refuses a screen under 640x480 (GetSystemMetrics, +0x7fe61f: "The
+    // current resolution is too low to run this game"); in its full screen window it draws at the
+    // screen's size: told 1280x720, its 16:9 picture (vscreen.h)
+    wl_vscreen_minimum(1280, 720);
+    wl_game_on_settings(swdc_settings);
     drive("D:", L"D");
     drive("E:", L"AMFS");
     drive("Y:", L"Y");
     wl_hooks_add(g_driveHooks, sizeof g_driveHooks / sizeof g_driveHooks[0]);
-    // The main cabinet (the only one here): the game knows it by this empty file
-    wchar_t lanServer[MAX_PATH];
-    swprintf(lanServer, MAX_PATH, L"%s\\Y\\SDDS", g_root);
-    CreateDirectoryW(lanServer, NULL);
-    wcscat_s(lanServer, MAX_PATH, L"\\LanServer.dat");
-    HANDLE f = CreateFileW(lanServer, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f != INVALID_HANDLE_VALUE)
-        CloseHandle(f);
+    g_swdcDaemon = daemon;
     // The cabinet's network card, in the keychip's subnet (serverIpIpv4): 192.168.172.11, the
     // gateway .1 (segatools' netenv defaults); a MAC address of SEGA's (00:D0:F1)
     static const unsigned char mac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, 0x04};
@@ -2722,8 +2792,6 @@ int wl_game_alls(const wchar_t *exePath, const char **name, const char **title)
             memcpy(macK, mac, 6);
             macK[5] = (unsigned char)(mac[5] + k - 1);
             wl_netenv_fake(0xC0A8AC00u | (unsigned)(10 + k), 0xC0A8AC01, macK);
-            if (k != 1)
-                DeleteFileW(lanServer);
             wl_log("alls: link cabinet %d of %d (192.168.172.%d)%s", k, wl_link_count(), 10 + k,
                    k == 1 ? ", the main one" : "");
         }
