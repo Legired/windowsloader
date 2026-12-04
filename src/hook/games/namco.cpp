@@ -1288,6 +1288,8 @@ static int WSAAPI link_sendto(SOCKET s, const char *buf, int n, int flags, const
     for (int i = first; i <= last; i++)
     {
         to.sin_addr.s_addr = g_linkAddress[i];
+        if (!to.sin_addr.s_addr)
+            continue; // LINK = AUTO: that cabinet not started
         int sent = olink_sendto(s, buf, n, flags, (const sockaddr *)&to, sizeof to);
         if (sent < 0 && first == last)
             r = sent, err = WSAGetLastError();
@@ -1434,8 +1436,20 @@ static void mkdx_pcb_hold(void)
     wl_log("namco: link: PCB-ID kept at %d (the link's number)", g_cabinet);
 }
 
+// LINK = AUTO: a cabinet started later is added to the addresses while the game runs
+static DWORD WINAPI mkdx_auto_follow(void *)
+{
+    for (;; Sleep(500))
+        for (int k = 1; k <= g_linkCount; k++)
+        {
+            ULONG ip = wl_link_ip(k);
+            if (ip && ip != g_linkAddress[k - 1])
+                InterlockedExchange((volatile LONG *)&g_linkAddress[k - 1], (LONG)ip);
+        }
+}
+
 // The link's settings: LINK's addresses, CABINET the cabinet's number (0: the first of LINK's
-// addresses that is this PC's)
+// addresses that is this PC's); LINK = AUTO: found on the network, the first started cabinet 1
 static void mkdx_settings(void)
 {
     // The players' photos (Media Foundation): the PC's camera, or an emulated one
@@ -1444,6 +1458,28 @@ static void mkdx_settings(void)
     char list[256];
     wl_game_option("LINK", list, sizeof list);
     g_cabinet = wl_game_option_int("CABINET");
+    char *word = list + strspn(list, " \t");
+    word[strcspn(word, " \t\r\n;")] = 0;
+    if (!_stricmp(word, "AUTO"))
+    {
+        // The cabinets found on the network (link.cpp), their addresses followed while the game runs
+        list[0] = 0;
+        int count = wl_link_auto_only();
+        if (count > LINK_MAX)
+            count = LINK_MAX;
+        if (count)
+        {
+            g_cabinet = wl_link_cabinet();
+            for (int k = 1; k <= count; k++)
+                g_linkAddress[k - 1] = wl_link_ip(k);
+            g_linkCount = count;
+            CloseHandle(CreateThread(NULL, 0, mkdx_auto_follow, NULL, 0, NULL));
+        }
+        else
+            g_cabinet = 1;
+    }
+    else if (!_stricmp(word, "OFF") || !_stricmp(word, "SOLO"))
+        list[0] = 0;
     for (char *p = strtok(list, ",; "); p && g_linkCount < LINK_MAX; p = strtok(NULL, ",; "))
     {
         unsigned b[4];

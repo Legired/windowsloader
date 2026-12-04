@@ -48,4 +48,6 @@ IDirectInputDevice8W *wl_vdinput_create_w(void); // the Unicode interface, the s
 // DirectInput 7's (ANSI): its device type, the same device (whose methods are at the same places)
 void wl_vdinput_instance_legacy(DIDEVICEINSTANCEA *out);
 IDirectInputDevice8A *wl_vdinput_create_legacy(void);
+// The mouse given when the PC has none (vmouse.cpp): an IDirectInputDevice8A, or W when unicode
+void *wl_vmouse_create(int unicode);
 #endif

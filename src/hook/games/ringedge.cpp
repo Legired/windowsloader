@@ -2563,21 +2563,33 @@ static void id_no_close_time(void)
 // Sonic & Sega All-Stars Racing's link between cabinets (link.h, [Game.ssasr] LINK): UDP only, its
 // sync on 47616 and 47872 broadcast to 192.168.88.255, its match presence to 255.255.255.255:48879.
 // It gives itself 192.168.88.<CABINET ID> (its test menu's, in the SRAM), not the platform's
-// address: those addresses are LINK's PCs (wl_link_virtual_net), the CABINET ID of each cabinet
-// its place in LINK
+// address: those addresses are LINK's PCs (wl_link_virtual_net). Its own address is made once
+// (+0x16e48: the CABINET ID, [settings + 0x10], shifted into 192.168.88.<id>): made there from the
+// link's number instead, so that cloned cabinets (one SRAM, one CABINET ID) and LINK = AUTO's
+// numbers work without setting the test menu
 
 static void ssr_settings(void)
 {
-    if (wl_link_settings(GetModuleHandleW(NULL)))
-        wl_link_virtual_net("192.168.88");
+    if (!wl_link_settings(GetModuleHandleW(NULL)))
+        return;
+    wl_link_virtual_net("192.168.88");
+    // mov ecx, [eax+10h]; shl ecx, 18h; or ecx, 58A8C0h -> mov ecx, 192.168.88.<k>; 7 nops
+    static const unsigned char was[12] = {0x8B, 0x48, 0x10, 0xC1, 0xE1, 0x18, 0x81, 0xC9, 0xC0, 0xA8, 0x58, 0x00};
+    unsigned char now[12] = {0xB9, 0xC0, 0xA8, 0x58, (unsigned char)wl_link_cabinet(), 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+    char what[96];
+    snprintf(what, sizeof what, "its own address 192.168.88.%d (the link's number, not the test menu's CABINET ID)", wl_link_cabinet());
+    if (!wl_patch_code((void *)0x416E48, was, now, sizeof now, what))
+        wl_log("game: Sonic linked, cabinet %d: unexpected code at +0x16e48, its test menu's CABINET ID must be %d", wl_link_cabinet(),
+               wl_link_cabinet());
 }
 
 // Sega Racing Classic's link (link.h, [Game.src] LINK), 4 cabinets, UDP only: its node k (MAIN 0,
 // the SUBs their CAR NUMBER less one, the menu showing 2 to 4) is 192.168.75.(1 + k); the SUBs send to MAIN's UDP 26666, MAIN answers
 // with the nodes' addresses, then each sends its frames to every node's UDP 26665. Those addresses
 // are LINK's PCs (wl_link_virtual_net); the address it asks the platform for is 192.168.75.<its
-// place in LINK>. Its test menu (GAME ASSIGNMENTS) must agree: START UP MODE MAIN on LINK's PC 1,
-// TOTAL NODES LINK's count; SUB on PC k, CAR NUMBER k (as its menu shows it)
+// place in LINK>. Its GAME ASSIGNMENTS are taken from the link (src_link_assignments); with another
+// build, its test menu must agree: START UP MODE MAIN on LINK's PC 1, TOTAL NODES LINK's count; SUB
+// on PC k, CAR NUMBER k (as its menu shows it)
 
 // Its amLib's own messages (amSramInit, amEepromInit, amBackupInit: why its test menu's settings
 // were not kept), printed only at its modules' debug levels (0 in its build): made 1, its
@@ -2660,6 +2672,53 @@ static const char g_srcPixelShaderFixed[] = "ps_2_0\n"
                                             "cmp r0, -c0.x, v0, r2\n"
                                             "mov oC0, r0\n";
 
+// Its link's start (+0x41ea00) reads its test menu's GAME ASSIGNMENTS through three calls: START UP
+// MODE (+0x41ea19, the settings' getter: 1 MAIN, 2 SUB, else alone), the node (+0x41ea94: CAR NUMBER
+// less one, 0 for MAIN) and TOTAL NODES (+0x41eaa5, the getter on the settings + 0x14, read by MAIN
+// only). Linked, those three calls answer from the link instead: MAIN on cabinet 1, node k - 1,
+// TOTAL NODES the count of cabinets found (LINK's, or LINK = AUTO's at the start), so that cloned
+// cabinets (one save) and AUTO's numbers need nothing set in the test menu
+static int __fastcall src_link_mode(void *)
+{
+    return wl_link_cabinet() == 1 ? 1 : 2;
+}
+static unsigned char __cdecl src_link_node(void)
+{
+    return (unsigned char)(wl_link_cabinet() - 1);
+}
+static int __fastcall src_link_total(void *)
+{
+    // LINK = AUTO's count is its maximum: the cabinets found so far (numbered from 1, no gap)
+    int n = 0;
+    for (int k = 1; k <= wl_link_count(); k++)
+        if (wl_link_ip(k))
+            n = k;
+    if (n < 1)
+        n = 1;
+    wl_log("game: Sega Racing Classic's TOTAL NODES: %d (the cabinets linked when its link starts)", n);
+    return n;
+}
+
+static int src_patch_call(ULONG_PTR at, ULONG_PTR was, void *now, const char *what)
+{
+    unsigned char before[5] = {0xE8}, after[5] = {0xE8};
+    *(LONG *)(before + 1) = (LONG)(was - (at + 5));
+    *(LONG *)(after + 1) = (LONG)((ULONG_PTR)now - (at + 5));
+    return wl_patch_code((void *)at, before, after, 5, what);
+}
+
+static int src_link_assignments(void)
+{
+    if (!src_known_build("its GAME ASSIGNMENTS from the link"))
+        return 0;
+    char what[3][96];
+    snprintf(what[0], sizeof what[0], "its START UP MODE: %s (the link's cabinet %d)", wl_link_cabinet() == 1 ? "MAIN" : "SUB", wl_link_cabinet());
+    snprintf(what[1], sizeof what[1], "its node: %d (CAR NUMBER %d)", wl_link_cabinet() - 1, wl_link_cabinet());
+    snprintf(what[2], sizeof what[2], "its TOTAL NODES: the cabinets linked when its link starts");
+    return src_patch_call(0x41EA19, 0x41AFE0, (void *)src_link_mode, what[0]) && src_patch_call(0x41EA94, 0x41BAE0, (void *)src_link_node, what[1]) &&
+           src_patch_call(0x41EAA5, 0x41AFE0, (void *)src_link_total, what[2]);
+}
+
 static void src_settings(void)
 {
     src_amlib_messages();
@@ -2676,6 +2735,8 @@ static void src_settings(void)
     wl_link_virtual_net("192.168.75");
     int k = wl_link_cabinet();
     snprintf(g_linkAddress, sizeof g_linkAddress, "ip_address=192.168.75.%d", k);
+    if (src_link_assignments())
+        return;
     if (k == 1)
         wl_log("game: Sega Racing Classic linked, cabinet 1: its test menu's START UP MODE must be MAIN, TOTAL NODES %d", wl_link_count());
     else

@@ -309,7 +309,8 @@ static const WlGameOption g_wmmt5Options[] = {
 #define MKDX_LINK_OPTION                                                                                                                \
     {"LINK", WL_N("Link en LAN (adresses des PC)"),                                                                                     \
      WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "     \
-          "Vide : la borne reste seule. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),                         \
+          "Vide ou OFF : la borne reste seule. AUTO : les bornes qui lancent le jeu se trouvent sur le réseau, la première lancée "      \
+          "est la 1. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),                                          \
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL}
 
 static const WlGameOption g_mkdxOptions[] = {

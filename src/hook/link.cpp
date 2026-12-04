@@ -65,6 +65,19 @@ int wl_link_cabinet(void)
     return g_cabinet;
 }
 
+ULONG wl_link_ip(int k)
+{
+    return k >= 1 && k <= g_count ? g_address[k - 1] : 0;
+}
+
+static int link_auto(void);
+
+int wl_link_auto_only(void)
+{
+    g_count = 0;
+    return link_auto() ? g_count : 0;
+}
+
 int wl_link_address(int k, char *buf, size_t size)
 {
     if (k < 1 || k > g_count)

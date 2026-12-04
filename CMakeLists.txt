@@ -152,6 +152,7 @@ add_library(wl_hook SHARED
     src/hook/framestats.cpp
     src/hook/dinputhook.cpp
     src/hook/vdinput.cpp
+    src/hook/vmouse.cpp
     src/hook/d3d11hook.cpp
     src/hook/glhook.cpp
     src/hook/vdev.cpp
