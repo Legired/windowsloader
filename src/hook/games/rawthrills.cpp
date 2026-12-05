@@ -2253,12 +2253,17 @@ typedef struct
     const char *game;     // ArcServer's name
     const wchar_t *file;  // in the game's folder
     unsigned size, count; // the records
+    // The game's screen (its setter: mov eax, [esp+4]; mov [screen], eax; ret): the choices (stage,
+    // transmission, car, upgrade; "use keypad to enter PIN", a key opening the PIN's entry) first..last,
+    // the PIN's entry pin; 0 the attract, 0xB 0xC a race
+    unsigned screen, first, last, pin;
 } RtRecords;
 
 static const RtRecords *rt_records(void)
 {
-    static const RtRecords fnf = {"fnf", L"money_players.pdt", 240, 3000}, drift = {"fnfdrift", L"mp.pdt", 295, 3000},
-                           supercars = {"fnfsc", L"mp.pdt", 269, 1024};
+    static const RtRecords fnf = {"fnf", L"money_players.pdt", 240, 3000, 0x5ab0ac, 3, 7, 8},
+                           drift = {"fnfdrift", L"mp.pdt", 295, 3000, 0x59a3d0, 3, 6, 7},
+                           supercars = {"fnfsc", L"mp.pdt", 269, 1024, 0x76f1b4, 3, 6, 7};
     if (g_jamma == &g_fnf)
         return &fnf;
     if (g_jamma == &g_drift)
@@ -2268,12 +2273,24 @@ static const RtRecords *rt_records(void)
     return NULL;
 }
 
-// Whether the game takes the PIN now (rtprofiles.cpp): typed when the card is put on the reader. On the
-// choices (stage, car; "use keypad to enter PIN") and the "join now" screen a key opens the PIN's
-// entry, that key kept; put elsewhere (the attract, a race) the card's PIN is lost: put again
+// Whether the game takes the PIN now (rtprofiles.cpp): on the choices (stage, car; "use keypad to enter
+// PIN") a key opens the PIN's entry (+0x4272d0 Drift's: the digits emptied, 2 s before it reads the
+// keypad), at most once in 4 s; the PIN typed in the entry; elsewhere (the attract, the name's entry, a
+// race) the card waits on the reader
 static int rt_pin_mode(void)
 {
-    return 2;
+    const RtRecords *records = rt_records();
+    unsigned screen = *(volatile unsigned *)at(records->screen);
+    if (screen == records->pin)
+        return 2;
+    static DWORD opened;
+    DWORD now = GetTickCount();
+    if (screen >= records->first && screen <= records->last && (!opened || now - opened > 4000))
+    {
+        opened = now;
+        return 1;
+    }
+    return 0;
 }
 
 static int rt_card_held(void)
