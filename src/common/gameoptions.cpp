@@ -66,6 +66,14 @@ static const char g_vscreenHelp[] =
     WL_N("La taille d'écran que le jeu croit avoir, pour un écran plus petit qu'il ne l'accepte (un CRT en 512x384 ou 1024x384 : « The current "
          "resolution is too low »). AUTO : sa taille minimale, seulement quand l'écran est plus petit ; une taille (1280x720) : toujours "
          "elle ; OFF : l'écran réel. Son image est mise ensuite sur l'écran réel selon les réglages d'affichage.");
+// rtprofiles.cpp's: the Raw Thrills profiles opened by an Aime card
+static const char g_aimeCodeHelp[] =
+    WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : quand le jeu laisse le joueur se "
+         "connecter, il ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil.");
+static const char g_arcserverHelp[] =
+    WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
+         "profils restent sur ce PC. Pris au prochain lancement.");
+
 #define VSCREEN_OPTION {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "AUTO", 1, NULL}
 
 // alls.cpp's
@@ -293,6 +301,9 @@ static const WlGameOption g_rf3dOptions[] = {
 static const WlGameOption g_dirtydrivinOptions[] = {
     {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "1360x768", 1, NULL},
     LINK_OPTION(8),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
 };
 
 // globalvr.cpp's: NASCAR's race started alone, its track and car (when its command line has none)
@@ -360,15 +371,9 @@ static const WlGameOption g_link8Options[] = {LINK_OPTION(8)};
 // player), kept on ArcServer
 static const WlGameOption g_batmanOptions[] = {
     LINK_OPTION(8),
-    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
-     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : au choix de la mission, le jeu "
-          "ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil."),
-     WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
-    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"),
-     WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
-          "profils restent sur ce PC. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
 };
 
 #define TABLE(id) {#id, g_##id##Options, (int)(sizeof g_##id##Options / sizeof g_##id##Options[0])}

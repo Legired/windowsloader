@@ -27,6 +27,10 @@
 //   card is put on the reader, the three files written from it (404: none yet, the game makes it; a
 //   profile of this PC the server does not have is sent to it); PUT of the profile each time the game
 //   writes it (its main file), again later when the server could not be reached
+//
+// Dirty Drivin' (rawthrills.cpp) the same way: RuntimeData\Profiles\<PIN>.txt and <PIN>.bak (+0x406780),
+// the PIN typed on the track, truck or gearbox choice (a key opens its entry, that key kept: mode 2)
+// and in the entry; ProfileTocData.txt does not list the PINs, the file alone is the profile
 
 #include <windows.h>
 #include <winhttp.h>
@@ -52,6 +56,8 @@ static int (*g_cardHeld)(void);
 static wchar_t g_host[256];
 static INTERNET_PORT g_port;
 static wchar_t g_folder[MAX_PATH]; // the game's RuntimeData\Profiles
+static const wchar_t *g_suffix[3] = {L".txt", L"_back1.txt", L"_back2.txt"}; // the profile's files: <PIN><suffix>
+static int g_copies = 3;
 
 // What the card types, read by the board's thread
 static CRITICAL_SECTION g_lock;
@@ -83,9 +89,8 @@ static void make_pin(const char *access, char *pin)
 // The profile's three files
 static void profile_path(const char *pin, int copy, wchar_t *out, size_t size)
 {
-    static const wchar_t *suffix[3] = {L".txt", L"_back1.txt", L"_back2.txt"};
     wchar_t raw[MAX_PATH * 2];
-    _snwprintf_s(raw, _TRUNCATE, L"%s\\%S%s", g_folder, pin, suffix[copy]);
+    _snwprintf_s(raw, _TRUNCATE, L"%s\\%S%s", g_folder, pin, g_suffix[copy]);
     wchar_t buf[MAX_PATH * 2];
     const wchar_t *p = wl_files_read_path(raw, buf, sizeof buf / sizeof buf[0]);
     wcsncpy_s(out, size, p, _TRUNCATE);
@@ -221,10 +226,10 @@ static void card_put(const char *access)
         if (!same)
         {
             int ok = 1;
-            for (int copy = 0; copy < 3; copy++)
+            for (int copy = 0; copy < g_copies; copy++)
             {
                 wchar_t raw[MAX_PATH * 2];
-                _snwprintf_s(raw, _TRUNCATE, L"%s\\%S%s", g_folder, pin, copy == 0 ? L".txt" : copy == 1 ? L"_back1.txt" : L"_back2.txt");
+                _snwprintf_s(raw, _TRUNCATE, L"%s\\%S%s", g_folder, pin, g_suffix[copy]);
                 ok &= write_file(raw, data, size);
             }
             wl_log("rtprofiles: %s: profile %s taken from ArcServer (%lu bytes)%s", g_game, pin, size, ok ? "" : ": NOT written");
@@ -373,6 +378,12 @@ static DWORD WINAPI rt_thread(void *)
                 g_dirty = 0;
         }
     }
+}
+
+void wl_rtprofiles_files(const wchar_t *main, const wchar_t *backup1, const wchar_t *backup2)
+{
+    g_suffix[0] = main, g_suffix[1] = backup1, g_suffix[2] = backup2;
+    g_copies = backup2 ? 3 : backup1 ? 2 : 1;
 }
 
 void wl_rtprofiles_start(const char *game, int (*pinMode)(void), int (*cardHeld)(void))

@@ -1523,6 +1523,7 @@ enum
     DD_CRANK,
     DD_VOLUP,
     DD_VOLDOWN,
+    DD_CARD,
     DD_COUNT
 };
 
@@ -1538,6 +1539,7 @@ static WlInput g_ddInputs[DD_COUNT] = {
     {"Crank", "Nitro", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeUp", "VolumeUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeDown", "VolumeDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static const Fix DD_FIXES[] = {
@@ -1577,6 +1579,10 @@ static SHORT WINAPI dd_get_async_key_state(int vk)
         // the cabinet's keypad is the PC's numeric keypad, as the other Raw Thrills games': its
         // table (0x7bb334: 1-9, *, 0, #) reads # as the keypad's / (VK_DIVIDE), also given by + and
         // Enter as for the others; every other key reads up
+        // the Aime card's PIN (rtprofiles.cpp): its key down
+        char typed = wl_rtprofiles_key();
+        if (typed && vk == (typed == '#' ? VK_DIVIDE : typed == '*' ? VK_MULTIPLY : VK_NUMPAD0 + typed - '0'))
+            return (SHORT)0x8000;
         if (vk == VK_DIVIDE)
             return (SHORT)(oGetAsyncKeyState(VK_DIVIDE) | oGetAsyncKeyState(VK_ADD) | oGetAsyncKeyState(VK_RETURN));
         if ((vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) || vk == VK_RETURN)
@@ -1608,6 +1614,29 @@ static DWORD WINAPI dd_thread(void *)
         force(track >= 8 && track <= 14 ? f : -f);
         Sleep(4);
     }
+}
+
+// The game's screen (+0x4bf2b0 names it): 5 Track Select, 6 Truck Select, 7 Gearbox, 8 PIN Entry, 9 Name
+// Entry (a new profile), 13 In Race. On the three choices a key of the keypad opens the PIN's entry,
+// that key kept: the card's PIN typed there as in its entry (rtprofiles.cpp, 2)
+static const unsigned DD_SCREEN = 0x970190;
+
+static int dd_pin_mode(void)
+{
+    __try
+    {
+        int screen = *(volatile int *)at(DD_SCREEN);
+        return screen >= 5 && screen <= 8 ? 2 : 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0;
+    }
+}
+
+static int dd_card_held(void)
+{
+    return held(g_ddInputs, DD_CARD);
 }
 
 static int install_dirtydrivin(void)
@@ -2212,6 +2241,12 @@ static void rt_settings(void)
     int linked = wl_link_settings(GetModuleHandleW(NULL));
     if (g_family == FAM_BATMAN)
         wl_rtprofiles_start("batman", batman_pin_mode, batman_card_held);
+    if (g_family == FAM_DIRTYDRIVIN)
+    {
+        // RuntimeData\Profiles\<PIN>.txt and its .bak (+0x406780)
+        wl_rtprofiles_files(L".txt", L".bak", NULL);
+        wl_rtprofiles_start("dirtydrivin", dd_pin_mode, dd_card_held);
+    }
     if (g_family == FAM_CARS)
         wl_files_read_filter("save_settings.txt", cars_settings_read);
     if (!linked)
