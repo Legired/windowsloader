@@ -376,6 +376,14 @@ static const WlGameOption g_batmanOptions[] = {
     {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
 };
 
+// rawthrills.cpp's The Fast and the Furious, Drift, SuperCars: the link, the Aime card
+static const WlGameOption g_rtcardOptions[] = {
+    LINK_OPTION(8),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+};
+
 #define TABLE(id) {#id, g_##id##Options, (int)(sizeof g_##id##Options / sizeof g_##id##Options[0])}
 static const struct
 {
@@ -410,6 +418,7 @@ static const struct
     TABLE(link2),
     TABLE(link8),
     TABLE(batman),
+    TABLE(rtcard),
 };
 
 const WlGameOption *wl_game_options_table(const char *id, int *count)
@@ -447,13 +456,14 @@ const char *wl_game_options_table_of(const char *name, const char *version)
         {"d1gp", NULL, "link2"},
         {"wacky", NULL, "link4"},
         {"vlimitr", NULL, "link4"},
-        // rawthrills.cpp: the links of 8 cabinets (Dirty Drivin' has its own table)
-        {"fnf", NULL, "link8"},
-        {"fnfdrift", NULL, "link8"},
+        // rawthrills.cpp: the links of 8 cabinets (Dirty Drivin' has its own table), the Aime card of
+        // the games with a PIN
+        {"fnf", NULL, "rtcard"},
+        {"fnfdrift", NULL, "rtcard"},
         {"fnfsb", NULL, "link8"},
         {"fnfsb2", NULL, "link8"},
-        {"fnfsc", NULL, "link8"},
-        {"nicktoons", NULL, "link8"},
+        {"fnfsc", NULL, "rtcard"},
+        {"nicktoons", NULL, "link8"}, // no PIN (its keypad's text never shown)
         {"h2overdrive", NULL, "link8"},
         {"cars", NULL, "link8"},
         {"snocross", NULL, "link8"},

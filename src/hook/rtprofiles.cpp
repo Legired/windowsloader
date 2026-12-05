@@ -31,6 +31,10 @@
 // Dirty Drivin' (rawthrills.cpp) the same way: RuntimeData\Profiles\<PIN>.txt and <PIN>.bak (+0x406780),
 // the PIN typed on the track, truck or gearbox choice (a key opens its entry, that key kept: mode 2)
 // and in the entry; ProfileTocData.txt does not list the PINs, the file alone is the profile
+//
+// The Fast and the Furious, Drift, SuperCars (rawthrills.cpp): every player's record in one file
+// (money_players.pdt, mp.pdt), read again by the game at each look up and write: the card's record
+// kept on ArcServer, put in the file when the card is put on the reader, sent when the game changes it
 
 #include <windows.h>
 #include <winhttp.h>
@@ -58,6 +62,11 @@ static INTERNET_PORT g_port;
 static wchar_t g_folder[MAX_PATH]; // the game's RuntimeData\Profiles
 static const wchar_t *g_suffix[3] = {L".txt", L"_back1.txt", L"_back2.txt"}; // the profile's files: <PIN><suffix>
 static int g_copies = 3;
+// Or every player's record in one file of the game (The Fast and the Furious, Drift, SuperCars,
+// Nicktoons: <magic> <count> then records; the record's PIN text at its start)
+static wchar_t g_db[MAX_PATH]; // the file, its name in the game's folder; empty: the profile's files
+static DWORD g_dbHeader, g_dbRecord, g_dbRecords, g_dbAge; // its sizes, the record's age (a dword)
+static unsigned char *g_sent; // the record last sent (its age 0)
 
 // What the card types, read by the board's thread
 static CRITICAL_SECTION g_lock;
@@ -183,22 +192,143 @@ static int http(const wchar_t *verb, const char *access, const unsigned char *se
     return status;
 }
 
-// The profile's main file sent to the server: 1 sent (or nothing to send)
-static int send_profile(void)
+// The file the game writes the profile in: its main file, or the records' file
+static void watched_path(const char *pin, wchar_t *out, size_t size)
+{
+    if (!g_db[0])
+    {
+        profile_path(pin, 0, out, size);
+        return;
+    }
+    wchar_t buf[MAX_PATH * 2];
+    const wchar_t *p = wl_files_read_path(g_db, buf, sizeof buf / sizeof buf[0]);
+    wcsncpy_s(out, size, p, _TRUNCATE);
+}
+
+// The records' file read: NULL when it is not one of the game's
+static unsigned char *read_db(DWORD *size, FILETIME *written)
 {
     wchar_t path[MAX_PATH * 2];
-    profile_path(g_pin, 0, path, sizeof path / sizeof path[0]);
+    watched_path("", path, sizeof path / sizeof path[0]);
+    unsigned char *db = read_file(path, size, written);
+    if (db && *size != g_dbHeader + g_dbRecord * g_dbRecords)
+    {
+        wl_log("rtprofiles: %s: %S is %lu bytes, not %lu: left alone", g_game, path, *size, g_dbHeader + g_dbRecord * g_dbRecords);
+        free(db);
+        db = NULL;
+    }
+    return db;
+}
+
+// The PIN's record in the file, -1 none
+static int find_record(const unsigned char *db, const char *pin)
+{
+    size_t n = strlen(pin);
+    for (DWORD i = 0; i < g_dbRecords; i++)
+    {
+        const unsigned char *r = db + g_dbHeader + i * g_dbRecord;
+        if (!memcmp(r, pin, n + 1))
+            return (int)i;
+    }
+    return -1;
+}
+
+// The profile kept on this PC (malloc'd, NULL none): its file, or its record, its age 0 (the game
+// makes every other record older at each write)
+static unsigned char *local_profile(const char *pin, DWORD *size, FILETIME *written)
+{
+    wchar_t path[MAX_PATH * 2];
+    if (!g_db[0])
+    {
+        profile_path(pin, 0, path, sizeof path / sizeof path[0]);
+        return read_file(path, size, written);
+    }
+    DWORD dbSize = 0;
+    unsigned char *db = read_db(&dbSize, written);
+    int i = db ? find_record(db, pin) : -1;
+    unsigned char *r = NULL;
+    if (i >= 0 && (r = (unsigned char *)malloc(g_dbRecord)) != NULL)
+    {
+        memcpy(r, db + g_dbHeader + i * g_dbRecord, g_dbRecord);
+        memset(r + g_dbAge, 0, 4);
+        *size = g_dbRecord;
+    }
+    free(db);
+    return r;
+}
+
+// The server's profile written on this PC: its files, or its record (in place of the PIN's, else in
+// a free one, else in the oldest, as the game does)
+static int put_profile(const char *pin, const unsigned char *data, DWORD size)
+{
+    if (!g_db[0])
+    {
+        CreateDirectoryW(g_folder, NULL);
+        int ok = 1;
+        for (int copy = 0; copy < g_copies; copy++)
+        {
+            wchar_t raw[MAX_PATH * 2];
+            _snwprintf_s(raw, _TRUNCATE, L"%s\\%S%s", g_folder, pin, g_suffix[copy]);
+            ok &= write_file(raw, data, size);
+        }
+        return ok;
+    }
+    if (size != g_dbRecord || memcmp(data, pin, strlen(pin) + 1))
+    {
+        wl_log("rtprofiles: %s: the server's record (%lu bytes) is not the PIN %s's: not used", g_game, size, pin);
+        return 0;
+    }
+    DWORD dbSize = 0;
+    unsigned char *db = read_db(&dbSize, NULL);
+    if (!db)
+        return 0;
+    int i = find_record(db, pin);
+    if (i < 0)
+    {
+        DWORD oldest = 0;
+        for (DWORD j = 0; j < g_dbRecords && i < 0; j++)
+            if (!db[g_dbHeader + j * g_dbRecord])
+            {
+                i = (int)j;
+                (*(DWORD *)(db + 4))++; // the records used
+            }
+        for (DWORD j = 0; j < g_dbRecords && i < 0; j++)
+            if (*(DWORD *)(db + g_dbHeader + j * g_dbRecord + g_dbAge) >= oldest)
+                oldest = *(DWORD *)(db + g_dbHeader + j * g_dbRecord + g_dbAge), i = (int)j;
+    }
+    memcpy(db + g_dbHeader + i * g_dbRecord, data, g_dbRecord);
+    memset(db + g_dbHeader + i * g_dbRecord + g_dbAge, 0, 4);
+    int ok = write_file(g_db, db, dbSize);
+    free(db);
+    return ok;
+}
+
+// The profile sent to the server: 1 sent (or nothing to send)
+static int send_profile(void)
+{
     DWORD size = 0;
-    unsigned char *data = read_file(path, &size, NULL);
+    unsigned char *data = local_profile(g_pin, &size, NULL);
     if (!data)
         return 1;
+    if (g_db[0] && g_sent && !memcmp(g_sent, data, g_dbRecord))
+    {
+        free(data); // another player's record written: this one the same
+        return 1;
+    }
     int status = http(L"PUT", g_access, data, size, NULL, NULL);
-    free(data);
     if (status == 200)
     {
         wl_log("rtprofiles: %s: profile %s sent to ArcServer (card %s, %lu bytes)", g_game, g_pin, g_access, size);
+        if (g_db[0])
+        {
+            free(g_sent);
+            g_sent = data;
+        }
+        else
+            free(data);
         return 1;
     }
+    free(data);
     wl_log("rtprofiles: %s: profile %s not sent to ArcServer (%d), tried again later", g_game, g_pin, status);
     return 0;
 }
@@ -214,24 +344,15 @@ static void card_put(const char *access)
     unsigned char *data = NULL;
     DWORD size = 0;
     int status = g_host[0] ? http(L"GET", access, NULL, 0, &data, &size) : -1;
-    wchar_t path[MAX_PATH * 2];
-    profile_path(pin, 0, path, sizeof path / sizeof path[0]);
     if (status == 200 && data && size)
     {
-        CreateDirectoryW(g_folder, NULL);
         DWORD localSize = 0;
-        unsigned char *local = read_file(path, &localSize, NULL);
+        unsigned char *local = local_profile(pin, &localSize, NULL);
         int same = local && localSize == size && !memcmp(local, data, size);
         free(local);
         if (!same)
         {
-            int ok = 1;
-            for (int copy = 0; copy < g_copies; copy++)
-            {
-                wchar_t raw[MAX_PATH * 2];
-                _snwprintf_s(raw, _TRUNCATE, L"%s\\%S%s", g_folder, pin, g_suffix[copy]);
-                ok &= write_file(raw, data, size);
-            }
+            int ok = put_profile(pin, data, size);
             wl_log("rtprofiles: %s: profile %s taken from ArcServer (%lu bytes)%s", g_game, pin, size, ok ? "" : ": NOT written");
         }
         else
@@ -241,14 +362,21 @@ static void card_put(const char *access)
         wl_log("rtprofiles: %s: ArcServer has no profile for card %s yet", g_game, access);
     else if (status != -1)
         wl_log("rtprofiles: %s: ArcServer not reached (%d): the profile of this PC, if any", g_game, status);
-    free(data);
     EnterCriticalSection(&g_lock);
     strcpy_s(g_access, sizeof g_access, access);
     strcpy_s(g_pin, sizeof g_pin, pin);
+    free(g_sent);
+    g_sent = NULL;
+    if (g_db[0] && status == 200 && size == g_dbRecord && (g_sent = (unsigned char *)malloc(size)) != NULL)
+    {
+        memcpy(g_sent, data, size); // the server's: not sent back
+        memset(g_sent + g_dbAge, 0, 4);
+    }
+    free(data);
     DWORD localSize = 0;
-    unsigned char *local = read_file(path, &localSize, &g_lastWrite);
+    unsigned char *local = local_profile(pin, &localSize, &g_lastWrite);
     g_dirty = local && status == 404; // a profile of this PC the server does not have: sent
-    if (!local)
+    if (!local && !g_db[0])
         memset(&g_lastWrite, 0, sizeof g_lastWrite);
     free(local);
     snprintf(g_typing, sizeof g_typing, "%s#", pin);
@@ -354,7 +482,7 @@ static DWORD WINAPI rt_thread(void *)
         if (!g_access[0])
             continue;
         wchar_t path[MAX_PATH * 2];
-        profile_path(g_pin, 0, path, sizeof path / sizeof path[0]);
+        watched_path(g_pin, path, sizeof path / sizeof path[0]);
         WIN32_FILE_ATTRIBUTE_DATA a;
         if (GetFileAttributesExW(path, GetFileExInfoStandard, &a) && CompareFileTime(&a.ftLastWriteTime, &g_lastWrite))
         {
@@ -384,6 +512,17 @@ void wl_rtprofiles_files(const wchar_t *main, const wchar_t *backup1, const wcha
 {
     g_suffix[0] = main, g_suffix[1] = backup1, g_suffix[2] = backup2;
     g_copies = backup2 ? 3 : backup1 ? 2 : 1;
+}
+
+void wl_rtprofiles_records(const wchar_t *file, unsigned header, unsigned record, unsigned records, unsigned age)
+{
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wchar_t *slash = wcsrchr(exe, L'\\');
+    if (slash)
+        *slash = 0;
+    _snwprintf_s(g_db, _TRUNCATE, L"%s\\%s", exe, file);
+    g_dbHeader = header, g_dbRecord = record, g_dbRecords = records, g_dbAge = age;
 }
 
 void wl_rtprofiles_start(const char *game, int (*pinMode)(void), int (*cardHeld)(void))

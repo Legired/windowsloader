@@ -171,6 +171,10 @@ static const unsigned char KEYPAD_NONE = 0x0F;
 // The keypad's key (1-9, *, 0, #: 0..11) from the PC's numeric keypad, 0xF none
 static unsigned char keypad_key(void)
 {
+    // the Aime card's PIN (rtprofiles.cpp) first
+    char typed = wl_rtprofiles_key();
+    if (typed)
+        return (unsigned char)(typed == '*' ? 9 : typed == '#' ? 11 : typed == '0' ? 10 : typed - '1');
     static const int keys[12][2] = {{VK_NUMPAD1, 0}, {VK_NUMPAD2, 0}, {VK_NUMPAD3, 0}, {VK_NUMPAD4, 0}, {VK_NUMPAD5, 0}, {VK_NUMPAD6, 0},
                                     {VK_NUMPAD7, 0}, {VK_NUMPAD8, 0}, {VK_NUMPAD9, 0}, {VK_DECIMAL, VK_MULTIPLY}, {VK_NUMPAD0, 0},
                                     {VK_ADD, VK_RETURN}};
@@ -251,6 +255,7 @@ enum
     RT_VOLDOWN,
     RT_BUTTON2, // the panel's buttons 2 and 3 (Drift's switch test "2", "3"; its menus' navigation)
     RT_BUTTON3,
+    RT_CARD, // the Aime card (rtprofiles.cpp)
     RT_COUNT
 };
 
@@ -271,6 +276,7 @@ static WlInput g_inputs[RT_COUNT] = {
     {"VolumeDown", "VolumeDown", WL_INPUT_SWITCH, 0, 1, 0},
     {"Button2", "View2", WL_INPUT_SWITCH, 0, 1, 0},
     {"Button3", "View3", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 // Nicktoons, a kart: no handbrake, no gears, no tunes
@@ -285,6 +291,7 @@ static WlInput g_kartInputs[] = {
     {"View", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeUp", "VolumeUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeDown", "VolumeDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 enum
@@ -1131,6 +1138,7 @@ enum
     SC_GEARDOWN,
     SC_VOLUP,
     SC_VOLDOWN,
+    SC_CARD,
     SC_COUNT
 };
 
@@ -1151,6 +1159,7 @@ static WlInput g_scInputs[SC_COUNT] = {
     {"GearDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeUp", "VolumeUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeDown", "VolumeDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static const Site SC_SET_CONTROL = {0x4a9510, {0x8b, 0x44, 0x24, 0x04, 0xa9, 0x00, 0x00, 0x01, 0x00}, 9};
@@ -2236,6 +2245,43 @@ static void rt_prefs_read(unsigned char *data, DWORD size, unsigned long long of
     }
 }
 
+// The games keeping every player in one file (+0x484d90 Drift's write_info: the PIN's record, else a
+// free one, else the oldest; read again at each look up): <magic> <records used>, then the records,
+// the PIN's text at their start (up to 10 digits), the name at +11, the age at +0x13
+typedef struct
+{
+    const char *game;     // ArcServer's name
+    const wchar_t *file;  // in the game's folder
+    unsigned size, count; // the records
+} RtRecords;
+
+static const RtRecords *rt_records(void)
+{
+    static const RtRecords fnf = {"fnf", L"money_players.pdt", 240, 3000}, drift = {"fnfdrift", L"mp.pdt", 295, 3000},
+                           supercars = {"fnfsc", L"mp.pdt", 269, 1024};
+    if (g_jamma == &g_fnf)
+        return &fnf;
+    if (g_jamma == &g_drift)
+        return &drift;
+    if (g_family == FAM_SUPERCARS)
+        return &supercars;
+    return NULL;
+}
+
+// Whether the game takes the PIN now (rtprofiles.cpp): typed when the card is put on the reader. On the
+// choices (stage, car; "use keypad to enter PIN") and the "join now" screen a key opens the PIN's
+// entry, that key kept; put elsewhere (the attract, a race) the card's PIN is lost: put again
+static int rt_pin_mode(void)
+{
+    return 2;
+}
+
+static int rt_card_held(void)
+{
+    WlInput *in = wl_input_find("Card");
+    return in && wl_input_get(in) != 0;
+}
+
 static void rt_settings(void)
 {
     int linked = wl_link_settings(GetModuleHandleW(NULL));
@@ -2246,6 +2292,12 @@ static void rt_settings(void)
         // RuntimeData\Profiles\<PIN>.txt and its .bak (+0x406780)
         wl_rtprofiles_files(L".txt", L".bak", NULL);
         wl_rtprofiles_start("dirtydrivin", dd_pin_mode, dd_card_held);
+    }
+    const RtRecords *records = rt_records();
+    if (records)
+    {
+        wl_rtprofiles_records(records->file, 8, records->size, records->count, 0x13);
+        wl_rtprofiles_start(records->game, rt_pin_mode, rt_card_held);
     }
     if (g_family == FAM_CARS)
         wl_files_read_filter("save_settings.txt", cars_settings_read);
@@ -2398,6 +2450,8 @@ int wl_game_rawthrills(const wchar_t *exePath, const char **name, const char **t
         wl_log("game: %s: its board not emulated (see above)", *title);
     if (k->family == FAM_BATMAN)
         wl_game_use_options("batman"); // the link, the Aime card, ArcServer
+    else if (rt_records())
+        wl_game_use_options("rtcard"); // the link, the Aime card, ArcServer
     else if (k->family != FAM_DIRTYDRIVIN)
         wl_game_use_options("link8");
     wl_game_on_settings(rt_settings);

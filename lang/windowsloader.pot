@@ -271,11 +271,11 @@ msgstr ""
 msgid "2D : l'image nette d'un écran ordinaire. 3D : les deux vues entrelacées ligne par ligne, pour l'écran polarisé de la borne et ses lunettes. Le bouton 2D/3D change la vue pendant la partie, jusqu'au lancement suivant."
 msgstr ""
 
-#: src/common/gameoptions.cpp:304 src/common/gameoptions.cpp:374
+#: src/common/gameoptions.cpp:304 src/common/gameoptions.cpp:374 src/common/gameoptions.cpp:382
 msgid "Numéro de carte Aime"
 msgstr ""
 
-#: src/common/gameoptions.cpp:306 src/common/gameoptions.cpp:376
+#: src/common/gameoptions.cpp:306 src/common/gameoptions.cpp:376 src/common/gameoptions.cpp:384
 msgid "Serveur des profils (ArcServer)"
 msgstr ""
 
