@@ -130,9 +130,6 @@ static const WlGameOption g_fordracingOptions[] = {
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
           "dans le fichier)."),
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
-    {"FFB_INVERT", WL_N("Force du moteur dans l'autre sens"),
-     WL_N("Le sens de la force du jeu inversé, pour un volant qu'elle pousse vers la butée au lieu du centre."), WL_OPTION_BOOL, NULL, 0,
-     0, "false", 0, NULL},
 };
 
 // konami.cpp's

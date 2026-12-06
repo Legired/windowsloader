@@ -575,8 +575,7 @@ cabinet's heavy wheel: a quick wheel driven at full scale swings by itself. `[Ga
 FFB_STRENGTH` (0 to 200 %, 70 by default) scales its force for it alone, and `FFB_DAMPER` (0 to 100 %,
 100 by default) has the wheel play a damper against its own speed (a DirectInput damper, its scale
 the wheel software's); both are on the settings menu's game options page. While Showdown or GRID
-writes no motor byte for 300 ms (a race loading), their last force is let go. Ford Racing Full Blown:
-`[Game.fordracing] FFB_INVERT` (false by default) turns its force the other way.
+writes no motor byte for 300 ms (a race loading), their last force is let go.
 A game that ignores Alt+F4 (the exit a cabinet's wheel software sends) still running 1.5 s later is
 ended, as by ExitGame.
 The force's direction is SDL's own, as linuxloader's: a positive constant force pushes the wheel to

@@ -1289,9 +1289,40 @@ static int exit_pressed(void)
     return 0;
 }
 
+// ExitGame's keys held while another program's window is in front (the game's not taking them):
+// told once a press, with the program in front, for a cabinet where Escape did not end the game
+static void exit_keys_elsewhere(void)
+{
+    static int was, told;
+    int down = 0;
+    for (int i = 0; i < g_exitGame.count && !down; i++)
+        for (int j = 0; j < g_exitGame.alt[i].count && !down; j++)
+        {
+            const Source *s = &g_exitGame.alt[i].parts[j];
+            down = s->kind == SRC_KEY && s->index > 0 && s->index < 256 && (GetAsyncKeyState(s->index) & 0x8000);
+        }
+    if (down && !was && !g_keyboardFocus && told < 20)
+    {
+        told++;
+        char name[MAX_PATH] = "?";
+        DWORD pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        DWORD size = MAX_PATH;
+        if (p)
+        {
+            QueryFullProcessImageNameA(p, 0, name, &size);
+            CloseHandle(p);
+        }
+        wl_log("controls: ExitGame's key pressed, but another program's window is in front (%s): not taken", name);
+    }
+    was = down;
+}
+
 static void exit_step(void)
 {
     static int was = 1;
+    exit_keys_elsewhere();
     int down = exit_pressed();
     if (down && !was && !wl_menu_is_open())
     {

@@ -203,7 +203,8 @@ dgVoodoo et jconfig (JVSEmuFR.dll) mis de côté dans `_teknoparrot_off` ; effac
   démo et course pilotées (`fr_bits.py`, `fr_race.py`).
 - vJoy ✅ : `--controllers`, course complète, retour de force vers le joueur 1 (`fr_race.py wheel`).
 - Retour de force ✅ : port parallèle 0x378 décodé (0x01–0x0F d'un côté, 0x10–0x1E de l'autre),
-  sens vérifié en course (volant à droite : force moyenne vers la gauche).
+  0x01–0x0F poussent le volant à droite, 0x10–0x1E à gauche (le sens d'abord retenu, l'inverse, envoyait le volant
+  d'une borne en butée, la voiture tournant du bon côté).
 - Affichage ✅ : jeu 4:3 ; 4:3 / 16:9 / STRETCH justes à l'écran (16:9 : bandes latérales,
   `display_check.py fr`) ; résolution interne par `gamesettings.ini` ; FPS et `[fordracing]` dans le titre.
 - Menu Tab ✅ (pages Contrôles et Retour de force vues en course).
