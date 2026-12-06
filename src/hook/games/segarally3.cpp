@@ -301,6 +301,40 @@ static int all_zero(const unsigned char *p, size_t n)
     return 1;
 }
 
+// A difficulty's times (0x74 bytes, dwords): the laps' count, then 7 a lap: its number, the seconds
+// at its start, then those added at its checkpoints 1 to 5 (0 past the track's last). A Revo track
+// has its own checkpoints, often more than its model's: one past the model's added nothing, the
+// time over before the lap's end (Safari's championship on Canyon4's). Those 0 after the lap's
+// last given are given the mean of its checkpoints; a lap with none given is left. The laps filled
+static int fill_checkpoints(unsigned char *node)
+{
+    int filled = 0;
+    for (int j = 0; j < 9; j++)
+        for (int d = 0; d < 3; d++)
+        {
+            unsigned *t = (unsigned *)(node + j * 0x160 + 4 + d * 0x74);
+            unsigned laps = t[0];
+            if (laps < 1 || laps > 4)
+                continue;
+            for (unsigned l = 0; l < laps; l++)
+            {
+                unsigned *cp = t + 1 + 7 * l + 2; // checkpoints 1 to 5
+                int given = 0;
+                unsigned sum = 0;
+                while (given < 5 && cp[given] && cp[given] < 200)
+                    sum += cp[given++];
+                if (!given || given == 5)
+                    continue;
+                unsigned mean = (sum + given / 2) / given;
+                for (int k = given; k < 5; k++)
+                    if (!cp[k])
+                        cp[k] = mean;
+                filled++;
+            }
+        }
+    return filled;
+}
+
 // The Revo tracks added to the database once, at the first listing (it is loaded at the start)
 static int revo_database(void)
 {
@@ -349,6 +383,9 @@ static int revo_database(void)
             if (i == 0 || g_revo[i - 1].env != e)
                 wl_log("segarally3: Revo: %s's time limits, group %d, none on Sega Rally 3's track %d: track %d's", g_envs[e].lang, j, model, other);
         }
+        int filled = fill_checkpoints(more + (count + i) * group);
+        if (filled && (i == 0 || g_revo[i - 1].env != e))
+            wl_log("segarally3: Revo: %s's time limits: %d laps' checkpoints past the model's given their mean", g_envs[e].lang, filled);
         unsigned *n = (unsigned *)VirtualAlloc(NULL, 0x40, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (!n)
             break;

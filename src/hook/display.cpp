@@ -1124,12 +1124,31 @@ static int take_proc(HWND wnd)
     return 1;
 }
 
+// Alt+F4 (a cabinet's exit, BackForceFeeder's "Exit" sends it): a game that ignores it (Ford Racing:
+// its window kept, the race on) ends 1.5 s later, as by ExitGame
+static DWORD WINAPI alt_f4_watch(LPVOID)
+{
+    Sleep(1500);
+    if (wl_menu_is_open())
+        return 0;
+    wl_log("display: Alt+F4: the game still runs 1.5 s later: it ends");
+    TerminateProcess(GetCurrentProcess(), 0);
+    return 0;
+}
+
 static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     LRESULT result;
     log_window_event(h, msg, wp, lp);
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(lp & (1 << 30)))
         wl_controls_key_pressed((int)wp);
+    if (msg == WM_SYSKEYDOWN && wp == VK_F4 && (lp & (1 << 29)) && !(lp & (1 << 30)) && !wl_menu_is_open())
+    {
+        static volatile LONG started;
+        HANDLE t;
+        if (!InterlockedExchange(&started, 1) && (t = CreateThread(NULL, 0, alt_f4_watch, NULL, 0, NULL)) != NULL)
+            CloseHandle(t);
+    }
     // A game that pauses when its window loses the activation (Sega Rally 3: its threads stopped, a
     // race's loading or the race itself frozen while another program's window is in front, until the
     // game's is clicked; Battle Gear 4 too): a cabinet's game runs on, the loss not passed on (KEEP_ACTIVE)

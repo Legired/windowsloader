@@ -93,6 +93,14 @@ static void inject_inputs(void)
         b |= 0x20;
     if (brake > 0xA0)
         b |= 0x40;
+    // The buttons as the game is given them, each change (the first 100): when a press reaches it
+    static int told;
+    if (b != previous && told < 100)
+    {
+        told++;
+        wl_log("gti club 3: buttons %04x (ShiftUp %d, ShiftDown %d, Action %d, Start %d)", b, !!(b & 0x0100), !!(b & 0x0080), !!(b & 0x0800),
+               !!(b & 0x0010));
+    }
     *GTI_BUTTONS = b;
     *GTI_PRESSED = b & ~previous;
     previous = b;
@@ -127,6 +135,17 @@ static void motor_out(void)
 static int(__cdecl *oCommunicate)(void);
 static int __cdecl hCommunicate(void)
 {
+    // A pause of the game's frames longer than 200 ms (the first 100): the board's exchange is once
+    // a frame, a stop of the picture shows here, with the buttons held then
+    static DWORD last;
+    static int gaps;
+    DWORD now = GetTickCount();
+    if (last && now - last > 200 && gaps < 100)
+    {
+        gaps++;
+        wl_log("gti club 3: no frame for %lu ms (buttons %04x)", now - last, *GTI_BUTTONS);
+    }
+    last = now;
     int r = oCommunicate();
     // After it: the game's own update of these values, which needs the board, would clear them.
     // The inputs enabled each time (+0x440660, the I/O's start again, turns them off)
@@ -305,6 +324,10 @@ int wl_game_konami(const wchar_t *exePath, const char **name, const char **title
     snprintf(to, sizeof to, "%sFUP", folder);
     wl_files_redirect("F:\\UP", to);
     wl_inputs_set_table(g_inputs, IN_COUNT);
+    // It also opens the PC's first DirectInput game controller, exclusively, as a pad: vJoy's
+    // button 9 (the cabinet's GearUp) toggled its pause there, the picture frozen. Its controls
+    // are the board's (above): the PC's controllers hidden from it
+    wl_dinput_hide_controllers();
     lamps_hook();
     wl_display_set_internal_supported(1);
     wl_game_use_options("gticlub3");

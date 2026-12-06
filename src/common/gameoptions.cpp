@@ -83,6 +83,14 @@ static const WlGameOption g_showdownOptions[] = {
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
           "dans le fichier)."),
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
+    {"FFB_DAMPER", WL_N("Amortisseur du volant (%)"),
+     WL_N("Un amortisseur joué par le volant lui-même, contre sa vitesse : le volant d'une borne, lourd, ne se balance pas sous le "
+          "ressort raide du jeu ; un volant rapide, si. 0 : aucun."),
+     WL_OPTION_INT, NULL, 0, 100, "100", 0, NULL},
+    {"FFB_STRENGTH", WL_N("Force du jeu (%)"),
+     WL_N("La force que le jeu envoie, réduite ou renforcée : son ressort de centrage est raide, un moteur fort pour son volant le "
+          "fait osciller."),
+     WL_OPTION_INT, NULL, 0, 200, "70", 0, NULL},
 };
 static const WlGameOption g_gridOptions[] = {
     {"CABINET", WL_N("Numéro de la borne (link)"),
@@ -122,6 +130,9 @@ static const WlGameOption g_fordracingOptions[] = {
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
           "dans le fichier)."),
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
+    {"FFB_INVERT", WL_N("Force du moteur dans l'autre sens"),
+     WL_N("Le sens de la force du jeu inversé, pour un volant qu'elle pousse vers la butée au lieu du centre."), WL_OPTION_BOOL, NULL, 0,
+     0, "false", 0, NULL},
 };
 
 // konami.cpp's

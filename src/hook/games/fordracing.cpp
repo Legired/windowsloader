@@ -115,6 +115,17 @@ static const WlVirtualHid g_board = {
 #define FFB_PORT 0x378
 #define FFB_SIGN 1.0
 
+// [Game.fordracing] FFB_INVERT: the force the other way (a cabinet's wheel pushed to its end stop)
+static volatile LONG g_invert;
+
+static void invert_apply(const char *value)
+{
+    int on = value && (!_stricmp(value, "true") || !strcmp(value, "1"));
+    if (on != (int)g_invert)
+        wl_log("fordracing: the motor's force %s", on ? "inverted" : "as measured (0x01-0x0F to the left)");
+    InterlockedExchange(&g_invert, on);
+}
+
 static void port_write(unsigned short port, unsigned short value)
 {
     if (port != FFB_PORT)
@@ -124,7 +135,7 @@ static void port_write(unsigned short port, unsigned short value)
         n = 0x10 - b;
     else if (b >= 0x10 && b <= 0x1E)
         n = b - 0x1F;
-    wl_ffb_set(FFB_SIGN * n / 15.0);
+    wl_ffb_set((g_invert ? -FFB_SIGN : FFB_SIGN) * n / 15.0);
 }
 
 // The render resolution of windowsloader.ini ([Display] WIDTH / HEIGHT) given to the game when
@@ -233,6 +244,7 @@ static void read_calibration(const wchar_t *gameDir)
 static void ford_settings(void)
 {
     wl_link_settings(GetModuleHandleW(NULL));
+    invert_apply(wl_game_option_bool("FFB_INVERT") ? "true" : "false");
 }
 
 int wl_game_fordracing(const wchar_t *exePath, const char **title)
@@ -280,6 +292,7 @@ int wl_game_fordracing(const wchar_t *exePath, const char **title)
     if (!shell)
     {
         wl_game_use_options("fordracing");
+        wl_game_option_hooks("FFB_INVERT", invert_apply, NULL);
         wl_game_on_settings(ford_settings);
     }
     return 1;

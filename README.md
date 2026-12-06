@@ -570,6 +570,15 @@ and held within the maximum force `81`, as a real board (cold: `81 40`, `83 40`,
 strength). The log gives the effects as they change (`ffb: effects`). The scales of the damper,
 of the spring's point and of the pages are readings, not measures. The other DirectInput dampers are not played; the Sega board's raw frames sent to BackForceFeeder by the
 network outputs stay as the game sent them. The log says the gains read (`ffb: gains`).
+DiRT Showdown's force is a stiff centring spring and a term of the wheel's speed, made for a
+cabinet's heavy wheel: a quick wheel driven at full scale swings by itself. `[Game.showdown]
+FFB_STRENGTH` (0 to 200 %, 70 by default) scales its force for it alone, and `FFB_DAMPER` (0 to 100 %,
+100 by default) has the wheel play a damper against its own speed (a DirectInput damper, its scale
+the wheel software's); both are on the settings menu's game options page. While Showdown or GRID
+writes no motor byte for 300 ms (a race loading), their last force is let go. Ford Racing Full Blown:
+`[Game.fordracing] FFB_INVERT` (false by default) turns its force the other way.
+A game that ignores Alt+F4 (the exit a cabinet's wheel software sends) still running 1.5 s later is
+ended, as by ExitGame.
 The force's direction is SDL's own, as linuxloader's: a positive constant force pushes the wheel to
 the left (SDL gives the direction a force comes from). Up to the 20261028-3 release, windowsloader
 sent it the other way round: a `controls.ini` saved with `FFB_Invert = 1` to make up for it must go

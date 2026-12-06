@@ -377,9 +377,14 @@ Europe). Module `src/hook/games/codemasters.cpp` (avec GRID). Copie locale (6 45
     GetRawInputDeviceInfo, pour les appels du jeu seulement : `vdinput.cpp`) ;
   - en jeu gratuit, Start n'ouvre une partie que si la coquille annonce un crédit : la coquille émulée en
     annonce un pour Showdown (`freeplayCredits`), Daytona garde 0.
-- Retour de force ⚠️ : par Out32 sur le port 0x378 (port parallèle ; GRID : 0x1020), même codage : volant à
-  gauche −0,33 en moyenne, à droite +0,47 (un ressort de centrage), 512 changements par course. vJoy ✅ :
-  `--controllers`, course, 421 changements envoyés au joueur 1. Sens à confirmer au volant.
+- Retour de force ✅ : par Out32 sur le port 0x378 (port parallèle ; GRID : 0x1020). Le jeu (+0xd2e000, ~90 Hz)
+  calcule un ressort de centrage raide (2,25 à 2,75 par demi-course), un terme de la vitesse du volant (un
+  intégrateur à fuite, ~0,1 s de retard à cette cadence) et une secousse à 10 Hz après certains chocs, fois sa
+  force réglée (0,75) ; l'octet (+0xd2dd80) : bit 4 clair 15 − trunc(14|f|), bit 4 posé 15 − trunc(15|f|)
+  (0x10 le plus fort). Sur un volant vif mené à pleine échelle, la boucle oscille d'elle-même (simulée avec
+  `scripts/agent/showdown_ffb.py`) : `[Game.showdown] FFB_STRENGTH` (70 % par défaut) et `FFB_DAMPER`
+  (amortisseur joué par le volant, 100 % par défaut) la calment, réglages jugés justes au volant. La force
+  est relâchée quand le jeu n'écrit plus d'octet pendant 300 ms (chargement d'une course).
 - Menu Tab ✅ : les cinq pages, jeu en pause tant qu'il est ouvert (images comptées), reprise à la fermeture.
 - Affichage ✅ : 1280×720, vu à l'écran à 60 images/s (« FREEPLAY / PRESS START » sur la démo). La fenêtre
   enfant Direct3D 11 restait blanche sur ce PC (23 images/s) : l'image est maintenant lue dans le back buffer
