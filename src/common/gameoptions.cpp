@@ -177,7 +177,7 @@ static const WlGameOption g_ssasrOptions[] = {
 };
 static const WlGameOption g_srcOptions[] = {
     {"DRIVE_DIP", WL_N("Puissance de la carte (interrupteurs)"),
-     WL_N("Les interrupteurs de la carte moteur : chaque cran ajoute 4 à la puissance des effets."), WL_OPTION_INT, NULL, 0, 7, "0", 0,
+     WL_N("Les interrupteurs de la carte moteur : chaque cran ajoute 4 à la puissance des effets."), WL_OPTION_INT, NULL, 0, 7, "4", 0,
      NULL},
     {"PANEL_SPRING", WL_N("Ressort du panneau (%)"),
      WL_N("Le ressort mécanique du volant de la borne, qui le ramène au centre sans le moteur."), WL_OPTION_INT, NULL, 0, 100, "20", 0,

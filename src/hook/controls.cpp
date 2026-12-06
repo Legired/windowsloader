@@ -657,11 +657,29 @@ static void assign_devices(void)
     ReleaseSRWLockExclusive(&g_devicesLock);
 }
 
+// The controllers connected at the last opening: SDL_Init announces them again
+// (SDL_EVENT_JOYSTICK_ADDED), which must not open them all a second time (closing and opening a
+// device again at once: vJoy's driver has been seen never to answer, the controls thread stuck)
+#define MAX_KNOWN 64
+static SDL_JoystickID g_known[MAX_KNOWN];
+static int g_knownCount;
+
+static int known_device(SDL_JoystickID id)
+{
+    for (int i = 0; i < g_knownCount; i++)
+        if (g_known[i] == id)
+            return 1;
+    return 0;
+}
+
 static void open_devices(void)
 {
     close_devices();
     int count = 0;
     SDL_JoystickID *ids = SDL_GetJoysticks(&count);
+    g_knownCount = 0;
+    for (int i = 0; ids && i < count && g_knownCount < MAX_KNOWN; i++)
+        g_known[g_knownCount++] = ids[i];
     if (!ids)
         return;
     int taken[64] = {0};
@@ -1308,6 +1326,10 @@ static void system_xinput(void)
     }
 }
 
+static volatile LONG g_aliveTick;                         // GetTickCount at the controls loop's last turn
+static const char *volatile g_stage = "starting SDL"; // what the controls thread does, for the watch
+static void controls_alive(void);
+
 static DWORD WINAPI controls_thread(LPVOID)
 {
     g_controlsThread = GetCurrentThreadId();
@@ -1322,6 +1344,7 @@ static DWORD WINAPI controls_thread(LPVOID)
     }
     else
         wl_io4_start(); // a real IO4 board, one more controller once found
+    g_stage = "opening the controllers";
     assign_devices();
 
     for (;;)
@@ -1329,12 +1352,20 @@ static DWORD WINAPI controls_thread(LPVOID)
         int changed = 0;
         SDL_Event e;
         while (SDL_PollEvent(&e))
-            if (e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_JOYSTICK_REMOVED)
+            if ((e.type == SDL_EVENT_JOYSTICK_ADDED && !known_device(e.jdevice.which)) ||
+                (e.type == SDL_EVENT_JOYSTICK_REMOVED && known_device(e.jdevice.which)))
                 changed = 1;
         if (changed)
+        {
+            g_stage = "opening the controllers";
             assign_devices();
+        }
         else if (InterlockedExchange(&g_ffbReopen, 0)) // FFB_Device changed in the settings menu
+        {
+            g_stage = "opening the force feedback device";
             open_haptic();
+        }
+        g_stage = "reading the controls";
         g_keyboardFocus = focus_is_ours();
         if (InterlockedExchange(&g_reload, 0))
             load_bindings();
@@ -1349,13 +1380,80 @@ static DWORD WINAPI controls_thread(LPVOID)
             // held is checked again under the agent's lock: a hold made meanwhile wins
             wl_input_set_unheld(in, wl_input_raw_of(in, input_value(in, &g_binds[i])));
         }
+        g_stage = "sending the force feedback";
         if (InterlockedExchange(&g_ffbStopAsked, 0))
         {
             ffb_stop_now();
             SetEvent(g_ffbStopDone);
         }
         update_haptic();
+        controls_alive();
         Sleep(2);
+    }
+}
+
+// The controls thread's watch: a device's driver that never answers (vJoy's, seen once at its
+// opening) holds the controls thread, no key read any more, ExitGame neither. Told in the log,
+// and ExitGame's keys read here meanwhile (the keyboard's alone: SDL belongs to the stuck thread)
+#define STUCK_MS 3000
+
+static void controls_alive(void)
+{
+    InterlockedExchange(&g_aliveTick, (LONG)GetTickCount());
+}
+
+static int exit_keys_pressed(void)
+{
+    if (!focus_is_ours())
+        return 0;
+    for (int i = 0; i < g_exitGame.count; i++)
+    {
+        int all = g_exitGame.alt[i].count > 0;
+        for (int j = 0; j < g_exitGame.alt[i].count && all; j++)
+        {
+            const Source *s = &g_exitGame.alt[i].parts[j];
+            if (s->kind != SRC_KEY || s->index <= 0 || s->index >= 256)
+                all = 0;
+            else
+                all = InterlockedExchange(&g_keyPresses[s->index], 0) || (GetAsyncKeyState(s->index) & 0x8000);
+        }
+        if (all)
+            return 1;
+    }
+    return 0;
+}
+
+static DWORD WINAPI controls_watch(LPVOID)
+{
+    int stuck = 0, was = 1;
+    DWORD stuckSince = 0;
+    for (;;)
+    {
+        Sleep(100);
+        DWORD now = GetTickCount(), since = now - (DWORD)g_aliveTick;
+        if (since < STUCK_MS)
+        {
+            if (stuck)
+                wl_log("controls: the controls thread runs again, after %lu s", (now - stuckSince) / 1000);
+            stuck = 0;
+            was = 1;
+            continue;
+        }
+        if (!stuck)
+        {
+            stuck = 1;
+            stuckSince = now - since;
+            wl_log("controls: the controls thread has not run for %lu s (%s): a device's driver not answering? No "
+                   "control is read meanwhile; ExitGame's keys still are",
+                   since / 1000, g_stage);
+        }
+        int down = exit_keys_pressed();
+        if (down && !was && !wl_menu_is_open())
+        {
+            wl_log("controls: ExitGame: the game ends (the controls thread stuck)");
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+        was = down;
     }
 }
 
@@ -1382,9 +1480,14 @@ void wl_controls_start(const wchar_t *iniPath)
     if (!wl_inputs_count())
         return;
     g_ffbStopDone = CreateEventW(NULL, TRUE, FALSE, NULL);
+    controls_alive();
     HANDLE t = CreateThread(NULL, 0, controls_thread, NULL, 0, NULL);
     if (t)
+    {
         CloseHandle(t);
+        if ((t = CreateThread(NULL, 0, controls_watch, NULL, 0, NULL)) != NULL)
+            CloseHandle(t);
+    }
 }
 
 // ------------------------------------------------------------------------------

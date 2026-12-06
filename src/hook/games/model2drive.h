@@ -13,38 +13,58 @@
 
 #pragma once
 
-// Daytona USA's Model 2 drive board (its program EPR-16488A, as sm2-emu reads it: written again
-// for windowsloader from sm2-emu's description, github.com/dmanlfc/sm2-emu, Daniel Martin (dmanlfc)
-// and the sm2-emu contributors, GPL v3), played from the game's commands and the wheel's position,
-// with the cabinet's panel spring. The games made again from Model 2 programs that still send its
-// commands: Daytona Championship USA (daytona.cpp), Sega Racing Classic (ringedge.cpp).
+#include <stdint.h>
+
+// Daytona USA's Model 2 drive board: its program, EPR-16488A, simulated interrupt by interrupt as
+// Supermodel simulates it (Src/Model2/ClutchProgramSim.cpp, CDaytonaProgram, njz3's Supermodel
+// fork; Supermodel: The Supermodel Team, GPL v3 or later; itself from sm2-emu's DaytonaBoard), fed
+// with the game's commands and the wheel's position, its motor byte averaged over each call as
+// Supermodel averages it over a frame (Model2DriveBoard.cpp), with the cabinet's panel spring. The
+// games made again from Model 2 programs that still send its commands: Daytona Championship USA
+// (daytona.cpp), Sega Racing Classic (ringedge.cpp).
 //   0x        the forces on (0x0A, or a low nibble of 5 or more) or off
 //   1x        nothing; 20-27 hold: a brake against the wheel's movement; 28-2F nothing
 //   30-37     centring: dead within 2 steps of the board's 128 a side, full at 0x15
 //   38-3F     the same, dead within 7, full at 0x18
 //   40-47     uncentring: away from the centre; 50-57 to the left; 60-67 to the right
 //   7x        a boost of 2 to 9; 8x to Fx the board's own requests (no force)
-// The board's power follows its target by 1 a millisecond, at most 63, as a constant force (or a
-// brake when it has no side); the panel's spring is added.
+// The board's power follows its target by 1 an interrupt (976.5625 a second), at most 63. At its
+// start it calibrates (its DIP switch 4 off, as Supermodel sets it): it drives the wheel one way
+// then the other with a power rising by one a second until the wheel moves, its breakaway the mean
+// of the two less one, added to every force.
+
+struct WlM2Program
+{
+    int64_t time, busyUntil; // Z80 cycles
+    struct
+    {
+        int64_t at;
+        uint8_t port, value;
+    } write[4];
+    uint8_t writes, shown46, shown23;
+    uint16_t loops, ticks, wait;
+    uint8_t pending, dip, step, power, breakawayDown, calibFailed, ready, testMode, oscillating, breakaway, wheel, centre, offCentre,
+        powerRamp, way, side, enabled, basePower, dipPower, boost, reply, cmdRx, effect, swings, centredFor, port46, port23;
+};
 
 struct WlM2Board
 {
-    int on, effect, boost;
-    int side, power, target;  // the output: a side, a power 0..255 (63 at most out)
-    double tick;              // milliseconds, the board's interrupts
-    double leftCentre;        // when the wheel last left the centre
-    double sinceCentre, away; // how long it has been at the centre, away from it
-    int atCentre, swings, swinging;
-    double lastDeflection;
+    WlM2Program p;
+    double cycles;         // Z80 cycles run, against the next interrupt's
+    double next;           // the next interrupt's
+    int dip;               // the switches the program was started with (DRIVE_DIP)
+    int started, told;     // the program started; its calibration told
+    double lastDeflection; // for the brake
+    double lastTorque, lastBrake; // the last means, for a call with no interrupt
 };
 
-// A board on from the start (a game whose command is read once a frame would miss a 0x0A
-// followed by an effect in the same frame)
+// A board started at the next call, with that call's switches
 void wl_m2_board_init(WlM2Board *b);
 
 // One step, ms milliseconds after the last: the command, the wheel (deflection -32767..32767, > 0
 // to the right), the race mirrored (the wheel the game reads turned over), the board's switches
-// (DRIVE_DIP 0..7: each adds 4 to every power) and the panel's spring (PANEL_SPRING, percent of Sega
-// Rally's strongest torque). The forces to play, -1..1, > 0 pushing left (wl_ffb_set_parts')
+// (DRIVE_DIP 0..7: each adds 4 to every power; Supermodel's ForceFeedbackStrength is DRIVE_DIP + 1)
+// and the panel's spring (PANEL_SPRING, percent of Sega Rally's strongest torque). The forces to
+// play, -1..1, > 0 pushing left (wl_ffb_set_parts')
 void wl_m2_board_play(WlM2Board *b, unsigned char command, double deflection, int mirrored, double ms, int dip, int panel, double *torque,
                       double *spring, double *brake);

@@ -129,7 +129,7 @@ effacées (Corbeille). Noms courts `daytona3` et `daytona3nse`
   vérifié dans les menus et en course. Sur la borne, le volant oscillait de −90° à +90° vers 1 Hz : le
   centrage du jeu, fait de forces constantes, monte à 0,86 en 14 % de la course (config.ini de la
   borne). Désormais (`[Game.daytona3] FFB = BOARD`, défaut) la carte moteur de Daytona USA est jouée
-  comme sm2-emu la joue, d'après la commande Model 2 lue dans le jeu et la position du volant, avec le
+  comme Supermodel la simule (`model2drive.cpp`, étalonnage du démarrage compris), d'après la commande Model 2 lue dans le jeu et la position du volant, avec le
   ressort du panneau (options `DRIVE_DIP`, `PANEL_SPRING`) ; `PORT` pour l'ancien octet. Adresses
   vérifiées dans les deux exécutables des bornes ; pas encore essayé à la borne. Sorties réseau :
   `RawDrive` (la commande) et les lampes Model 2.
@@ -545,17 +545,15 @@ TeknoParrot (le jeu l'aurait chargé à la place de celui de Windows), le plugin
     windowsloader, choisi par `Gear1` à `Gear4` ou passé par `GearUp` / `GearDown` ;
   - volant (00H à gauche), accélérateur, frein ; partie : pièces, choix du circuit et de la boîte (automatique
     ou manuelle 4) à l'accélérateur (« STEP TO CHOOSE »), course.
-- Retour de force 🔄 : une commande d'un octet que le jeu garde dans ses données (VA 0x834C19, l'adresse
-  que lit FFBArcadePlugin) et n'envoie nulle part ici (ni JVS, ni port série, ni E/S). C'est la carte de Sega
-  Rally Championship (Model 2, EPR-17891), pas celle de Daytona USA : les commandes vues sur les bornes (C4-C7,
-  D8-DF, 8E, 9D en course ; AD, BD, EF, F5 à l'attract) sont ses couples de 5 bits, pas les 0x-7x de Daytona ; la
-  lecture précédente (9x, Ax, Bx, Cx, Dx sur 3 bits) jouait D8-DF à 0. Jouée comme sm2-emu joue celle de Sega
-  Rally (sa description, réécrite) : 80-9F couple à droite, C0-DF à gauche, puissance (5 bits bas) + 1 sur 32,
-  32 le maximum du volant ; 40-5F frein contre le mouvement ; 10-17 couple haché ; 00 rien ; les autres sans
-  effet. Le ressort du panneau (celui de Daytona, `PANEL_SPRING`, 20 % par défaut) ; `DRIVE_DIP` (les
-  interrupteurs 1 à 3, 0 à 7 ajoutés à chaque puissance) ; un couple vers l'extérieur reçoit aussi la puissance
-  de calibrage de la carte contre le ressort. Un fil à 4 ms ; la commande aussi aux sorties réseau (RawDrive).
-  Essayé sur un PC : la carte démarre, les options lues ; pas encore ressenti sur un volant ni sur les bornes.
+- Retour de force ✅ : une commande d'un octet que le jeu garde dans ses données (VA 0x834C19, l'adresse
+  que lit FFBArcadePlugin) et n'envoie nulle part ici (ni JVS, ni port série, ni E/S) : celle de la carte moteur
+  Model 2 de Daytona USA (EPR-16488A), partagée avec Daytona Championship USA (`model2drive.cpp`). Son programme
+  est simulé interruption par interruption comme Supermodel le simule (CDaytonaProgram, GPL v3), étalonnage du
+  démarrage compris (le volant poussé d'un côté puis de l'autre jusqu'à ce qu'il bouge, son seuil ajouté à
+  chaque force), le moteur moyenné à chaque pas comme Supermodel par image ; le ressort du panneau
+  (`PANEL_SPRING`, 20 % par défaut) ; `DRIVE_DIP` (les interrupteurs 1 à 3, 4 par défaut : +16 sur 63, le
+  ForceFeedbackStrength 5 de Supermodel). Un fil à 4 ms ; la commande aussi aux sorties réseau (RawDrive), les
+  lampes Model 2 en RawLamps. Ressenti au volant : jugé juste.
 - Menu Tab ✅ : la vraie touche Tab, la fenêtre au premier plan : ouvert, puis refermé.
 - Menu de service ✅ : `d1a.exe -t` : GAME TEST MODE, comptabilité, test d'entrées, navigation par Service et
   Test. Au démarrage du menu, un premier appui sur Service peut se perdre.

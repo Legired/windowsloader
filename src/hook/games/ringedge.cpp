@@ -695,7 +695,9 @@ static unsigned short src_shifter(void)
 #define SRC_OUTPUTS 0x834C18
 
 static volatile LONG g_srcSteering = 128;            // the wheel as the JVS board gives it, 0..255
-static volatile LONG g_srcDip, g_srcPanel = 20;      // [Game.src] DRIVE_DIP (0..7), PANEL_SPRING (percent)
+// [Game.src] DRIVE_DIP (0..7, 4 by default: Supermodel's ForceFeedbackStrength 5, +16 to every power),
+// PANEL_SPRING (percent)
+static volatile LONG g_srcDip = 4, g_srcPanel = 20;
 static volatile LONG g_srcKnown;                     // the known build: its outputs read
 
 // The lamps, as its OUTPUT TEST lights them one by one: player 1's byte 0 bit 2 Start, 3 VR1, 4 VR3, 5
