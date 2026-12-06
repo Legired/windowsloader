@@ -1457,11 +1457,20 @@ static int exit_keys_pressed(void)
 static DWORD WINAPI controls_watch(LPVOID)
 {
     int stuck = 0, was = 1;
-    DWORD stuckSince = 0;
+    DWORD stuckSince = 0, lastWatch = GetTickCount();
     for (;;)
     {
         Sleep(100);
         DWORD now = GetTickCount(), since = now - (DWORD)g_aliveTick;
+        // This watch woke late itself: the whole process stood still (a game loading, its threads
+        // held), the controls thread with it, not alone: not told, its time counted from now
+        if (now - lastWatch > 1000 && !stuck)
+        {
+            lastWatch = now;
+            InterlockedExchange(&g_aliveTick, (LONG)now);
+            continue;
+        }
+        lastWatch = now;
         if (since < STUCK_MS)
         {
             if (stuck)
