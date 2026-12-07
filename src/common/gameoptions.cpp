@@ -66,6 +66,14 @@ static const char g_vscreenHelp[] =
     WL_N("La taille d'écran que le jeu croit avoir, pour un écran plus petit qu'il ne l'accepte (un CRT en 512x384 ou 1024x384 : « The current "
          "resolution is too low »). AUTO : sa taille minimale, seulement quand l'écran est plus petit ; une taille (1280x720) : toujours "
          "elle ; OFF : l'écran réel. Son image est mise ensuite sur l'écran réel selon les réglages d'affichage.");
+// rtprofiles.cpp's: the Raw Thrills profiles opened by an Aime card
+static const char g_aimeCodeHelp[] =
+    WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : quand le jeu laisse le joueur se "
+         "connecter, il ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil.");
+static const char g_arcserverHelp[] =
+    WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
+         "profils restent sur ce PC. Pris au prochain lancement.");
+
 #define VSCREEN_OPTION {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "AUTO", 1, NULL}
 
 // alls.cpp's
@@ -510,6 +518,9 @@ static const WlGameOption g_dirtydrivinOptions[] = {
           "Sinon la liste des adresses des bornes (192.168.1.4, 192.168.1.5), la même sur chacune."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     LINK_OPTION(8),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
 };
 
 // globalvr.cpp's: NASCAR's race started alone, its track and car (when its command line has none)
@@ -583,15 +594,25 @@ static const WlGameOption g_link8Options[] = {LINK_OPTION(8)};
 // player), kept on ArcServer
 static const WlGameOption g_batmanOptions[] = {
     LINK_OPTION(8),
-    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
-     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : au choix de la mission, le jeu "
-          "ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil."),
-     WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
-    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"),
-     WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
-          "profils restent sur ce PC. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+};
+
+// rawthrills.cpp's The Fast and the Furious, Drift, SuperCars: the link, the Aime card
+static const WlGameOption g_rtcardOptions[] = {
+    LINK_OPTION(8),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+};
+
+// taito.cpp's Wacky Races: the link of 4, its password kept by an Aime card on ArcServer
+static const WlGameOption g_wackyOptions[] = {
+    LINK_OPTION(4),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
 };
 
 #define TABLE(id) {#id, g_##id##Options, (int)(sizeof g_##id##Options / sizeof g_##id##Options[0])}
@@ -632,6 +653,8 @@ static const struct
     TABLE(link2),
     TABLE(link8),
     TABLE(batman),
+    TABLE(rtcard),
+    TABLE(wacky),
 };
 
 const WlGameOption *wl_game_options_table(const char *id, int *count)
@@ -671,15 +694,16 @@ const char *wl_game_options_table_of(const char *name, const char *version)
         // taito.cpp: the links of 2 and 4 cabinets
         {"chasehq2", NULL, "link2"},
         {"d1gp", NULL, "link2"},
-        {"wacky", NULL, "link4"},
+        {"wacky", NULL, "wacky"}, // the link of 4, the Aime card
         {"vlimitr", NULL, "link4"},
-        // rawthrills.cpp: the links of 8 cabinets (Dirty Drivin' has its own table)
-        {"fnf", NULL, "link8"},
-        {"fnfdrift", NULL, "link8"},
+        // rawthrills.cpp: the links of 8 cabinets (Dirty Drivin' has its own table), the Aime card of
+        // the games with a PIN
+        {"fnf", NULL, "rtcard"},
+        {"fnfdrift", NULL, "rtcard"},
         {"fnfsb", NULL, "link8"},
         {"fnfsb2", NULL, "link8"},
-        {"fnfsc", NULL, "link8"},
-        {"nicktoons", NULL, "link8"},
+        {"fnfsc", NULL, "rtcard"},
+        {"nicktoons", NULL, "link8"}, // no PIN (its keypad's text never shown)
         {"h2overdrive", NULL, "link8"},
         {"cars", NULL, "link8"},
         {"snocross", NULL, "link8"},

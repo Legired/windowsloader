@@ -36,6 +36,7 @@
 #include "link.h"
 #include "log.h"
 #include "nfcreader.h"
+#include "rtprofiles.h"
 #include "settings.h"
 #include "vdev.h"
 #include "vdinput.h"
@@ -61,6 +62,7 @@ enum
     IN_GEAR1,  // Battle Gear 4 Pro's H shifter, 1 to 6
     IN_LEVER = IN_GEAR1 + 6, // Wacky Races' slot lever
     IN_ENTRY_KEY,            // Battle Gear 4 Tuned's NESYS entry key put in its reader
+    IN_CARD,                 // Wacky Races' Aime card (its password kept, rtprofiles.cpp)
     IN_COUNT
 };
 
@@ -89,6 +91,7 @@ static WlInput g_inputs[IN_COUNT] = {
     {"Gear6", "Gear6", WL_INPUT_SWITCH, 0, 1, 0},
     {"Lever", "Action", WL_INPUT_SWITCH, 0, 1, 0},
     {"EntryKey", "EntryKey", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static int g_entryKey; // the NESYS entry key in its reader ([Game.bg4] ENTRY_KEY at the start, EntryKey after)
@@ -102,6 +105,7 @@ static int g_bg4; // the edition, 0 for Chase H.Q. 2 and D1GP
 static int g_d1gp;
 static int g_vlimitr;
 static int g_wacky;
+static void wacky_card_keys(int *lever, int *start);
 static void bg4_tick(void);
 static int g_pro;            // Battle Gear 4 Pro's cabinet ([Game] CABINET = PRO)
 static unsigned char g_lever; // its second board's inputs: the H shifter's columns
@@ -213,11 +217,13 @@ static void jvs_state(WlJvsState *s)
         // Wacky Races (its I/O check): START bit 2, VIEW 3 (the test menu's SELECT), the slot
         // LEVER 12, SERVICE 14 (above); as Chase H.Q. 2, the wheel on channel 2, the accelerator
         // and the brake on 3 and 4 (above)
-        if (wl_input_get(&g_inputs[IN_START]))
+        int lever = 0, start = 0;
+        wacky_card_keys(&lever, &start); // the Aime card opening the password's entry
+        if (wl_input_get(&g_inputs[IN_START]) || start)
             s->player[0] |= 1u << 2;
         if (wl_input_get(&g_inputs[IN_VIEW]))
             s->player[0] |= 1u << 3;
-        if (wl_input_get(&g_inputs[IN_LEVER]))
+        if (wl_input_get(&g_inputs[IN_LEVER]) || lever)
             s->player[0] |= 1u << 12;
         s->analog[2] = (unsigned short)(wl_input_get(&g_inputs[IN_STEERING]) << 8);
         return;
@@ -1160,12 +1166,191 @@ static char *__cdecl wacky_text(const char *name)
     return found;
 }
 
+// Wacky Races' password, for one player: 12 hex digits ("%02X%02X-%02X%02X-%02X%02X", +0x80990) the
+// game shows when a game ends (made by +0x7db50 from the player's record at 0x81ba8d0: its points,
+// the cars and stages won, its name of 5 letters at +4, written in the password when there is one)
+// and asks at the start of the next ("PASSWORD INPUT FOR SINGLE PLAYER GAME", +0x79dd0: the 12
+// digits on a grid of keys, the wheel and START, then the name; +0x7dab0 decodes them). Here the
+// Aime card keeps it (rtprofiles.cpp: the card's file RuntimeData\Profiles\<PIN>.txt, PASSWORD= and
+// NAME=, on ArcServer as "wacky"):
+// - on the car's choice, the card opens the entry as the player would (the lever held puts the
+//   cursor on ENTER PASSWORD, +0x7af9e; START there opens it): the card put up to WACKY_CARD_WAIT
+//   before, or during the choice
+// - when the game asks the password, the card's password and name are put in the entry and decoded
+//   as the game does (its "OK" shown): nothing to type. A card with no password yet: the game's new
+//   player (the entry left to the player, who may also type one)
+// - the password the game gives at the end of each game of that player (continues included) saved
+//   for the card, until the game's record is cleared for the next player (+0x7da80)
+#define WACKY_ENTRY_STATE ((volatile int *)0x81B9C2C) // 0 the password, 1 the name, 2 OK, 3 wrong, 4 bad name, 5 skipped, 6 done
+#define WACKY_ENTRY_TIME ((volatile int *)0x81B9C10)  // the entry's time left, in frames (0: no entry)
+#define WACKY_ENTRY_SHOWN ((volatile int *)0x81B9C30) // frames the current message is shown
+#define WACKY_PASSWORD ((char *)0x81B9C4C)            // the 12 digits typed, '_' none
+#define WACKY_PASSWORD_AT ((volatile int *)0x81B9C5C)
+#define WACKY_NAME_TYPED ((char *)0x81B9C42) // the 5 letters typed, '_' none
+#define WACKY_NAME_AT ((volatile int *)0x81B9C48)
+#define WACKY_NAME ((char *)0x81B9C3C)               // the name decoded with (its text)
+#define WACKY_RECORD_NAME ((const char *)0x81BA8D4) // the record's name
+#define WACKY_GAME_STATE ((volatile int *)0x81BA848)  // 0xb the player's choices (+0x7ab50)
+#define WACKY_CHOICE_STATE ((volatile int *)0x81B9B98) // 2 the car's choice, 3 the password's entry
+#define WACKY_CAR ((volatile int *)0x81B9BA8)          // the car chosen, -1 ENTER PASSWORD
+#define WACKY_LEVER_HELD ((volatile int *)0x81B9C1C)   // the lever holding the cursor on ENTER PASSWORD
+#define WACKY_RECORD_LOADED ((volatile int *)0x81BA908)
+static const DWORD WACKY_CARD_WAIT = 60000;
+static int(__cdecl *oWackyEntry)(void);
+static char *(__cdecl *oWackyPassword)(void);
+static void(__cdecl *oWackyClear)(void);
+static int(__cdecl *const wackyDecode)(const char *password, const char *name) = (int(__cdecl *)(const char *, const char *))0x47DAB0;
+static char g_wackyPin[16];      // the card of the player now, its password saved; empty none
+static unsigned long g_wackyUsed; // the card put (its time) last used
+static DWORD g_wackyEntryAt, g_wackyFrameAt;
+
+static int wacky_card_held(void)
+{
+    return wl_input_get(&g_inputs[IN_CARD]) != 0;
+}
+
+// The keys the card presses (with the board's reports): on the car's choice, while the entry is
+// open to the player (its time left, no record yet), a card not used yet holds the lever, then
+// presses START once the cursor is on ENTER PASSWORD (never on a car); a card with no password yet
+// is a new player's, the choice left to the player
+static int wacky_card_password(const char *pin, char *password, char *name);
+static void wacky_card_keys(int *lever, int *start)
+{
+    static DWORD pressAt, onPassword;
+    static unsigned long checked;
+    static int has;
+    if (!oWackyEntry)
+        return;
+    DWORD now = GetTickCount();
+    char pin[16];
+    unsigned long since = 0;
+    int open = *WACKY_GAME_STATE == 0xb && *WACKY_CHOICE_STATE == 2 && *WACKY_ENTRY_TIME > 0 && !*WACKY_RECORD_LOADED;
+    if (!open || !wl_rtprofiles_card(pin, sizeof pin, &since) || since == g_wackyUsed || now - since > WACKY_CARD_WAIT)
+    {
+        pressAt = onPassword = 0;
+        return;
+    }
+    if (since != checked)
+    {
+        char password[13], name[6];
+        checked = since;
+        has = wacky_card_password(pin, password, name);
+    }
+    if (!has)
+    {
+        // a new player: the game the card's, its password saved at the end
+        g_wackyUsed = since;
+        strcpy_s(g_wackyPin, sizeof g_wackyPin, pin);
+        wl_log("game: Wacky Races: card %s, no password yet: a new player (its password saved at the end)", pin);
+        return;
+    }
+    if (!pressAt)
+        pressAt = now;
+    DWORD t = now - pressAt;
+    if (t >= 2500)
+    {
+        pressAt = onPassword = 0; // not opened: again
+        return;
+    }
+    *lever = t < 1500;
+    if (*lever && *WACKY_CAR == -1 && *WACKY_LEVER_HELD)
+    {
+        if (!onPassword)
+            onPassword = now;
+        *start = now - onPassword >= 150 && now - onPassword < 300;
+    }
+}
+
+// The card's password (12 digits) and name (5 letters at most) from its file: 0 none
+static int wacky_card_password(const char *pin, char *password, char *name)
+{
+    unsigned long size = 0;
+    unsigned char *data = wl_rtprofiles_load(pin, &size);
+    if (!data)
+        return 0;
+    data[size] = 0; // room for it (rtprofiles.cpp's read_file)
+    const char *p = strstr((const char *)data, "PASSWORD="), *q = strstr((const char *)data, "NAME=");
+    int digits = 0, letters = 0;
+    for (p = p ? p + 9 : ""; *p && *p != '\r' && *p != '\n' && digits < 12; p++)
+        if ((*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'F'))
+            password[digits++] = *p;
+    password[digits] = 0;
+    for (q = q ? q + 5 : ""; *q && *q != '\r' && *q != '\n' && letters < 5; q++)
+        name[letters++] = *q;
+    name[letters] = 0;
+    free(data);
+    return digits == 12;
+}
+
+static int __cdecl wacky_entry(void)
+{
+    DWORD now = GetTickCount();
+    if (now - g_wackyFrameAt > 1000)
+        g_wackyEntryAt = now; // a new entry
+    g_wackyFrameAt = now;
+    char pin[16];
+    unsigned long since = 0;
+    if (*WACKY_ENTRY_STATE == 0 && *WACKY_ENTRY_TIME > 0 && wl_rtprofiles_card(pin, sizeof pin, &since) && since != g_wackyUsed &&
+        (now - since <= WACKY_CARD_WAIT || (long)(since - g_wackyEntryAt) >= 0))
+    {
+        g_wackyUsed = since;
+        strcpy_s(g_wackyPin, sizeof g_wackyPin, pin);
+        char password[13], name[6];
+        if (!wacky_card_password(pin, password, name))
+            wl_log("game: Wacky Races: card %s, no password yet: a new player (its password saved at the end)", pin);
+        else
+        {
+            memcpy(WACKY_PASSWORD, password, 12);
+            memset(WACKY_NAME_TYPED, '_', 5);
+            memcpy(WACKY_NAME_TYPED, name, strlen(name));
+            strcpy_s(WACKY_NAME, 6, name);
+            *WACKY_PASSWORD_AT = 11;
+            *WACKY_NAME_AT = 4;
+            if (wackyDecode(WACKY_PASSWORD, WACKY_NAME))
+            {
+                *WACKY_ENTRY_SHOWN = 0;
+                *WACKY_ENTRY_STATE = 2; // "OK", as the entry's end does
+                wl_log("game: Wacky Races: card %s, its password %.12s (%s) entered", pin, password, name[0] ? name : "no name");
+            }
+            else
+                wl_log("game: Wacky Races: card %s, its password %.12s (%s) refused by the game: left to the player", pin, password, name);
+        }
+    }
+    return oWackyEntry();
+}
+
+static char *__cdecl wacky_password(void)
+{
+    char *text = oWackyPassword();
+    if (g_wackyPin[0] && text)
+    {
+        char name[6] = "", file[64];
+        for (int i = 0; i < 5 && WACKY_RECORD_NAME[i] > ' ' && WACKY_RECORD_NAME[i] < 0x7f; i++)
+            name[i] = WACKY_RECORD_NAME[i], name[i + 1] = 0;
+        int n = snprintf(file, sizeof file, "PASSWORD=%.14s\r\nNAME=%s\r\n", text, name);
+        int ok = wl_rtprofiles_save(g_wackyPin, file, (unsigned long)n);
+        wl_log("game: Wacky Races: the password %.14s (%s) %s for card %s", text, name[0] ? name : "no name", ok ? "saved" : "NOT saved", g_wackyPin);
+    }
+    return text;
+}
+
+static void __cdecl wacky_clear(void)
+{
+    oWackyClear();
+    g_wackyPin[0] = 0; // the next player's
+}
+
 // Linked (Wacky Races, Valve Limit R: cabinets 1 to 4, their NETWORK-ID; D1GP, Chase H.Q. 2: 1 and 2)
 
 static void wacky_settings(void)
 {
     if (wl_link_settings(GetModuleHandleW(NULL)))
         wl_log("game: Wacky Races linked: NETWORK-ID %d (%s)", wl_link_cabinet(), wl_link_cabinet() == 1 ? "it hosts the race" : "it joins cabinet 1");
+    if (oWackyEntry && oWackyPassword && oWackyClear)
+    {
+        wl_rtprofiles_files(L".txt", NULL, NULL);
+        wl_rtprofiles_start("wacky", NULL, wacky_card_held);
+    }
 }
 
 // Chase H.Q. 2's link: DirectPlay (Windows' dpnet.dll), 2 cabinets, UDP 13400 (chq2.ini's LINKPORTR
@@ -1389,7 +1574,7 @@ static void taito_hide(int index)
 static void taito_inputs(int bg4, int d1gp, int vlimitr, int wacky)
 {
     int view = 0, hazard = 0, overtake = 0, side = 0, shift = 0;
-    int nitro = 0, shiftNitro = 0, clutch = 0, gears = 0, lever = 0, entry = 0;
+    int nitro = 0, shiftNitro = 0, clutch = 0, gears = 0, lever = 0, entry = 0, card = 0;
     if (bg4)
     {
         view = hazard = overtake = side = shift = clutch = gears = 1;
@@ -1400,7 +1585,7 @@ static void taito_inputs(int bg4, int d1gp, int vlimitr, int wacky)
     else if (vlimitr)
         view = side = shift = nitro = 1;
     else if (wacky)
-        view = lever = 1;
+        view = lever = card = 1;
     else
         shift = nitro = shiftNitro = 1;
     if (!view)
@@ -1429,6 +1614,8 @@ static void taito_inputs(int bg4, int d1gp, int vlimitr, int wacky)
         taito_hide(IN_LEVER);
     if (!entry)
         taito_hide(IN_ENTRY_KEY);
+    if (!card)
+        taito_hide(IN_CARD);
 }
 
 int wl_game_taito(const wchar_t *exePath, const char **name, const char **title)
@@ -1539,7 +1726,22 @@ int wl_game_taito(const wchar_t *exePath, const char **name, const char **title)
             wl_hook_code(lookup, (void *)wacky_setting, (void **)&oWackySetting, "wr.ini's settings (Launcher.exe+0x3390): LINKID 0 by default");
         if (!memcmp(text, textWas, sizeof textWas))
             wl_hook_code(text, (void *)wacky_text, (void **)&oWackyText, "wr.ini's text settings (Launcher.exe+0x3320): HOSTADDR from LINK");
-        wl_game_use_options("link4");
+        // The password kept by the Aime card
+        static const unsigned char entryWas[8] = {0x83, 0xEC, 0x28, 0x8B, 0x0D, 0x2C, 0x9C, 0x1B};
+        static const unsigned char passwordWas[8] = {0x83, 0xEC, 0x08, 0x8D, 0x04, 0x24, 0x68, 0xD0};
+        static const unsigned char clearWas[7] = {0x33, 0xC0, 0xA3, 0xD0, 0xA8, 0x1B, 0x08};
+        static const unsigned char decodeWas[8] = {0x8B, 0x44, 0x24, 0x04, 0x56, 0x57, 0x68, 0xF0};
+        void *entry = (void *)0x479DD0, *password = (void *)0x47DB50, *clear = (void *)0x47DA80;
+        if (!memcmp(entry, entryWas, sizeof entryWas) && !memcmp(password, passwordWas, sizeof passwordWas) && !memcmp(clear, clearWas, sizeof clearWas) &&
+            !memcmp((void *)wackyDecode, decodeWas, sizeof decodeWas))
+        {
+            wl_hook_code(entry, (void *)wacky_entry, (void **)&oWackyEntry, "its password's entry (Launcher.exe+0x79dd0): the Aime card's");
+            wl_hook_code(password, (void *)wacky_password, (void **)&oWackyPassword, "its password at the end (+0x7db50): saved for the Aime card");
+            wl_hook_code(clear, (void *)wacky_clear, (void **)&oWackyClear, "the player's record cleared (+0x7da80): the next player's card");
+        }
+        else
+            wl_log("game: Wacky Races: its password's code not the one known: no Aime card");
+        wl_game_use_options("wacky");
         wl_game_on_settings(wacky_settings);
         g_wacky = 1;
         return 1;
