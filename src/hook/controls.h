@@ -47,6 +47,9 @@ void wl_controls_ffb_stop(void);
 // whose keys are otherwise polled: a program's SendKeys sends the press and its release together,
 // between two polls
 void wl_controls_key_pressed(int vk);
+// [Input] KEYBOARD_BACKGROUND: the keyboard read even while another program's window is in front
+int wl_controls_keyboard_background(void);
+void wl_controls_set_keyboard_background(int on); // applied and saved
 
 // For the settings menu's page (linuxloader's: the devices, each binding the actions to its own inputs)
 int wl_controls_running(void);

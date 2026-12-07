@@ -130,6 +130,14 @@ static const WlGameOption g_fordracingOptions[] = {
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
           "dans le fichier)."),
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
+    {"FFB_STRENGTH", WL_N("Force du jeu (%)"),
+     WL_N("La force que le jeu envoie, réduite ou renforcée : son ressort de centrage est raide, un moteur fort pour son volant le "
+          "fait osciller."),
+     WL_OPTION_INT, NULL, 0, 200, "100", 0, NULL},
+    {"FFB_DAMPER", WL_N("Amortisseur du volant (%)"),
+     WL_N("Un amortisseur joué par le volant lui-même, contre sa vitesse : le volant d'une borne, lourd, ne se balance pas sous le "
+          "ressort raide du jeu ; un volant rapide, si. 0 : aucun."),
+     WL_OPTION_INT, NULL, 0, 100, "50", 0, NULL},
 };
 
 // konami.cpp's
@@ -231,6 +239,9 @@ static const WlGameOption g_segarally3Options[] = {
      WL_N("Le bouton de changement de vue passe aussi par les caméras du jeu absentes de la version arcade : poursuite éloignée, cockpit (côté passager, "
           "comme le jeu la place), place du pilote, roue. Leur nom s'affiche à chaque changement."),
      WL_OPTION_BOOL, NULL, 0, 0, "false", 0, NULL},
+    {"FFB_DAMPER", WL_N("Amortisseur du volant (%)"),
+     WL_N("Un amortisseur joué par le volant lui-même, contre sa vitesse : un volant plus lourd à tourner. 0 : aucun."), WL_OPTION_INT,
+     NULL, 0, 100, "25", 0, NULL},
 };
 
 // stormracer.cpp's
@@ -343,6 +354,23 @@ static const WlGameOption g_bg4Options[] = {
 };
 static const WlGameOption g_link4Options[] = {LINK_OPTION(4)};
 static const WlGameOption g_link2Options[] = {LINK_OPTION(2)};
+// taito.cpp's: Chase H.Q. 2, its link and its motor's force
+static const WlGameOption g_chasehq2Options[] = {
+    LINK_OPTION(2),
+    {"FFB_STRENGTH", WL_N("Force du jeu (%)"), WL_N("La force que le jeu envoie au moteur du volant, réduite ou renforcée."),
+     WL_OPTION_INT, NULL, 0, 200, "50", 0, NULL},
+    {"FFB_AVERAGE", WL_N("Moyenne de la force (ms)"),
+     WL_N("La force du jeu moyennée sur cette durée : ses coups à pleine force une image sur deux deviennent leur force moyenne. 0 : "
+          "telle quelle."),
+     WL_OPTION_INT, NULL, 0, 200, "0", 0, NULL},
+    {"FFB_DAMPER", WL_N("Amortisseur du volant (%)"),
+     WL_N("Un amortisseur joué par le volant lui-même, contre sa vitesse : un volant plus lourd à tourner. 0 : aucun."), WL_OPTION_INT,
+     NULL, 0, 100, "100", 0, NULL},
+    {"SOUND_VOLUME", WL_N("Volume du jeu (%)"),
+     WL_N("Le volume du jeu dans le mélangeur de Windows ; le jeu y met lui-même celui de son menu de test, très bas sur une borne. 0 : "
+          "celui du jeu."),
+     WL_OPTION_INT, NULL, 0, 100, "100", 0, NULL},
+};
 static const WlGameOption g_link8Options[] = {LINK_OPTION(8)};
 
 #define TABLE(id) {#id, g_##id##Options, (int)(sizeof g_##id##Options / sizeof g_##id##Options[0])}
@@ -376,6 +404,7 @@ static const struct
     TABLE(stormrider),
     TABLE(bg4),
     TABLE(link4),
+    TABLE(chasehq2),
     TABLE(link2),
     TABLE(link8),
 };
@@ -411,7 +440,7 @@ const char *wl_game_options_table_of(const char *name, const char *version)
         {"wmmt5dxp", NULL, "wmmt5"},
         {"wmmt6", NULL, "wmmt5"},
         // taito.cpp: the links of 2 and 4 cabinets
-        {"chasehq2", NULL, "link2"},
+        {"chasehq2", NULL, "chasehq2"},
         {"d1gp", NULL, "link2"},
         {"wacky", NULL, "link4"},
         {"vlimitr", NULL, "link4"},

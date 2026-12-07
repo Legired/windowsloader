@@ -576,6 +576,15 @@ FFB_STRENGTH` (0 to 200 %, 70 by default) scales its force for it alone, and `FF
 100 by default) has the wheel play a damper against its own speed (a DirectInput damper, its scale
 the wheel software's); both are on the settings menu's game options page. While Showdown or GRID
 writes no motor byte for 300 ms (a race loading), their last force is let go.
+Sega Rally 3 has the same wheel damper, `[Game.segarally3] FFB_DAMPER` (25 % by default), its force left as it is.
+Ford Racing Full Blown's force swings a quick wheel too: `[Game.fordracing] FFB_STRENGTH` (100 % by default) and
+`FFB_DAMPER` (50 %); with the accelerator full down its force is at its maximum, its direction changing (the game's wheelspin).
+Chase H.Q. 2's motor torque is scaled by `[Game.chasehq2] FFB_STRENGTH` (0 to 200 %, 50 by default), its wheel
+damped by `FFB_DAMPER` (100 %), and `FFB_AVERAGE` (ms, 0 by default) averages its full torques given one frame in two.
+Its 3D sounds are placed around the listener the game last set (head-relative): where DirectSound 3D is too slow to
+commit each frame, the listener stayed at the origin and the sounds, given in the world's coordinates, far away.
+Its own volume it sets by winmm (waveOutSetVolume, a mixer control), which Windows makes its volume in the mixer:
+`SOUND_VOLUME` (percent, 100 by default; 0: the game's) leaves those calls out and sets that volume itself.
 A game that ignores Alt+F4 (the exit a cabinet's wheel software sends) still running 1.5 s later is
 ended, as by ExitGame.
 The force's direction is SDL's own, as linuxloader's: a positive constant force pushes the wheel to
@@ -591,7 +600,7 @@ by the controls thread); a crash or a game killed from outside leaves them to th
 `KEY_Escape, GC0_BUTTON_START + GC0_BUTTON_BACK` (also `JOY0_BUTTON_11 + JOY0_BUTTON_10` up to the
 20261118-1 release), added to an existing
 `controls.ini` that lacks it; `ExitGame =` (empty) turns it off. The keyboard counts only while the
-game's window has the focus, nothing while the settings menu is open; the launcher then closes the
+game's window has the focus, or before it has ever had it (a front end started from afar keeps its own in front), or always with `[Input] KEYBOARD_BACKGROUND = true` (the keyboard read whatever window is in front, as the joysticks always are; false by default), nothing while the settings menu is open; the launcher then closes the
 programs it started with the game.
 
 The common actions' default keys are MAME's: `Test` F2 (T before), `P1_Coin` 5, `P2_Coin` 6,

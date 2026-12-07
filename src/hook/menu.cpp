@@ -1180,6 +1180,12 @@ static void page_controls(void)
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", wl_tr("controls.ini garde les numéros de SDL, qui commencent à 0 : « Bouton 1 » y est JOY0_BUTTON_0."));
+    bool background = wl_controls_keyboard_background() != 0;
+    if (ImGui::Checkbox(wl_tr("Lire le clavier en arrière-plan"), &background))
+        wl_controls_set_keyboard_background(background);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", wl_tr("Les touches (Échap d'ExitGame comprise) lues même quand la fenêtre d'un autre programme est devant, "
+                                      "comme les manettes le sont toujours."));
     LONG map = InterlockedExchange(&g_mapRequest, -2); // the agent's "menu map N"
     if (map >= 0 && map < count)
     {

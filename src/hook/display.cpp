@@ -222,6 +222,9 @@ static const char *g_defaults =
     "# or from 0, as SDL and controls.ini do (false). controls.ini keeps SDL's numbers either way: \"Bouton 1\"\r\n"
     "# is JOY0_BUTTON_0 there. Default: true\r\n"
     "BUTTONS_FROM_ONE = true\r\n"
+    "# true: the keyboard's keys (ExitGame's Escape too) are read even while another program's window is in\r\n"
+    "# front (a cabinet's front end); the joysticks always are. false: only while the game's is. Default: false\r\n"
+    "KEYBOARD_BACKGROUND = false\r\n"
     "\r\n"
     "[Emulation]\r\n"
     "# true: the game's JVS I/O board is emulated (the controls). false: the game's JVS port goes to a real\r\n"
@@ -936,6 +939,13 @@ static void take_focus(HWND wnd)
             how = "input attached";
         }
     }
+    // Last, the way Alt+Tab switches (a program started from afar, a scheduled task: the front end
+    // in front kept refusing the two above)
+    if (!focus_is_ours())
+    {
+        SwitchToThisWindow(wnd, TRUE);
+        how = "switched to";
+    }
     if (focus_is_ours() && told < 3)
     {
         told++;
@@ -963,7 +973,8 @@ static void focus_step(void)
     {
         g_focusUntil = 0;
         if (!focus_is_ours())
-            wl_log("display: the game's window is not in front (another program kept it): its keys are read once it is clicked");
+            wl_log("display: the game's window is not in front (another program kept it): its keys are read once it is clicked, ExitGame's "
+                   "until then");
         return;
     }
     if (now < g_focusNext || focus_is_ours())
@@ -1124,16 +1135,25 @@ static int take_proc(HWND wnd)
     return 1;
 }
 
-// Alt+F4 (a cabinet's exit, BackForceFeeder's "Exit" sends it): a game that ignores it (Ford Racing:
-// its window kept, the race on) ends 1.5 s later, as by ExitGame
-static DWORD WINAPI alt_f4_watch(LPVOID)
+// Alt+F4 (a cabinet's exit, BackForceFeeder's "Exit" sends it) or a WM_CLOSE sent to the game's
+// window, the one it draws in (a front end's exit): a game that ignores it (Ford Racing: its window kept, the race on;
+// Crazy Speed: its window closed, the game and its sound on) ends 1.5 s later, as by ExitGame
+static DWORD WINAPI close_watch(LPVOID what)
 {
     Sleep(1500);
     if (wl_menu_is_open())
         return 0;
-    wl_log("display: Alt+F4: the game still runs 1.5 s later: it ends");
+    wl_log("display: %s: the game still runs 1.5 s later: it ends", (const char *)what);
     TerminateProcess(GetCurrentProcess(), 0);
     return 0;
+}
+
+static void close_watch_start(const char *what)
+{
+    static volatile LONG started;
+    HANDLE t;
+    if (!InterlockedExchange(&started, 1) && (t = CreateThread(NULL, 0, close_watch, (LPVOID)what, 0, NULL)) != NULL)
+        CloseHandle(t);
 }
 
 static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -1143,12 +1163,9 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(lp & (1 << 30)))
         wl_controls_key_pressed((int)wp);
     if (msg == WM_SYSKEYDOWN && wp == VK_F4 && (lp & (1 << 29)) && !(lp & (1 << 30)) && !wl_menu_is_open())
-    {
-        static volatile LONG started;
-        HANDLE t;
-        if (!InterlockedExchange(&started, 1) && (t = CreateThread(NULL, 0, alt_f4_watch, NULL, 0, NULL)) != NULL)
-            CloseHandle(t);
-    }
+        close_watch_start("Alt+F4");
+    else if ((msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE)) && h == g_wnd && !wl_menu_is_open())
+        close_watch_start(msg == WM_CLOSE ? "WM_CLOSE" : "SC_CLOSE");
     // A game that pauses when its window loses the activation (Sega Rally 3: its threads stopped, a
     // race's loading or the race itself frozen while another program's window is in front, until the
     // game's is clicked; Battle Gear 4 too): a cabinet's game runs on, the loss not passed on (KEEP_ACTIVE)

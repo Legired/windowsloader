@@ -256,6 +256,8 @@ static int parse_source(const char *text, Source *s)
     return 0;
 }
 
+static int g_ownRead; // read_binding took a key of the game's own section
+
 static void read_binding(const char *section, const char *action, Binding *b)
 {
     memset(b, 0, sizeof *b);
@@ -277,7 +279,10 @@ static void read_binding(const char *section, const char *action, Binding *b)
         GetPrivateProfileStringW(ws, wk, L"", wv, 1024, g_ini);
     }
     else
+    {
+        g_ownRead = 1;
         wl_log("controls: [%s] %s: the game's own", own, action);
+    }
     wl_u8(wv, v, sizeof v);
 
     char *ctx = NULL;
@@ -313,6 +318,27 @@ struct Device
 
 static Device g_players[MAX_PLAYERS];
 static int g_keyboardFocus;
+// [Input] KEYBOARD_BACKGROUND (false by default): the keyboard's keys (ExitGame's too) read whatever
+// window is in front, as the joysticks always are (a cabinet: a front end's window kept in front)
+static volatile LONG g_keyboardBackground = -1;
+
+int wl_controls_keyboard_background(void)
+{
+    if (g_keyboardBackground < 0)
+    {
+        InterlockedExchange(&g_keyboardBackground, wl_settings_get_bool("Input", "KEYBOARD_BACKGROUND", 0) ? 1 : 0);
+        wl_log("controls: [Input] KEYBOARD_BACKGROUND = %s", g_keyboardBackground ? "true (the keyboard read whatever window is in front)"
+                                                                                  : "false (the keyboard read while the game's window is in front)");
+    }
+    return (int)g_keyboardBackground;
+}
+
+void wl_controls_set_keyboard_background(int on)
+{
+    InterlockedExchange(&g_keyboardBackground, on ? 1 : 0);
+    wl_settings_write(wl_settings_file(), "Input", "KEYBOARD_BACKGROUND", on ? "true" : "false");
+    wl_log("menu: [Input] KEYBOARD_BACKGROUND = %s", on ? "true" : "false");
+}
 // Held to change g_players (the controls thread, exclusive) and by the settings menu to read them
 static SRWLOCK g_devicesLock = SRWLOCK_INIT;
 
@@ -1176,6 +1202,7 @@ static void load_bindings(void)
     char s[96];
     read_binding("Common", "ExitGame", &g_exitGame);
     wl_log("controls: ExitGame = [Common] ExitGame (%d bindings)", g_exitGame.count);
+    wl_controls_keyboard_background(); // read and told once
     int ramp = GetPrivateProfileIntW(L"Config", L"Axis_Key_Ramp", 500, g_ini), back = GetPrivateProfileIntW(L"Config", L"Axis_Key_Return", 250, g_ini);
     InterlockedExchange(&g_keyRampMs, ramp < 0 ? 0 : ramp > 10000 ? 10000 : ramp);
     InterlockedExchange(&g_keyReturnMs, back < 0 ? 0 : back > 10000 ? 10000 : back);
@@ -1188,6 +1215,7 @@ static void load_bindings(void)
         if (!in->action)
             continue;
         const char *section = section_of(in);
+        g_ownRead = 0;
         read_binding(section, in->action, &b->main);
         if (in->type == WL_INPUT_AXIS)
         {
@@ -1207,7 +1235,11 @@ static void load_bindings(void)
         wchar_t key[96];
         swprintf(key, 96, L"%hs_DeadZone", bare);
         b->deadzone = GetPrivateProfileIntW(L"Config", key, in->type == WL_INPUT_SWITCH ? 0 : 500, g_ini) / 32767.0;
-        wl_log("controls: %s = [%s] %s (%d bindings)", in->name, section, in->action, b->main.count + b->low.count + b->high.count);
+        if (g_ownRead)
+            wl_log("controls: %s = [%s.%s] %s (%d bindings, the game's own section)", in->name, section, wl_game_name(), in->action,
+                   b->main.count + b->low.count + b->high.count);
+        else
+            wl_log("controls: %s = [%s] %s (%d bindings)", in->name, section, in->action, b->main.count + b->low.count + b->high.count);
     }
 }
 
@@ -1265,6 +1297,23 @@ void wl_controls_key_pressed(int vk)
         InterlockedExchange(&g_keyPresses[vk], 1);
 }
 
+// ExitGame's keys count while the game's window is in front, or before it has ever been: a front
+// end started from afar (a scheduled task, another session's program) keeps its own window in front
+// and Windows refuses the game's, whose Escape would otherwise end nothing. Once the game's window
+// has had the focus, another program's in front keeps them (not in agent mode: no window of its own)
+static int g_hadFocus;
+
+static int exit_keys_count(void)
+{
+    static int agent = -1;
+    if (agent < 0)
+    {
+        wchar_t v[8];
+        agent = GetEnvironmentVariableW(L"WINDOWSLOADER_AGENT", v, 8) && v[0] == L'1';
+    }
+    return g_keyboardFocus || (!g_hadFocus && !agent);
+}
+
 // A key counts when it is held, or was pressed in the game's window since the last poll
 // (wl_controls_key_pressed)
 static int exit_pressed(void)
@@ -1281,7 +1330,7 @@ static int exit_pressed(void)
                 continue;
             }
             int counted = s->index > 0 && s->index < 256 && InterlockedExchange(&g_keyPresses[s->index], 0); // taken in any case
-            all = g_keyboardFocus && (counted || (GetAsyncKeyState(s->index) & 0x8000));
+            all = exit_keys_count() && (counted || (GetAsyncKeyState(s->index) & 0x8000));
         }
         if (all)
             return 1;
@@ -1301,7 +1350,7 @@ static void exit_keys_elsewhere(void)
             const Source *s = &g_exitGame.alt[i].parts[j];
             down = s->kind == SRC_KEY && s->index > 0 && s->index < 256 && (GetAsyncKeyState(s->index) & 0x8000);
         }
-    if (down && !was && !g_keyboardFocus && told < 20)
+    if (down && !was && !exit_keys_count() && told < 20)
     {
         told++;
         char name[MAX_PATH] = "?";
@@ -1326,7 +1375,8 @@ static void exit_step(void)
     int down = exit_pressed();
     if (down && !was && !wl_menu_is_open())
     {
-        wl_log("controls: ExitGame: the game ends");
+        wl_log(g_keyboardFocus ? "controls: ExitGame: the game ends"
+                               : "controls: ExitGame: the game ends (its window never had the focus: another program's in front)");
         TerminateProcess(GetCurrentProcess(), 0);
     }
     was = down;
@@ -1398,6 +1448,10 @@ static DWORD WINAPI controls_thread(LPVOID)
         }
         g_stage = "reading the controls";
         g_keyboardFocus = focus_is_ours();
+        if (g_keyboardFocus)
+            g_hadFocus = 1;
+        else if (wl_controls_keyboard_background())
+            g_keyboardFocus = 1;
         if (InterlockedExchange(&g_reload, 0))
             load_bindings();
         capture_step();

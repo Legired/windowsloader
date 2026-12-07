@@ -33,6 +33,7 @@
 #include <windows.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -1751,9 +1752,25 @@ static void hidden_apply(const char *)
 
 static wchar_t g_gameDir[MAX_PATH];
 
+// [Game.segarally3] FFB_DAMPER: a damper the wheel plays by itself, against its own speed (a wheel
+// light to turn made heavier); the game's force left as it is
+static void damper_apply(const char *value)
+{
+    int percent = value ? atoi(value) : 0;
+    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    static int was = -1;
+    if (percent != was)
+        wl_log("segarally3: the wheel's damper %d%%", percent);
+    was = percent;
+    wl_ffb_set_conditions(0, 0, 0, percent / 100.0);
+}
+
 static void sr3_settings(void)
 {
     wl_link_settings(GetModuleHandleW(NULL));
+    char v[16];
+    wl_game_option("FFB_DAMPER", v, sizeof v);
+    damper_apply(v);
     coin_setup();
     revo_setup(g_gameDir);
     cams_setup();
@@ -1812,6 +1829,7 @@ int wl_game_segarally3(const wchar_t *exePath)
     wl_game_use_options("segarally3");
     wl_game_option_hooks("CHASE_CAM", chase_apply, NULL);
     wl_game_option_hooks("HIDDEN_CAMERAS", hidden_apply, NULL);
+    wl_game_option_hooks("FFB_DAMPER", damper_apply, NULL);
     wl_game_on_settings(sr3_settings);
     return 1;
 }

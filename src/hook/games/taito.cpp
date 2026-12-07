@@ -20,10 +20,13 @@
 #include <windows.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <wchar.h>
 #include <mmsystem.h>
 #include <mmreg.h>
 #include <dsound.h>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
 
 #include "display.h"
 #include "ffb.h"
@@ -254,6 +257,85 @@ static void jvs_analog_output(const unsigned short *values, int channels)
     memcpy(last, values, channels * sizeof values[0]);
 }
 
+// [Game.chasehq2] FFB_STRENGTH: the motor's torque scaled (100: 15 is the wheel's full force).
+// FFB_AVERAGE: the torque averaged over that many milliseconds. Beside a soft centring torque (1 to
+// 5 as the wheel turns), the game gives full torques one frame in two (15, 0, 15, 0 at its 30 frames
+// a second: bumps, crashes): their mean can be given instead (0 by default: a simulated cabinet's
+// wheel swung more, the mean coming later).
+// FFB_DAMPER: a damper the wheel plays against its own speed
+static volatile LONG g_chq2Strength = 100, g_chq2Average = 0;
+
+static void chq2_strength_apply(const char *value)
+{
+    int percent = value && *value ? atoi(value) : 100;
+    percent = percent < 0 ? 0 : percent > 200 ? 200 : percent;
+    if (percent != (int)g_chq2Strength)
+        wl_log("chase h.q. 2: the game's force at %d%%", percent);
+    InterlockedExchange(&g_chq2Strength, percent);
+}
+
+static void chq2_average_apply(const char *value)
+{
+    int ms = value ? atoi(value) : 0;
+    ms = ms < 0 ? 0 : ms > 200 ? 200 : ms;
+    if (ms != (int)g_chq2Average)
+        wl_log("chase h.q. 2: the motor's torque averaged over %d ms", ms);
+    InterlockedExchange(&g_chq2Average, ms);
+}
+
+static void chq2_damper_apply(const char *value)
+{
+    int percent = value ? atoi(value) : 0;
+    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    static int last = -1;
+    if (percent != last)
+        wl_log("chase h.q. 2: the wheel's damper %d%%", percent);
+    last = percent;
+    wl_ffb_set_conditions(0, 0, 0, percent / 100.0);
+}
+
+// The torque held since each change, its mean over the last FFB_AVERAGE ms
+static double chq2_mean_torque(int torque)
+{
+    static struct
+    {
+        ULONGLONG at;
+        int torque;
+    } held[64];
+    static int count;
+    ULONGLONG now = GetTickCount64();
+    int window = (int)g_chq2Average;
+    if (window <= 0)
+    {
+        count = 0;
+        return torque;
+    }
+    if (!count || held[count - 1].torque != torque)
+    {
+        if (count == (int)(sizeof held / sizeof held[0]))
+            memmove(held, held + 1, --count * sizeof held[0]);
+        held[count].at = now;
+        held[count].torque = torque;
+        count++;
+    }
+    ULONGLONG from = now - window;
+    double sum = 0;
+    for (int i = count - 1; i >= 0; i--)
+    {
+        ULONGLONG start = held[i].at > from ? held[i].at : from, end = i == count - 1 ? now : held[i + 1].at;
+        if (end > start)
+            sum += (double)(end - start) * held[i].torque;
+        if (held[i].at <= from)
+        {
+            memmove(held, held + i, (count - i) * sizeof held[0]); // older ones no longer needed
+            count -= i;
+            break;
+        }
+    }
+    ULONGLONG span = now - (held[0].at > from ? held[0].at : from);
+    return span ? sum / (double)span : torque;
+}
+
 // Chase H.Q. 2's steering motor is in its general outputs: a torque of 0..15 in four bits (byte 0
 // 0x10, byte 1 0x40, byte 0 0x08, byte 1 0x20, lowest first) and its direction (byte 0 0x20), seen
 // in its I/O test's motor test (both nitro buttons held: 0 to 15 and back, then the other way)
@@ -271,7 +353,7 @@ static void jvs_output(const unsigned char *data, int length)
         if (torque != lastTorque && torqueLogged++ < 300)
             wl_log("steering motor: %d (steering %d)", torque, wl_input_get(&g_inputs[IN_STEERING]));
         lastTorque = torque;
-        wl_ffb_set(torque / 15.0);
+        wl_ffb_set(chq2_mean_torque(torque) / 15.0 * g_chq2Strength / 100.0);
     }
     if (length > 8)
         length = 8;
@@ -481,14 +563,22 @@ static WlHook g_bg4Hooks[] = {
 };
 
 // ------------------------------------------------------------------------------
-// Chase H.Q. 2's 3D sound: each frame it moves the DirectSound 3D listener, then commits the
-// deferred settings. Where DirectSound 3D goes through the audio service for each buffer (this
-// laptop's Windows 11: about 0.3 s to create a 3D buffer, a second for a commit with the game's
-// forty), the game draws a frame a second. Once a commit has taken more than 100 ms, the next ones
-// are skipped: the sounds keep the places they had then (no 3D movement), the game its speed.
+// Chase H.Q. 2's 3D sound: each frame it moves the DirectSound 3D listener (deferred), then
+// commits the deferred settings; its sounds' places it gives at once, in the world's coordinates
+// (a race: some hundreds of units from the origin, their distances 5 to 50). Where DirectSound 3D
+// goes through the audio service for each buffer (this laptop's Windows 11: about 0.3 s to create a
+// 3D buffer, a second for a commit with the game's forty; 170 to 250 ms on a cabinet), the game
+// draws a frame a second: once a commit has taken more than 100 ms, the next ones are skipped. The
+// listener then stayed at the origin and every sound past its largest distance, far quieter (the
+// effects barely heard, the voices lost). So the sounds are made head-relative: each place the
+// game gives (position, velocity) is turned into the listener's frame with the listener the game
+// last set (its position, velocity, orientation), whatever DirectSound has committed.
 // ------------------------------------------------------------------------------
 
 static int g_slowCommits;
+
+static SRWLOCK g_listenerLock = SRWLOCK_INIT;
+static D3DVECTOR g_lPos, g_lVel, g_lFront = {0, 0, 1}, g_lTop = {0, 1, 0};
 
 static HRESULT(STDMETHODCALLTYPE *oCommitDeferredSettings)(IDirectSound3DListener *);
 static HRESULT STDMETHODCALLTYPE hCommitDeferredSettings(IDirectSound3DListener *listener)
@@ -501,8 +591,144 @@ static HRESULT STDMETHODCALLTYPE hCommitDeferredSettings(IDirectSound3DListener 
     if (ms > 100)
     {
         g_slowCommits = 1;
-        wl_log("sound: a 3D update took %llu ms (DirectSound 3D slow on this PC): the next ones skipped, sounds left where they are", ms);
+        wl_log("sound: a 3D update took %llu ms (DirectSound 3D slow on this PC): the next ones skipped (the sounds placed around the "
+               "listener by windowsloader)",
+               ms);
     }
+    return hr;
+}
+
+static HRESULT(STDMETHODCALLTYPE *oListenerSetPosition)(IDirectSound3DListener *, D3DVALUE, D3DVALUE, D3DVALUE, DWORD);
+static HRESULT STDMETHODCALLTYPE hListenerSetPosition(IDirectSound3DListener *l, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD apply)
+{
+    AcquireSRWLockExclusive(&g_listenerLock);
+    g_lPos.x = x, g_lPos.y = y, g_lPos.z = z;
+    ReleaseSRWLockExclusive(&g_listenerLock);
+    return oListenerSetPosition(l, x, y, z, apply);
+}
+
+static HRESULT(STDMETHODCALLTYPE *oListenerSetVelocity)(IDirectSound3DListener *, D3DVALUE, D3DVALUE, D3DVALUE, DWORD);
+static HRESULT STDMETHODCALLTYPE hListenerSetVelocity(IDirectSound3DListener *l, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD apply)
+{
+    AcquireSRWLockExclusive(&g_listenerLock);
+    g_lVel.x = x, g_lVel.y = y, g_lVel.z = z;
+    ReleaseSRWLockExclusive(&g_listenerLock);
+    return oListenerSetVelocity(l, x, y, z, apply);
+}
+
+static HRESULT(STDMETHODCALLTYPE *oListenerSetOrientation)(IDirectSound3DListener *, D3DVALUE, D3DVALUE, D3DVALUE, D3DVALUE, D3DVALUE, D3DVALUE,
+                                                           DWORD);
+static HRESULT STDMETHODCALLTYPE hListenerSetOrientation(IDirectSound3DListener *l, D3DVALUE fx, D3DVALUE fy, D3DVALUE fz, D3DVALUE tx, D3DVALUE ty,
+                                                         D3DVALUE tz, DWORD apply)
+{
+    AcquireSRWLockExclusive(&g_listenerLock);
+    g_lFront.x = fx, g_lFront.y = fy, g_lFront.z = fz;
+    g_lTop.x = tx, g_lTop.y = ty, g_lTop.z = tz;
+    ReleaseSRWLockExclusive(&g_listenerLock);
+    return oListenerSetOrientation(l, fx, fy, fz, tx, ty, tz, apply);
+}
+
+static HRESULT(STDMETHODCALLTYPE *oListenerSetAll)(IDirectSound3DListener *, LPCDS3DLISTENER, DWORD);
+static HRESULT STDMETHODCALLTYPE hListenerSetAll(IDirectSound3DListener *l, LPCDS3DLISTENER p, DWORD apply)
+{
+    if (p)
+    {
+        AcquireSRWLockExclusive(&g_listenerLock);
+        g_lPos = p->vPosition, g_lVel = p->vVelocity, g_lFront = p->vOrientFront, g_lTop = p->vOrientTop;
+        ReleaseSRWLockExclusive(&g_listenerLock);
+    }
+    return oListenerSetAll(l, p, apply);
+}
+
+// A point (or a velocity) of the world in the listener's frame (DirectSound's: x right, y up, z ahead)
+static D3DVECTOR to_listener(D3DVECTOR v, int velocity)
+{
+    AcquireSRWLockShared(&g_listenerLock);
+    D3DVECTOR o = velocity ? g_lVel : g_lPos, f = g_lFront, t = g_lTop;
+    ReleaseSRWLockShared(&g_listenerLock);
+    double fl = sqrt(f.x * f.x + f.y * f.y + f.z * f.z);
+    if (fl < 1e-6)
+        f.x = 0, f.y = 0, f.z = 1, fl = 1;
+    double fx = f.x / fl, fy = f.y / fl, fz = f.z / fl;
+    double dot = t.x * fx + t.y * fy + t.z * fz; // the top made square to the front
+    double tx = t.x - dot * fx, ty = t.y - dot * fy, tz = t.z - dot * fz, tl = sqrt(tx * tx + ty * ty + tz * tz);
+    if (tl < 1e-6)
+        tx = 0, ty = 1, tz = 0, tl = 1;
+    tx /= tl, ty /= tl, tz /= tl;
+    double rx = ty * fz - tz * fy, ry = tz * fx - tx * fz, rz = tx * fy - ty * fx; // right = top x front
+    double dx = v.x - o.x, dy = v.y - o.y, dz = v.z - o.z;
+    D3DVECTOR r;
+    r.x = (D3DVALUE)(dx * rx + dy * ry + dz * rz);
+    r.y = (D3DVALUE)(dx * tx + dy * ty + dz * tz);
+    r.z = (D3DVALUE)(dx * fx + dy * fy + dz * fz);
+    return r;
+}
+
+static HRESULT(STDMETHODCALLTYPE *oBufferSetPosition)(IDirectSound3DBuffer *, D3DVALUE, D3DVALUE, D3DVALUE, DWORD);
+static HRESULT STDMETHODCALLTYPE hBufferSetPosition(IDirectSound3DBuffer *b, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD apply)
+{
+    D3DVECTOR v = {x, y, z};
+    v = to_listener(v, 0);
+    static volatile LONG told;
+    if ((fabs(x) + fabs(z) > 50) && InterlockedIncrement(&told) <= 10)
+        wl_log("sound: a sound at %.1f %.1f %.1f, at %.1f %.1f %.1f from the listener", x, y, z, v.x, v.y, v.z);
+    return oBufferSetPosition(b, v.x, v.y, v.z, apply);
+}
+
+static HRESULT(STDMETHODCALLTYPE *oBufferSetVelocity)(IDirectSound3DBuffer *, D3DVALUE, D3DVALUE, D3DVALUE, DWORD);
+static HRESULT STDMETHODCALLTYPE hBufferSetVelocity(IDirectSound3DBuffer *b, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD apply)
+{
+    D3DVECTOR v = {x, y, z};
+    v = to_listener(v, 1);
+    return oBufferSetVelocity(b, v.x, v.y, v.z, apply);
+}
+
+static HRESULT(STDMETHODCALLTYPE *oBufferSetMode)(IDirectSound3DBuffer *, DWORD, DWORD);
+static HRESULT STDMETHODCALLTYPE hBufferSetMode(IDirectSound3DBuffer *b, DWORD mode, DWORD apply)
+{
+    return oBufferSetMode(b, mode == DS3DMODE_NORMAL ? DS3DMODE_HEADRELATIVE : mode, apply);
+}
+
+static HRESULT(STDMETHODCALLTYPE *oBufferSetAll)(IDirectSound3DBuffer *, LPCDS3DBUFFER, DWORD);
+static HRESULT STDMETHODCALLTYPE hBufferSetAll(IDirectSound3DBuffer *b, LPCDS3DBUFFER p, DWORD apply)
+{
+    if (!p)
+        return oBufferSetAll(b, p, apply);
+    DS3DBUFFER q = *p;
+    q.vPosition = to_listener(p->vPosition, 0);
+    q.vVelocity = to_listener(p->vVelocity, 1);
+    if (q.dwMode == DS3DMODE_NORMAL)
+        q.dwMode = DS3DMODE_HEADRELATIVE;
+    return oBufferSetAll(b, &q, apply);
+}
+
+// A new 3D buffer made head-relative (its place at the listener's until the game gives one)
+static void head_relative(IDirectSoundBuffer *buffer)
+{
+    IDirectSound3DBuffer *b3 = NULL;
+    if (!buffer || FAILED(buffer->QueryInterface(IID_IDirectSound3DBuffer, (void **)&b3)) || !b3)
+        return;
+    static int hooked;
+    if (!hooked++)
+    {
+        void **vt = *(void ***)b3; // IDirectSound3DBuffer: SetAllParameters 12, SetMode 18, SetPosition 19, SetVelocity 20
+        wl_hook_code(vt[12], (void *)hBufferSetAll, (void **)&oBufferSetAll, "IDirectSound3DBuffer::SetAllParameters");
+        wl_hook_code(vt[18], (void *)hBufferSetMode, (void **)&oBufferSetMode, "IDirectSound3DBuffer::SetMode");
+        wl_hook_code(vt[19], (void *)hBufferSetPosition, (void **)&oBufferSetPosition, "IDirectSound3DBuffer::SetPosition");
+        wl_hook_code(vt[20], (void *)hBufferSetVelocity, (void **)&oBufferSetVelocity, "IDirectSound3DBuffer::SetVelocity");
+        wl_log("sound: the 3D sounds placed around the listener the game sets (head-relative)");
+    }
+    if (oBufferSetMode)
+        oBufferSetMode(b3, DS3DMODE_HEADRELATIVE, DS3D_IMMEDIATE);
+    b3->Release();
+}
+
+static HRESULT(STDMETHODCALLTYPE *oDuplicateSoundBuffer)(IDirectSound *, LPDIRECTSOUNDBUFFER, LPDIRECTSOUNDBUFFER *);
+static HRESULT STDMETHODCALLTYPE hDuplicateSoundBuffer(IDirectSound *ds, LPDIRECTSOUNDBUFFER b, LPDIRECTSOUNDBUFFER *out)
+{
+    HRESULT hr = oDuplicateSoundBuffer(ds, b, out);
+    if (SUCCEEDED(hr) && out)
+        head_relative(*out);
     return hr;
 }
 
@@ -510,20 +736,159 @@ static HRESULT(STDMETHODCALLTYPE *oCreateSoundBuffer)(IDirectSound *, LPCDSBUFFE
 static HRESULT STDMETHODCALLTYPE hCreateSoundBuffer(IDirectSound *ds, LPCDSBUFFERDESC desc, LPDIRECTSOUNDBUFFER *out, LPUNKNOWN outer)
 {
     HRESULT hr = oCreateSoundBuffer(ds, desc, out, outer);
-    static int hooked;
-    // The listener is the primary buffer's: its vtable hooked once (IDirectSound3DListener: 17)
-    if (SUCCEEDED(hr) && !hooked && desc && (desc->dwFlags & DSBCAPS_PRIMARYBUFFER) && (desc->dwFlags & DSBCAPS_CTRL3D))
+    if (FAILED(hr) || !out || !*out || !desc || !(desc->dwFlags & DSBCAPS_CTRL3D))
+        return hr;
+    if (!(desc->dwFlags & DSBCAPS_PRIMARYBUFFER))
     {
-        IDirectSound3DListener *listener = NULL;
-        if (SUCCEEDED((*out)->QueryInterface(IID_IDirectSound3DListener, (void **)&listener)) && listener)
-        {
-            hooked = 1;
-            wl_hook_code((*(void ***)listener)[17], (void *)hCommitDeferredSettings, (void **)&oCommitDeferredSettings,
-                         "IDirectSound3DListener::CommitDeferredSettings");
-            listener->Release();
-        }
+        head_relative(*out);
+        return hr;
+    }
+    static int hooked;
+    // The listener is the primary buffer's: its vtable hooked once (IDirectSound3DListener:
+    // SetAllParameters 10, SetOrientation 13, SetPosition 14, SetVelocity 16, CommitDeferredSettings 17)
+    IDirectSound3DListener *listener = NULL;
+    if (!hooked && SUCCEEDED((*out)->QueryInterface(IID_IDirectSound3DListener, (void **)&listener)) && listener)
+    {
+        hooked = 1;
+        void **vt = *(void ***)listener;
+        wl_hook_code(vt[10], (void *)hListenerSetAll, (void **)&oListenerSetAll, "IDirectSound3DListener::SetAllParameters");
+        wl_hook_code(vt[13], (void *)hListenerSetOrientation, (void **)&oListenerSetOrientation, "IDirectSound3DListener::SetOrientation");
+        wl_hook_code(vt[14], (void *)hListenerSetPosition, (void **)&oListenerSetPosition, "IDirectSound3DListener::SetPosition");
+        wl_hook_code(vt[16], (void *)hListenerSetVelocity, (void **)&oListenerSetVelocity, "IDirectSound3DListener::SetVelocity");
+        wl_hook_code(vt[17], (void *)hCommitDeferredSettings, (void **)&oCommitDeferredSettings, "IDirectSound3DListener::CommitDeferredSettings");
+        listener->Release();
     }
     return hr;
+}
+
+// Its volume: from its test menu's setting it sets its own volume by winmm (waveOutSetVolume or a
+// mixer's control), which Windows makes the game's volume in its mixer (10 % on a cabinet, set back
+// within seconds when put back to 100 %): with [Game.chasehq2] SOUND_VOLUME (percent, 0: the game's
+// own) its calls are answered done and left out, and the game's volume in Windows' mixer is that one
+static volatile LONG g_chq2Volume; // percent, 0: the game's
+
+// The game's sessions in Windows' mixer (each output device's, this process's) set to SOUND_VOLUME;
+// returns how many were found
+static int chq2_set_sessions(IMMDeviceEnumerator *e, float target)
+{
+    IMMDeviceCollection *devices = NULL;
+    UINT n = 0;
+    int found = 0;
+    if (FAILED(e->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &devices)) || FAILED(devices->GetCount(&n)))
+        n = 0;
+    for (UINT d = 0; d < n; d++)
+    {
+        IMMDevice *dev = NULL;
+        IAudioSessionManager2 *m = NULL;
+        IAudioSessionEnumerator *list = NULL;
+        int count = 0;
+        if (SUCCEEDED(devices->Item(d, &dev)) && SUCCEEDED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, NULL, (void **)&m)) &&
+            SUCCEEDED(m->GetSessionEnumerator(&list)) && SUCCEEDED(list->GetCount(&count)))
+            for (int i = 0; i < count; i++)
+            {
+                IAudioSessionControl *c = NULL;
+                IAudioSessionControl2 *c2 = NULL;
+                ISimpleAudioVolume *v = NULL;
+                DWORD pid = 0;
+                float was = 0;
+                if (SUCCEEDED(list->GetSession(i, &c)) && SUCCEEDED(c->QueryInterface(__uuidof(IAudioSessionControl2), (void **)&c2)) &&
+                    SUCCEEDED(c2->GetProcessId(&pid)) && pid == GetCurrentProcessId() &&
+                    SUCCEEDED(c->QueryInterface(__uuidof(ISimpleAudioVolume), (void **)&v)) && SUCCEEDED(v->GetMasterVolume(&was)))
+                {
+                    found++;
+                    if (fabs(was - target) > 0.005f)
+                    {
+                        HRESULT hr = v->SetMasterVolume(target, NULL);
+                        static volatile LONG told;
+                        if (InterlockedIncrement(&told) <= 10)
+                            wl_log("sound: the game's volume in Windows' mixer (output %u, session %d) at %.0f%%: set to %.0f%% -> 0x%08lx", d, i,
+                                   was * 100, target * 100, (unsigned long)hr);
+                    }
+                }
+                if (v)
+                    v->Release();
+                if (c2)
+                    c2->Release();
+                if (c)
+                    c->Release();
+            }
+        if (list)
+            list->Release();
+        if (m)
+            m->Release();
+        if (dev)
+            dev->Release();
+    }
+    if (devices)
+        devices->Release();
+    return found;
+}
+
+// Kept so: the game's sessions appear when it plays, and its volume may come back (each second
+// for a minute, then every 5 s)
+static DWORD WINAPI chq2_session_volume(LPVOID)
+{
+    if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED)))
+        return 0;
+    IMMDeviceEnumerator *e = NULL;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void **)&e)))
+    {
+        wl_log("sound: Windows' mixer not reached: the game's volume left as it is");
+        CoUninitialize();
+        return 0;
+    }
+    int told = 0;
+    for (int round = 0;; round++)
+    {
+        LONG percent = g_chq2Volume;
+        if (percent)
+        {
+            int found = chq2_set_sessions(e, percent / 100.0f);
+            if (found && !told++)
+                wl_log("sound: the game's volume in Windows' mixer kept at %ld%% (SOUND_VOLUME; %d sessions)", percent, found);
+        }
+        Sleep(round < 60 ? 1000 : 5000);
+    }
+}
+
+static void chq2_volume_apply(const char *value)
+{
+    int percent = value ? atoi(value) : 0;
+    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    if (percent != (int)g_chq2Volume)
+        wl_log(percent ? "sound: the game's volume in Windows' mixer: %d%% (SOUND_VOLUME)" : "sound: the game's own volume (SOUND_VOLUME %d)", percent);
+    InterlockedExchange(&g_chq2Volume, percent);
+    static volatile LONG started;
+    HANDLE t;
+    if (percent && !InterlockedExchange(&started, 1) && (t = CreateThread(NULL, 0, chq2_session_volume, NULL, 0, NULL)) != NULL)
+        CloseHandle(t);
+}
+
+static MMRESULT(WINAPI *owaveOutSetVolume)(HWAVEOUT, DWORD);
+static MMRESULT WINAPI hwaveOutSetVolume(HWAVEOUT h, DWORD volume)
+{
+    static volatile LONG told;
+    if (InterlockedIncrement(&told) <= 5)
+        wl_log("sound: the game sets its volume (waveOutSetVolume) to %lu%% / %lu%%%s", (volume & 0xFFFF) * 100 / 0xFFFF,
+               (volume >> 16) * 100 / 0xFFFF, g_chq2Volume ? ": left out (SOUND_VOLUME)" : "");
+    if (g_chq2Volume)
+        return MMSYSERR_NOERROR;
+    return owaveOutSetVolume(h, volume);
+}
+
+static MMRESULT(WINAPI *omixerSetControlDetails)(HMIXEROBJ, LPMIXERCONTROLDETAILS, DWORD);
+static MMRESULT WINAPI hmixerSetControlDetails(HMIXEROBJ mixer, LPMIXERCONTROLDETAILS details, DWORD flags)
+{
+    static volatile LONG told;
+    if (InterlockedIncrement(&told) <= 5)
+    {
+        unsigned long first = details && details->paDetails && details->cbDetails >= sizeof(DWORD) ? *(const DWORD *)details->paDetails : 0;
+        wl_log("sound: the game sets a mixer control (id %lu, first value %lu, flags 0x%lx)%s", details ? details->dwControlID : 0, first, flags,
+               g_chq2Volume ? ": left out (SOUND_VOLUME)" : "");
+    }
+    if (g_chq2Volume)
+        return MMSYSERR_NOERROR;
+    return omixerSetControlDetails(mixer, details, flags);
 }
 
 static HRESULT(WINAPI *oDirectSoundCreate)(LPCGUID, LPDIRECTSOUND *, LPUNKNOWN);
@@ -531,13 +896,18 @@ static HRESULT WINAPI hDirectSoundCreate(LPCGUID device, LPDIRECTSOUND *out, LPU
 {
     HRESULT hr = oDirectSoundCreate(device, out, outer);
     static int hooked;
-    if (SUCCEEDED(hr) && out && *out && !hooked++) // IDirectSound: CreateSoundBuffer 3
+    if (SUCCEEDED(hr) && out && *out && !hooked++) // IDirectSound: CreateSoundBuffer 3, DuplicateSoundBuffer 5
+    {
         wl_hook_code((*(void ***)*out)[3], (void *)hCreateSoundBuffer, (void **)&oCreateSoundBuffer, "IDirectSound::CreateSoundBuffer");
+        wl_hook_code((*(void ***)*out)[5], (void *)hDuplicateSoundBuffer, (void **)&oDuplicateSoundBuffer, "IDirectSound::DuplicateSoundBuffer");
+    }
     return hr;
 }
 
 static WlHook g_chq2Hooks[] = {
     WL_HOOK(L"dsound.dll", DirectSoundCreate),
+    WL_HOOK(L"winmm.dll", waveOutSetVolume),
+    WL_HOOK(L"winmm.dll", mixerSetControlDetails),
 };
 
 // ------------------------------------------------------------------------------
@@ -1085,6 +1455,15 @@ static int __fastcall chq2_network(void *self, void *edx)
 
 static void chq2_settings(void)
 {
+    char v[16];
+    wl_game_option("FFB_STRENGTH", v, sizeof v);
+    chq2_strength_apply(v);
+    wl_game_option("FFB_AVERAGE", v, sizeof v);
+    chq2_average_apply(v);
+    wl_game_option("FFB_DAMPER", v, sizeof v);
+    chq2_damper_apply(v);
+    wl_game_option("SOUND_VOLUME", v, sizeof v);
+    chq2_volume_apply(v);
     if (wl_link_settings(GetModuleHandleW(NULL)))
         wl_log("game: Chase H.Q. 2 linked: cabinet %d (%s)", wl_link_cabinet(), wl_link_cabinet() == 1 ? "it hosts the race" : "it joins cabinet 1");
 }
@@ -1329,8 +1708,12 @@ int wl_game_taito(const wchar_t *exePath, const char **name, const char **title)
             wl_hook_code((void *)0x401F30, (void *)chq2_text, (void **)&oChq2Text, "chq2.ini's text settings (+0x1f30): HOSTADDR from LINK");
         if (!memcmp((void *)0x465BF0, networkWas, sizeof networkWas))
             wl_hook_code((void *)0x465BF0, (void *)chq2_network, (void **)&oChq2Network, "its network check (+0x65bf0): network ID from LINK");
-        wl_game_use_options("link2");
+        wl_game_use_options("chasehq2");
         wl_game_on_settings(chq2_settings);
+        wl_game_option_hooks("FFB_STRENGTH", chq2_strength_apply, NULL);
+        wl_game_option_hooks("FFB_AVERAGE", chq2_average_apply, NULL);
+        wl_game_option_hooks("FFB_DAMPER", chq2_damper_apply, NULL);
+        wl_game_option_hooks("SOUND_VOLUME", chq2_volume_apply, NULL);
         return 1;
     }
     if (d1gp)

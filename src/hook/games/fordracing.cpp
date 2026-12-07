@@ -40,6 +40,7 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -116,6 +117,31 @@ static const WlVirtualHid g_board = {
 #define FFB_PORT 0x378
 #define FFB_SIGN -1.0
 
+// [Game.fordracing] FFB_STRENGTH (percent): the game's force scaled; FFB_DAMPER (percent): a damper the
+// wheel plays by itself against its speed. A quick wheel, its motor strong for it, swung when
+// turned far under the game's centring at full scale (as DiRT Showdown's)
+static volatile LONG g_strength = 100;
+
+static void strength_apply(const char *value)
+{
+    int percent = value && *value ? atoi(value) : 100;
+    percent = percent < 0 ? 0 : percent > 200 ? 200 : percent;
+    if (percent != (int)g_strength)
+        wl_log("fordracing: the game's force at %d%%", percent);
+    InterlockedExchange(&g_strength, percent);
+}
+
+static void damper_apply(const char *value)
+{
+    int percent = value ? atoi(value) : 0;
+    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    static int was = -1;
+    if (percent != was)
+        wl_log("fordracing: the wheel's damper %d%%", percent);
+    was = percent;
+    wl_ffb_set_conditions(0, 0, 0, percent / 100.0);
+}
+
 static void port_write(unsigned short port, unsigned short value)
 {
     if (port != FFB_PORT)
@@ -125,7 +151,7 @@ static void port_write(unsigned short port, unsigned short value)
         n = 0x10 - b;
     else if (b >= 0x10 && b <= 0x1E)
         n = b - 0x1F;
-    wl_ffb_set(FFB_SIGN * n / 15.0);
+    wl_ffb_set(FFB_SIGN * n / 15.0 * g_strength / 100.0);
 }
 
 // The render resolution of windowsloader.ini ([Display] WIDTH / HEIGHT) given to the game when
@@ -234,6 +260,11 @@ static void read_calibration(const wchar_t *gameDir)
 static void ford_settings(void)
 {
     wl_link_settings(GetModuleHandleW(NULL));
+    char v[16];
+    wl_game_option("FFB_STRENGTH", v, sizeof v);
+    strength_apply(v);
+    wl_game_option("FFB_DAMPER", v, sizeof v);
+    damper_apply(v);
 }
 
 int wl_game_fordracing(const wchar_t *exePath, const char **title)
@@ -281,6 +312,8 @@ int wl_game_fordracing(const wchar_t *exePath, const char **title)
     if (!shell)
     {
         wl_game_use_options("fordracing");
+        wl_game_option_hooks("FFB_STRENGTH", strength_apply, NULL);
+        wl_game_option_hooks("FFB_DAMPER", damper_apply, NULL);
         wl_game_on_settings(ford_settings);
     }
     return 1;
