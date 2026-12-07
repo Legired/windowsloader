@@ -35,6 +35,9 @@
 // The Fast and the Furious, Drift, SuperCars (rawthrills.cpp): every player's record in one file
 // (money_players.pdt, mp.pdt), read again by the game at each look up and write: the card's record
 // kept on ArcServer, put in the file when the card is put on the reader, sent when the game changes it
+//
+// Wacky Races (taito.cpp): no PIN, its password kept in the card's file RuntimeData\Profiles\<PIN>.txt,
+// which the module reads and writes itself (wl_rtprofiles_card, _load, _save); nothing typed
 
 #include <windows.h>
 #include <winhttp.h>
@@ -76,6 +79,7 @@ static DWORD g_typingSince;           // the card put on the reader
 static DWORD g_keyStart;              // the current key's start, 0 none
 static int g_opening;                 // the current key opens the entry
 static DWORD g_openedAt;              // the last key that opened it
+static DWORD g_putAt;                 // the card put on the reader (its profile taken from the server)
 
 // The profile watched for the server: the card's access code and PIN
 static char g_access[21], g_pin[PIN_DIGITS + 1];
@@ -379,7 +383,11 @@ static void card_put(const char *access)
     if (!local && !g_db[0])
         memset(&g_lastWrite, 0, sizeof g_lastWrite);
     free(local);
-    snprintf(g_typing, sizeof g_typing, "%s#", pin);
+    if (g_pinMode)
+        snprintf(g_typing, sizeof g_typing, "%s#", pin);
+    else
+        g_typing[0] = 0; // the module reads the profile itself
+    g_putAt = GetTickCount();
     g_typed = 0;
     g_keyStart = 0;
     g_typingSince = GetTickCount();
@@ -506,6 +514,34 @@ static DWORD WINAPI rt_thread(void *)
                 g_dirty = 0;
         }
     }
+}
+
+int wl_rtprofiles_card(char *pin, size_t size, unsigned long *since)
+{
+    if (!g_game[0])
+        return 0;
+    EnterCriticalSection(&g_lock);
+    int on = g_pin[0] != 0;
+    if (on)
+    {
+        strcpy_s(pin, size, g_pin);
+        *since = g_putAt;
+    }
+    LeaveCriticalSection(&g_lock);
+    return on;
+}
+
+unsigned char *wl_rtprofiles_load(const char *pin, unsigned long *size)
+{
+    DWORD n = 0;
+    unsigned char *data = local_profile(pin, &n, NULL);
+    *size = n;
+    return data;
+}
+
+int wl_rtprofiles_save(const char *pin, const void *data, unsigned long size)
+{
+    return put_profile(pin, (const unsigned char *)data, size);
 }
 
 void wl_rtprofiles_files(const wchar_t *main, const wchar_t *backup1, const wchar_t *backup2)

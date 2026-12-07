@@ -384,6 +384,14 @@ static const WlGameOption g_rtcardOptions[] = {
     {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
 };
 
+// taito.cpp's Wacky Races: the link of 4, its password kept by an Aime card on ArcServer
+static const WlGameOption g_wackyOptions[] = {
+    LINK_OPTION(4),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+};
+
 #define TABLE(id) {#id, g_##id##Options, (int)(sizeof g_##id##Options / sizeof g_##id##Options[0])}
 static const struct
 {
@@ -419,6 +427,7 @@ static const struct
     TABLE(link8),
     TABLE(batman),
     TABLE(rtcard),
+    TABLE(wacky),
 };
 
 const WlGameOption *wl_game_options_table(const char *id, int *count)
@@ -454,7 +463,7 @@ const char *wl_game_options_table_of(const char *name, const char *version)
         // taito.cpp: the links of 2 and 4 cabinets
         {"chasehq2", NULL, "link2"},
         {"d1gp", NULL, "link2"},
-        {"wacky", NULL, "link4"},
+        {"wacky", NULL, "wacky"}, // the link of 4, the Aime card
         {"vlimitr", NULL, "link4"},
         // rawthrills.cpp: the links of 8 cabinets (Dirty Drivin' has its own table), the Aime card of
         // the games with a PIN

@@ -8,13 +8,15 @@
 // the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the LICENSE
 // file for the full text. The author reserves the right to change the license of this code.
 
-// The Raw Thrills players' profiles (Batman, Dirty Drivin', The Fast and the Furious, Drift, SuperCars) opened by an Aime card, kept on ArcServer (rtprofiles.cpp)
+// The Raw Thrills players' profiles (Batman, Dirty Drivin', The Fast and the Furious, Drift, SuperCars) opened by an Aime card, kept on ArcServer (rtprofiles.cpp);
+// also Wacky Races' password (taito.cpp)
 
 #pragma once
 
 // Once the settings are read (AIME_ACCESS_CODE, CARD_READER, ARCSERVER of the game's section):
 // pinMode tells whether a key opens the game's PIN entry now (1) or the game asks its PIN (2), cardHeld whether P1_Card is held (the emulated
-// card), both read by a thread of its own
+// card), both read by a thread of its own. pinMode NULL: nothing typed, the game's module reads and writes the card's profile itself
+// (wl_rtprofiles_card, wl_rtprofiles_load, wl_rtprofiles_save)
 void wl_rtprofiles_start(const char *game, int (*pinMode)(void), int (*cardHeld)(void));
 
 // The profile's files, before wl_rtprofiles_start: <PIN><main> and its backups (NULL none), the
@@ -28,3 +30,13 @@ void wl_rtprofiles_records(const wchar_t *file, unsigned header, unsigned record
 
 // The keypad's key the card types now: '0'..'9', '*' or '#', 0 none (read with the board's reports)
 char wl_rtprofiles_key(void);
+
+// The card last put on the reader: 1 and its PIN (the profile's name), when it was put (GetTickCount), its profile taken from
+// ArcServer before; 0 none yet
+int wl_rtprofiles_card(char *pin, size_t size, unsigned long *since);
+
+// The profile of a PIN kept on this PC (its main file): malloc'd, its size in *size; NULL none
+unsigned char *wl_rtprofiles_load(const char *pin, unsigned long *size);
+
+// The profile of a PIN written (its files): sent to ArcServer once the game is done with it, as the game's own writes
+int wl_rtprofiles_save(const char *pin, const void *data, unsigned long size);
