@@ -1248,6 +1248,60 @@ static void vlimitr_settings(void)
     wl_log("game: Valve Limit R linked: NETWORK-ID %d (%s)", wl_link_cabinet(), wl_link_cabinet() == 1 ? "it hosts the race" : "it joins cabinet 1");
 }
 
+static void taito_hide(int index)
+{
+    g_inputs[index].action = NULL;
+}
+
+// One table covers every Taito game. An action the game in front does not read is dropped, so
+// Chase H.Q. 2 does not list Battle Gear's shifter and Wacky Races does not list the nitro.
+// Battle Gear keeps the Pro cabinet's clutch and H shifter too: the cabinet type is known only
+// once its settings are read, and a standard cabinet simply leaves those rows unbound.
+static void taito_inputs(int bg4, int d1gp, int vlimitr, int wacky)
+{
+    int view = 0, hazard = 0, overtake = 0, side = 0, shift = 0;
+    int nitro = 0, shiftNitro = 0, clutch = 0, gears = 0, lever = 0, entry = 0;
+    if (bg4)
+    {
+        view = hazard = overtake = side = shift = clutch = gears = 1;
+        entry = bg4 == BG4_TUNED;
+    }
+    else if (d1gp)
+        view = side = shift = 1;
+    else if (vlimitr)
+        view = side = shift = nitro = 1;
+    else if (wacky)
+        view = lever = 1;
+    else
+        shift = nitro = shiftNitro = 1;
+    if (!view)
+        taito_hide(IN_VIEW);
+    if (!hazard)
+        taito_hide(IN_HAZARD);
+    if (!overtake)
+        taito_hide(IN_OVERTAKE);
+    if (!side)
+        taito_hide(IN_SIDE_BRAKE);
+    if (!shift)
+    {
+        taito_hide(IN_SHIFT_UP);
+        taito_hide(IN_SHIFT_DOWN);
+    }
+    if (!nitro)
+        taito_hide(IN_NITRO);
+    if (!shiftNitro)
+        taito_hide(IN_SHIFT_NITRO);
+    if (!clutch)
+        taito_hide(IN_CLUTCH);
+    if (!gears)
+        for (int i = 0; i < 6; i++)
+            taito_hide(IN_GEAR1 + i);
+    if (!lever)
+        taito_hide(IN_LEVER);
+    if (!entry)
+        taito_hide(IN_ENTRY_KEY);
+}
+
 int wl_game_taito(const wchar_t *exePath, const char **name, const char **title)
 {
     const wchar_t *base = wcsrchr(exePath, L'\\');
@@ -1310,6 +1364,7 @@ int wl_game_taito(const wchar_t *exePath, const char **name, const char **title)
     wl_files_redirect("D:", folder);
     wl_files_redirect("E:", folder);
     wl_hooks_add(g_hooks, sizeof g_hooks / sizeof g_hooks[0]);
+    taito_inputs(bg4, d1gp, vlimitr, wacky);
     wl_inputs_set_table(g_inputs, IN_COUNT);
     wl_jvs_register(&g_jvs);
     if (wl_patch_iat(GetModuleHandleW(NULL), "user32.dll", "GetForegroundWindow", (void *)hGetForegroundWindow, (void **)&oGetForegroundWindow))

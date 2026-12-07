@@ -322,6 +322,20 @@ static void read_calibration(const char *sega)
     }
 }
 
+// GRID and DiRT Showdown share the table. A button the game's action map does not read is dropped.
+static void codemasters_inputs(void)
+{
+    int used[IN_COUNT];
+    memset(used, 0, sizeof used);
+    used[IN_STEERING] = used[IN_ACCEL] = used[IN_BRAKE] = 1;
+    for (const ButtonMap *b = g_buttons; b->input >= 0; b++)
+        if (b->input < IN_COUNT)
+            used[b->input] = 1;
+    for (int i = 0; i < IN_COUNT; i++)
+        if (!used[i])
+            g_inputs[i].action = NULL;
+}
+
 int wl_game_codemasters(const wchar_t *exePath, const char **name, const char **title)
 {
     const wchar_t *base = wcsrchr(exePath, L'\\');
@@ -351,6 +365,7 @@ int wl_game_codemasters(const wchar_t *exePath, const char **name, const char **
     wl_files_redirect("C:\\Sega", sega);
 
     read_calibration(sega);
+    codemasters_inputs();
     wl_inputs_set_table(g_inputs, IN_COUNT);
     wl_vdinput_register(&g_board);
     wl_ioports_set_writer(port_write);

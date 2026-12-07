@@ -2994,6 +2994,9 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
     }
 
     build_bios();
+    // Sonic's third channel is its drift pedal (its test mode), kept on the brake binding
+    if (g_game->inputs == g_ssrInputs)
+        g_ssrInputs[IN_BRAKE].name = "Drift";
     wl_inputs_set_table(g_game->inputs, g_game->inputCount);
     g_jvs.port = g_game->jvsPort;
     if (lgs)

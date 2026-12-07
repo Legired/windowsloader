@@ -281,15 +281,6 @@ static const WlGameOption g_gticlub3Options[] = {
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
 };
 
-// namco.cpp's
-static const WlGameOption g_wmmt5Options[] = {
-    {"HOLD_GEAR", WL_N("Garder le rapport"),
-     WL_N("Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."), WL_OPTION_BOOL, NULL, 0, 0, "false", 0, NULL},
-    {"CABINET", WL_N("Numéro de la borne (link)"),
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier)."),
-     WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
-};
 // namco.cpp's Mario Kart DX and its AMAuthd (ALL.Net)
 #define MKDX_CABINET_OPTION                                                                                                             \
     {"CABINET", WL_N("Numéro de la borne (link)"),                                                                                      \
@@ -323,15 +314,27 @@ static const WlGameOption g_mkdxOptions[] = {
 };
 
 
+// namco.cpp's Wangan Midnight 5 and 5 DX+: the link's cabinets as Mario Kart DX's (LINK = AUTO too,
+// read by wangan_link)
+#define WMMT_LINK_OPTIONS                                                                                                               \
+    {"HOLD_GEAR", WL_N("Garder le rapport"),                                                                                            \
+     WL_N("Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."), WL_OPTION_BOOL, \
+     NULL, 0, 0, "false", 0, NULL},                                                                                                     \
+    {"CABINET", WL_N("Numéro de la borne (link)"),                                                                                      \
+     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, " \
+          "dans le fichier)."),                                                                                                         \
+     WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},                                                                                          \
+    MKDX_LINK_OPTION
+
+static const WlGameOption g_wmmt5Options[] = {
+    WMMT_LINK_OPTIONS,
+};
+
 // Wangan Midnight 6: Wangan 5's, and its Banapass reader (bngrw.dll, as Mario Kart DX 1.18's): the
 // emulated card or a real one (nfcreader.h)
 static const WlGameOption g_wmmt6Options[] = {
-    {"HOLD_GEAR", WL_N("Garder le rapport"),
-     WL_N("Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."), WL_OPTION_BOOL, NULL, 0, 0, "false", 0, NULL},
-    {"CABINET", WL_N("Numéro de la borne (link)"),
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier)."),
-     WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
+    WMMT_LINK_OPTIONS,
+    MKDX_AUTH_OPTION, // online: AMAuthd (AMCUS) and the game server, ArcServer's Wangan module
     MKDX_CARD_OPTIONS,
     WL_CARD_READER_OPTIONS,
 };
