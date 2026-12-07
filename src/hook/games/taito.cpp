@@ -24,6 +24,7 @@
 #include <mmsystem.h>
 #include <mmreg.h>
 #include <dsound.h>
+#include <winhttp.h>
 
 #include "display.h"
 #include "ffb.h"
@@ -34,6 +35,7 @@
 #include "lang.h"
 #include "link.h"
 #include "log.h"
+#include "nfcreader.h"
 #include "settings.h"
 #include "vdev.h"
 #include "vdinput.h"
@@ -721,6 +723,98 @@ static void bg4_key_id_apply(const char *value)
     bg4_key_id_set(value, 0);
 }
 
+// The real card reader ([Game.bg4] CARD_READER, nfcreader.cpp): an Aime card, a FeliCa or a badge put on
+// it is a NESYS key. Its key comes from ArcServer ([Game.bg4] ARCSERVER, POST /rawthrills/bg4/key/<access
+// code>, artemis-cs's Bg4Nesys.cs, the NESYS server that keeps the key's car), made here the same way when
+// it cannot be reached: FNV-1a of the access code's 20 digits, 7 of "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".
+// The key in the reader is taken out, then the card's put in (KEY_ID's place)
+static void bg4_key_of(const char *access, char key[8])
+{
+    static const char digits[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    unsigned long long h = 14695981039346656037ULL;
+    for (const char *p = access; *p; p++)
+        h = (h ^ (unsigned char)*p) * 1099511628211ULL;
+    for (int i = 0; i < 7; i++)
+    {
+        key[i] = digits[h % 32];
+        h /= 32;
+    }
+    key[7] = 0;
+}
+
+static int bg4_key_ask(const char *server, const char *access, char key[8])
+{
+    char host[256];
+    strcpy_s(host, sizeof host, server);
+    INTERNET_PORT port = 80;
+    char *colon = strrchr(host, ':');
+    if (colon)
+        *colon = 0, port = (INTERNET_PORT)atoi(colon + 1);
+    wchar_t whost[256], path[96];
+    MultiByteToWideChar(CP_ACP, 0, host, -1, whost, 256);
+    _snwprintf_s(path, _TRUNCATE, L"/rawthrills/bg4/key/%S", access);
+    int ok = 0;
+    HINTERNET s = WinHttpOpen(L"windowsloader", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET c = s ? WinHttpConnect(s, whost, port, 0) : NULL;
+    HINTERNET r = c ? WinHttpOpenRequest(c, L"POST", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : NULL;
+    if (r)
+    {
+        WinHttpSetTimeouts(r, 3000, 3000, 5000, 5000);
+        DWORD code = 0, len = sizeof code, got = 0;
+        char body[16] = "";
+        if (WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(r, NULL) &&
+            WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &len, WINHTTP_NO_HEADER_INDEX) &&
+            code == 200 && WinHttpReadData(r, body, sizeof body - 1, &got) && got >= 7)
+        {
+            ok = 1;
+            for (int i = 0; i < 7; i++)
+                ok &= (body[i] >= 'A' && body[i] <= 'Z') || (body[i] >= '0' && body[i] <= '9');
+            if (ok)
+                memcpy(key, body, 7), key[7] = 0;
+        }
+    }
+    if (r)
+        WinHttpCloseHandle(r);
+    if (c)
+        WinHttpCloseHandle(c);
+    if (s)
+        WinHttpCloseHandle(s);
+    return ok;
+}
+
+static DWORD WINAPI bg4_card_thread(LPVOID)
+{
+    char server[256] = "";
+    wl_game_option("ARCSERVER", server, sizeof server);
+    unsigned last = 0;
+    for (;;)
+    {
+        Sleep(100);
+        WlNfcCard card;
+        if (!wl_nfc_card(&card) || card.serial == last)
+            continue;
+        last = card.serial;
+        char access[21], key[8];
+        wl_nfc_access_digits(&card, access);
+        int asked = server[0] && bg4_key_ask(server, access, key);
+        if (!asked)
+            bg4_key_of(access, key);
+        wl_log("game: card %s: NESYS entry key \"%s\" (%s)", access, key,
+               asked ? "from ArcServer" : server[0] ? "ArcServer not reached, made here" : "made here, ARCSERVER empty");
+        if (g_entryKey && !memcmp((const char *)g_keyIdOption, key, 8))
+            continue;
+        // the key in the reader taken out, long enough for the game to see it, then this one put in
+        if (g_entryKey)
+        {
+            g_entryKey = 0;
+            Sleep(1500);
+        }
+        memcpy((char *)g_keyIdOption, key, 8);
+        g_entryKey = 1;
+        wl_log("game: NESYS entry key \"%s\" put in the reader (card)", key);
+    }
+}
+
 static void bg4_key_id(unsigned char id[7])
 {
     if (g_keyIdOption[0])
@@ -850,6 +944,9 @@ static int bg4_key_reader(const unsigned char *p, int n, unsigned char *r, int *
 // host[:port] (80 by default) sends each of them to that server, past the refusal of any address
 // off the PC (system.cpp) and the link's; 124.146.156.106 by default. OFF or empty: refused as before,
 // NESYS offline
+static int g_bg4NesysType; // NESYS_SERVER set: the NETWORK SETTING TYPE made 1 at each read of the settings (bg4_load)
+static void bg4_load_hook(void);
+
 static void bg4_nesys(void)
 {
     char v[WL_OPTION_VALUE_SIZE];
@@ -891,6 +988,8 @@ static void bg4_nesys(void)
         return;
     }
     wl_system_game_server((void *)0x60AE01, ip, (unsigned short)port, "NESYS");
+    g_bg4NesysType = 1;
+    bg4_load_hook();
     // Its network's check at the start ("通信初期化中"): the cabinet must hear its own broadcast
     // (UDP 8821, [0x8deb10] at +0xa107d), else "サーバーへの通信：無効", error 1, and NESYS stays
     // off. Without LINK (which sends it to each PC, this one too) it comes back on 127.0.0.1
@@ -910,18 +1009,48 @@ static void bg4_nesys(void)
 // NETWORK SETTING, D:\config.bin) is its place in LINK, set after each read of its settings
 // (Tuned +0x11c980, the first edition +0xe4870). [Game.bg4] CABINET is Tuned's cabinet type
 // (STANDARD / PRO): the place is LINK's, from the PC's address
+// The same read gives Tuned's NETWORK SETTING TYPE (D:\config.bin +0xbc, [0x816620], its copy
+// [0x8d0b30]): 0 keeps NESYS off altogether (the network's start, +0xa112b, sends nothing), any
+// other value lets the game ask its server. With NESYS_SERVER set (bg4_nesys), a TYPE of 0 is made 1
 static int(__fastcall *oBg4Load)(void *self, void *edx);
 static volatile WORD *g_bg4Machine;
 static volatile DWORD *g_bg4MachineCopy;
+static int g_bg4Linked;
 static int __fastcall bg4_load(void *self, void *edx)
 {
     int r = oBg4Load(self, edx);
-    if (wl_link_count() && wl_link_cabinet() <= 4)
+    if (g_bg4Linked && wl_link_count() && wl_link_cabinet() <= 4)
     {
         *g_bg4Machine = (WORD)(wl_link_cabinet() - 1);
         *g_bg4MachineCopy = (DWORD)(wl_link_cabinet() - 1);
     }
+    if (g_bg4NesysType)
+    {
+        volatile DWORD *type = (volatile DWORD *)0x816620, *copy = (volatile DWORD *)0x8D0B30;
+        static DWORD told = 0xFFFFFFFF;
+        if (told != *type)
+            wl_log("game: NESYS: the test menu's NETWORK SETTING TYPE is %lu (its copy %lu)%s", (unsigned long)*type, (unsigned long)*copy,
+                   *type ? "" : ": made 1, NESYS on ([Game.bg4] NESYS_SERVER)");
+        told = *type;
+        if (!*type)
+            *type = *copy = 1;
+    }
     return r;
+}
+
+// The settings' read hooked once, for the link or NESYS (or both)
+static void bg4_load_hook(void)
+{
+    static int done;
+    if (done++)
+        return;
+    int tuned = g_bg4 == BG4_TUNED;
+    static const unsigned char tunedWas[8] = {0x53, 0x56, 0x57, 0x68, 0xA0, 0xCD, 0x76, 0x00}, firstWas[8] = {0x55, 0x56, 0x57, 0x68, 0x68, 0x09, 0x73, 0x00};
+    void *load = (void *)(ULONG_PTR)(tuned ? 0x51C980 : 0x4E4870);
+    g_bg4Machine = (volatile WORD *)(ULONG_PTR)(tuned ? 0x8D0B34 : 0x82FAAC);
+    g_bg4MachineCopy = (volatile DWORD *)(ULONG_PTR)(tuned ? 0x8DEB0C : 0x83DA8C);
+    if (!memcmp(load, tuned ? tunedWas : firstWas, 8))
+        wl_hook_code(load, (void *)bg4_load, (void **)&oBg4Load, "its settings' read: MACHINE NO from LINK, NESYS's TYPE");
 }
 
 static void bg4_link(void)
@@ -933,13 +1062,8 @@ static void bg4_link(void)
         wl_log("game: Battle Gear 4 links 4 cabinets at most: this one, LINK's %d, stays as its test menu says", wl_link_cabinet());
         return;
     }
-    int tuned = g_bg4 == BG4_TUNED;
-    static const unsigned char tunedWas[8] = {0x53, 0x56, 0x57, 0x68, 0xA0, 0xCD, 0x76, 0x00}, firstWas[8] = {0x55, 0x56, 0x57, 0x68, 0x68, 0x09, 0x73, 0x00};
-    void *load = (void *)(ULONG_PTR)(tuned ? 0x51C980 : 0x4E4870);
-    g_bg4Machine = (volatile WORD *)(ULONG_PTR)(tuned ? 0x8D0B34 : 0x82FAAC);
-    g_bg4MachineCopy = (volatile DWORD *)(ULONG_PTR)(tuned ? 0x8DEB0C : 0x83DA8C);
-    if (!memcmp(load, tuned ? tunedWas : firstWas, 8))
-        wl_hook_code(load, (void *)bg4_load, (void **)&oBg4Load, "its settings' read: MACHINE NO from LINK");
+    g_bg4Linked = 1;
+    bg4_load_hook();
     wl_log("game: Battle Gear 4 linked: MACHINE NO %d", wl_link_cabinet());
 }
 
@@ -965,6 +1089,11 @@ static void bg4_settings(void)
     char id[WL_OPTION_VALUE_SIZE];
     wl_game_option("KEY_ID", id, sizeof id);
     bg4_key_id_set(id, 1);
+    if (g_bg4 == BG4_TUNED && wl_nfc_mode() != WL_NFC_EMULATED)
+    {
+        wl_log("game: NESYS entry keys from the cards put on the PC's reader ([Game.bg4] CARD_READER)");
+        CloseHandle(CreateThread(NULL, 0, bg4_card_thread, NULL, 0, NULL));
+    }
     char v[32];
     wl_game_option("SPEAKERS", v, sizeof v);
     g_bg4Cabinet71 = _stricmp(v, "STEREO") != 0;

@@ -565,6 +565,12 @@ static const WlGameOption g_bg4Options[] = {
           "d'OpenParrot\\KeyId.txt du dossier du jeu (le fichier du KeyManager de NESYS Revival), sinon une clé créée par "
           "windowsloader."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    // A real card on the PC's reader is a key (taito.cpp's bg4_card_thread), its key kept on ArcServer
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"),
+     WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
+          "profils restent sur ce PC. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
 };
 static const WlGameOption g_link4Options[] = {LINK_OPTION(4)};
 static const WlGameOption g_link2Options[] = {LINK_OPTION(2)};
