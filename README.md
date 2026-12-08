@@ -290,6 +290,12 @@ Dirty Drivin'
 (`[Game.dirtydrivin]`) is told a 1360x768 screen at least (`VIRTUAL_DISPLAY`), its loading stopping
 on a lower one, and started with `-WinPC -Windowed -r 1360x768` by the picker, as windowsarcadeloader
 does.
+Its volume buttons (VolumeUp, VolumeDown) only move through its service menu, the shift lever
+too (GearUp, the lever pulled back, moves down; GearDown up); outside the menu the lever pulled back is the crank
+pulled (CRANK BACKWARD, as START; CRANK FORWARD comes from its cabinet's board only): outside the menu they no longer change the game's volume (Windows' sets it).
+The Fast and the Furious', its Drift's, Super Bikes' and Super Bikes 2's volume buttons the same (their service menus also move with
+VIEW up, BUTTON 3 down (Super Bikes: TUNES), START to enter); in their service menu only, the lever moves through it too (pulled back,
+GearUp, down; pushed, GearDown, up), the gear kept for the race.
 
 **Setting up a link between cabinets.** Every game whose Link column says yes or partly (the table
 above) links the same way:
@@ -585,6 +591,11 @@ Its 3D sounds are placed around the listener the game last set (head-relative): 
 commit each frame, the listener stayed at the origin and the sounds, given in the world's coordinates, far away.
 Its own volume it sets by winmm (waveOutSetVolume, a mixer control), which Windows makes its volume in the mixer:
 `SOUND_VOLUME` (percent, 100 by default; 0: the game's) leaves those calls out and sets that volume itself.
+Its lamps: the START button's and the PATO button's (red) are analog outputs, sent as `start_lamp` and `pato_lamp_r`
+(0-255, and `analog1`, `analog2`, `analog4`, `analog5`); the six PATO LIGHT are RawLamps' lamp11, lamp5, lamp6, lamp8, lamp12
+and lamp7 (lamp2 to lamp4, lamp9 and lamp10 its motor).
+Its test menu's BGM and SE VOLUME are 1.7 dB a step, full volume at 18 (8 from the factory: 17 dB down); `SOUND_GAIN`
+(dB, 0 to 20, 0 by default) raises each volume it gives its sounds, up to DirectSound's full volume, for a menu that cannot.
 A game that ignores Alt+F4 (the exit a cabinet's wheel software sends) still running 1.5 s later is
 ended, as by ExitGame.
 The force's direction is SDL's own, as linuxloader's: a positive constant force pushes the wheel to
@@ -728,11 +739,15 @@ and whose I/O board gets no lamps from the game). A game's companion opens no se
 The lamps of boards that are not JVS ones go out the same way (`RawLamps`..., `lamp<n>`): Wasteland
 Racers 2071's SDC2 board (`SetDigitalOut`, `lamp0` to `lamp15`, named after its `Inputs.xml`),
 SWDC's IO4 board (14 outputs, `lamp0` Start, passed on by amdaemon), Storm Racer G's USB board
-(`lamp0` to `lamp5`), GTI Club 3's HBHI board (`lamp0` to `lamp7`). Their other lights are values
+(`lamp0` to `lamp5`), GTI Club 3's HBHI board (`lamp0` to `lamp7`), Super Bikes 2's serial LED
+board (`lamp0` to `lamp15` its lights: START, VIEW and TUNES buttons, plate, leader, top, subwoofer,
+dash; `lamp16` to `lamp19` its LED bars with an LED lit: speedometer, brake light, tailpipes). Their other lights are values
 of their own: Storm Racer G's PWM lights `pwm0` to `pwm5` (0 to 255), GTI Club 3's brightness
 `bright0` to `bright7` (0 to 31), Crazy Ride's lights (`BoxLight_r`, `_g`, `_b`, `EdgeLight_...`,
 `SideLight_...`, `MachineSideLight_...`, 0 or 1; `SpeedLight`, `StopLight`, `BrakeLight`, 0 to 3;
-`GameStateLight`; `StartLight`), Mario Kart Arcade GP DX's cabinet LEDs (Namco commands 0x78 to
+`GameStateLight`; `StartLight`), Super Bikes 2's lights' brightness (`start_lamp`, `view_lamp`,
+`tunes_lamp`, `plate`, `leader`, `top1`..., `sub1`..., `dash1`..., 0 to 255) and its LED bars' share of LEDs
+lit (`speedo`, `brake`, `tailpipe1`, `tailpipe2`, 0 to 255), Mario Kart Arcade GP DX's cabinet LEDs (Namco commands 0x78 to
 0x7A, 9 RGB LEDs each): `led0_r`, `led0_g`, `led0_b` ... `led26_b`, 0 to 15 (the colours' order
 supposed, as Crazy Ride's), SWDC's in a full cabinet (its LED board and dashboard, see above); the
 other games give their I/O board no lamps.

@@ -370,6 +370,10 @@ static const WlGameOption g_chasehq2Options[] = {
      WL_N("Le volume du jeu dans le mélangeur de Windows ; le jeu y met lui-même celui de son menu de test, très bas sur une borne. 0 : "
           "celui du jeu."),
      WL_OPTION_INT, NULL, 0, 100, "100", 0, NULL},
+    {"SOUND_GAIN", WL_N("Gain du son (dB)"),
+     WL_N("Les sons du jeu plus forts d'autant (jusqu'au plein volume de DirectSound). Monter d'abord BGM et SE VOLUME dans le menu "
+          "de test du jeu (plein volume à 18 ; 8 en usine, 17 dB en dessous). 0 : tels quels."),
+     WL_OPTION_INT, NULL, 0, 20, "0", 0, NULL},
 };
 static const WlGameOption g_link8Options[] = {LINK_OPTION(8)};
 

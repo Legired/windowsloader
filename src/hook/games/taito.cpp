@@ -37,6 +37,7 @@
 #include "lang.h"
 #include "link.h"
 #include "log.h"
+#include "outputs.h"
 #include "settings.h"
 #include "vdev.h"
 #include "vdinput.h"
@@ -240,10 +241,42 @@ static void jvs_state(WlJvsState *s)
     s->analog[2] = (unsigned short)(wl_input_get(&g_inputs[IN_STEERING]) << 8);
 }
 
+// Chase H.Q. 2's analog outputs (its I/O test): 0 the START button's lamp, 3 the PATO button's
+// lamp (red), dimmed through 0..255 (the high byte); 4 lit during its attract; sent as values to the
+// network outputs. Its general outputs (RawLamps, RawLamps1) hold the six PATO LIGHT (1 to 6:
+// lamp11, lamp5, lamp6, lamp8, lamp12, lamp7), the motor (lamp2 to lamp4, lamp9, lamp10) and lamp1,
+// always lit
+static int g_chq2Analog = -1;
+
+static void chq2_declare_outputs(void)
+{
+    static const char *const names[6] = {"start_lamp", "analog1", "analog2", "pato_lamp_r", "analog4", "analog5"};
+    static const char *const about[6] = {WL_N("Lampe du bouton START, 0 éteinte à 255"), WL_N("Sortie analogique JVS 1"),
+                                         WL_N("Sortie analogique JVS 2"), WL_N("Lampe du bouton PATO (rouge), 0 éteinte à 255"),
+                                         WL_N("Sortie analogique JVS 4 (allumée pendant l'attente)"), WL_N("Sortie analogique JVS 5")};
+    for (int i = 0; i < 6; i++)
+    {
+        int n = wl_outputs_declare_value(names[i], wl_tr("intensité (0-255)"), wl_tr(about[i]));
+        if (!i)
+            g_chq2Analog = n;
+    }
+    static const char *lamps[16];
+    static const char *const pato[6] = {WL_N("PATO LIGHT 1"), WL_N("PATO LIGHT 2"), WL_N("PATO LIGHT 3"),
+                                        WL_N("PATO LIGHT 4"), WL_N("PATO LIGHT 5"), WL_N("PATO LIGHT 6")};
+    static const int patoLamp[6] = {11, 5, 6, 8, 12, 7};
+    for (int i = 0; i < 6; i++)
+        lamps[patoLamp[i]] = wl_tr(pato[i]);
+    lamps[1] = wl_tr("Toujours allumée");
+    lamps[2] = lamps[3] = lamps[4] = lamps[9] = lamps[10] = wl_tr("Moteur du volant");
+    wl_outputs_name_lamps(NULL, lamps, 16);
+}
+
 // The outputs logged on change, to work out Chase H.Q. 2's steering motor (I/O test: "STEERING
 // MOTOR", both nitro buttons held)
 static void jvs_analog_output(const unsigned short *values, int channels)
 {
+    for (int ch = 0; g_chq2Analog >= 0 && ch < channels && ch < 6; ch++)
+        wl_outputs_value(g_chq2Analog + ch, values[ch] >> 8);
     static unsigned short last[16];
     static int logged;
     if (memcmp(last, values, channels * sizeof values[0]) && logged++ < 400)
@@ -732,17 +765,58 @@ static HRESULT STDMETHODCALLTYPE hDuplicateSoundBuffer(IDirectSound *ds, LPDIREC
     return hr;
 }
 
+// [Game.chasehq2] SOUND_GAIN (dB, 0 by default): every volume the game gives its sounds raised by
+// that much (at most DirectSound's full volume). Its test menu's BGM and SE volumes are 1.7 dB a
+// step, full volume at 18 and 16 (+0x427150, +0x427180; 8, the factory's, 17 and 13.6 dB down): those
+// first, this for a cabinet whose menu cannot reach them. The volume read back is the game's own
+static volatile LONG g_chq2Gain; // hundredths of a decibel
+
+static void chq2_gain_apply(const char *value)
+{
+    int db = value ? atoi(value) : 0;
+    db = db < 0 ? 0 : db > 20 ? 20 : db;
+    if (db * 100 != (int)g_chq2Gain)
+        wl_log("sound: the game's sounds %d dB louder (SOUND_GAIN)", db);
+    InterlockedExchange(&g_chq2Gain, db * 100);
+}
+
+static HRESULT(STDMETHODCALLTYPE *oBufferSetVolume)(IDirectSoundBuffer *, LONG);
+static HRESULT STDMETHODCALLTYPE hBufferSetVolume(IDirectSoundBuffer *b, LONG volume)
+{
+    LONG v = volume + g_chq2Gain;
+    return oBufferSetVolume(b, v > DSBVOLUME_MAX ? DSBVOLUME_MAX : v < DSBVOLUME_MIN ? DSBVOLUME_MIN : v);
+}
+
+static HRESULT(STDMETHODCALLTYPE *oBufferGetVolume)(IDirectSoundBuffer *, LPLONG);
+static HRESULT STDMETHODCALLTYPE hBufferGetVolume(IDirectSoundBuffer *b, LPLONG volume)
+{
+    HRESULT hr = oBufferGetVolume(b, volume);
+    if (SUCCEEDED(hr) && volume && *volume > DSBVOLUME_MIN)
+        *volume = *volume - g_chq2Gain < DSBVOLUME_MIN ? DSBVOLUME_MIN : *volume - g_chq2Gain;
+    return hr;
+}
+
 static HRESULT(STDMETHODCALLTYPE *oCreateSoundBuffer)(IDirectSound *, LPCDSBUFFERDESC, LPDIRECTSOUNDBUFFER *, LPUNKNOWN);
 static HRESULT STDMETHODCALLTYPE hCreateSoundBuffer(IDirectSound *ds, LPCDSBUFFERDESC desc, LPDIRECTSOUNDBUFFER *out, LPUNKNOWN outer)
 {
     HRESULT hr = oCreateSoundBuffer(ds, desc, out, outer);
-    if (FAILED(hr) || !out || !*out || !desc || !(desc->dwFlags & DSBCAPS_CTRL3D))
+    if (FAILED(hr) || !out || !*out || !desc)
         return hr;
     if (!(desc->dwFlags & DSBCAPS_PRIMARYBUFFER))
     {
-        head_relative(*out);
+        static int volumeHooked;
+        if (!volumeHooked++) // IDirectSoundBuffer: GetVolume 6, SetVolume 15
+        {
+            void **vt = *(void ***)*out;
+            wl_hook_code(vt[6], (void *)hBufferGetVolume, (void **)&oBufferGetVolume, "IDirectSoundBuffer::GetVolume");
+            wl_hook_code(vt[15], (void *)hBufferSetVolume, (void **)&oBufferSetVolume, "IDirectSoundBuffer::SetVolume");
+        }
+        if (desc->dwFlags & DSBCAPS_CTRL3D)
+            head_relative(*out);
         return hr;
     }
+    if (!(desc->dwFlags & DSBCAPS_CTRL3D))
+        return hr;
     static int hooked;
     // The listener is the primary buffer's: its vtable hooked once (IDirectSound3DListener:
     // SetAllParameters 10, SetOrientation 13, SetPosition 14, SetVelocity 16, CommitDeferredSettings 17)
@@ -1464,6 +1538,8 @@ static void chq2_settings(void)
     chq2_damper_apply(v);
     wl_game_option("SOUND_VOLUME", v, sizeof v);
     chq2_volume_apply(v);
+    wl_game_option("SOUND_GAIN", v, sizeof v);
+    chq2_gain_apply(v);
     if (wl_link_settings(GetModuleHandleW(NULL)))
         wl_log("game: Chase H.Q. 2 linked: cabinet %d (%s)", wl_link_cabinet(), wl_link_cabinet() == 1 ? "it hosts the race" : "it joins cabinet 1");
 }
@@ -1708,12 +1784,14 @@ int wl_game_taito(const wchar_t *exePath, const char **name, const char **title)
             wl_hook_code((void *)0x401F30, (void *)chq2_text, (void **)&oChq2Text, "chq2.ini's text settings (+0x1f30): HOSTADDR from LINK");
         if (!memcmp((void *)0x465BF0, networkWas, sizeof networkWas))
             wl_hook_code((void *)0x465BF0, (void *)chq2_network, (void **)&oChq2Network, "its network check (+0x65bf0): network ID from LINK");
+        chq2_declare_outputs();
         wl_game_use_options("chasehq2");
         wl_game_on_settings(chq2_settings);
         wl_game_option_hooks("FFB_STRENGTH", chq2_strength_apply, NULL);
         wl_game_option_hooks("FFB_AVERAGE", chq2_average_apply, NULL);
         wl_game_option_hooks("FFB_DAMPER", chq2_damper_apply, NULL);
         wl_game_option_hooks("SOUND_VOLUME", chq2_volume_apply, NULL);
+        wl_game_option_hooks("SOUND_GAIN", chq2_gain_apply, NULL);
         return 1;
     }
     if (d1gp)

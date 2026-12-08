@@ -76,6 +76,7 @@
 #include "hooks.h"
 #include "inputs.h"
 #include "lang.h"
+#include "outputs.h"
 #include "link.h"
 #include "log.h"
 #include "vdev.h"
@@ -416,6 +417,25 @@ static void make_reports(unsigned char r[3][4])
     if (jamma_pressed(RT_TUNES))
         bike |= 0x08;
     int up = jamma_pressed(RT_GEARUP), down = jamma_pressed(RT_GEARDOWN);
+    // In their service menu (their game mode 6) the lever moves through it, pulled back (GearUp)
+    // down, pushed (GearDown) up, as the panel's buttons their menus also take (The Fast and the
+    // Furious and its Drift: "View1/View3", BUTTON 3 down, VIEW up; Super Bikes: TUNES down, VIEW
+    // up; a panel may lack them), the gear kept
+    static const struct
+    {
+        const RtGame *game;
+        unsigned modeVar;
+        unsigned char downBit, upBit;
+    } menus[] = {{&g_fnf, 0x5ab0b0, 0x04, 0x01}, {&g_drift, 0x59a3d4, 0x04, 0x01}, {&g_superbikes, 0x57eb8c, 0x08, 0x01}};
+    for (int i = 0; i < (int)(sizeof menus / sizeof menus[0]); i++)
+        if (g_jamma == menus[i].game && *(volatile unsigned *)at(menus[i].modeVar) == 6)
+        {
+            if (up)
+                bike |= menus[i].downBit;
+            if (down)
+                bike |= menus[i].upBit;
+            up = down = 0;
+        }
     if (g_jamma->gears == GEARS_SEQUENTIAL)
     {
         // SHIFT; in a race input 0x1006, else the brake (the garage's neon colour)
@@ -1452,9 +1472,94 @@ static const Fix SB2_FIXES[] = {
     {{0x411c02, {0x74, 0x12}, 2}, {0xeb, 0x12}, 2},
     {{0x529e62, {0x75, 0x1d}, 2}, {0x90, 0x90}, 2},
     {{0x4714da, {0xe8, 0x81, 0xcd, 0xff, 0xff}, 5}, {0x90, 0x90, 0x90, 0x90, 0x90}, 5},
+    // the volume buttons only move through the service menu: outside it they no longer change the
+    // game's volume (+0x6ac4a: VOLUME DOWN, then UP, pressed or held, the volume change +0x7fa60;
+    // jumped over to its next input, SERVICE; the volume is Windows')
+    {{0x46ac4a, {0x68, 0x0f, 0x00, 0x01, 0x00}, 5}, {0xe9, 0x95, 0x01, 0x00, 0x00}, 5},
+    // its lights' update each frame (+0x6d377, +0x6d37c) without its I/O board's check (0x10040,
+    // that board's status): their values sent to the network outputs (sb2_led_update); the same
+    // check again at the start of the attract's and race's lights (+0x8f80, the game mode's)
+    {{0x46d360, {0x83, 0xf8, 0x01, 0x75, 0x1c}, 5}, {0x83, 0xf8, 0x01, 0x90, 0x90}, 5},
+    {{0x408f97, {0x3b, 0xc6, 0x0f, 0x85, 0x25, 0x05, 0x00, 0x00}, 8}, {0x3b, 0xc6, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}, 8},
 };
 
 static unsigned char g_sb2Held[256];
+// Its lights (its "Light Test", Diagnostics): SetControl (+0xbbc10) 0x10048 a mask of 16 lights,
+// 0x1004a a light's brightness (its number << 16 | 0..0xFFF); and four LED bars of its serial LED
+// board, one bit per LED (command 'r', 0x72, of LedDisplay_Update): the speedometer's 48 LEDs
+// (0x890657c, its Speedo Cycle and the race's speed), the brake light's 32 (0x8906578, LampFX 1),
+// the tailpipes' 16 and 16 (0x8906570, 0x8906574, LampFX 2 and 3). All sent at each frame by
+// LedDisplay_Update (+0xee890): that board absent, the game's update stopped for good after its
+// first failure (0x8e2b8c 2, "disconnected"): the update taken here, the lights sent to the network
+// outputs (RawLamps: lamp0..lamp15 the mask's lights lit, lamp16..lamp19 the bars with an LED lit;
+// as values, the lights' brightness and the bars' share of LEDs lit, 0-255)
+static volatile LONG g_sb2LightMask, g_sb2Bright[16];
+static int g_sb2Value = -1;
+static const char *const g_sb2ValueNames[20] = {"start_lamp", "light1",    "view_lamp", "light3", "plate", "tunes_lamp", "leader",
+                                                "top1",       "top2",      "top3",      "dash1",  "sub1",  "sub2",       "sub3",
+                                                "dash2",      "dash3",     "speedo",    "brake",  "tailpipe1", "tailpipe2"};
+static const struct
+{
+    unsigned va;
+    int leds;
+} g_sb2Bars[4] = {{0x890657c, 48}, {0x8906578, 32}, {0x8906570, 16}, {0x8906574, 16}};
+
+static void(__cdecl *oSb2Set)(unsigned, unsigned);
+static void __cdecl sb2_set_control(unsigned code, unsigned value)
+{
+    if (code == 0x10048)
+        InterlockedExchange(&g_sb2LightMask, (LONG)(value & 0xffff));
+    else if (code == 0x1004a)
+        InterlockedExchange(&g_sb2Bright[(value >> 16) & 15], (LONG)(value & 0xfff));
+    oSb2Set(code, value);
+}
+
+static int __cdecl sb2_led_update(void)
+{
+    unsigned bits = 0;
+    for (int i = 0; i < 16; i++)
+    {
+        int lit = (g_sb2LightMask >> i & 1) && g_sb2Bright[i] > 0;
+        if (lit)
+            bits |= 1u << i;
+        if (g_sb2Value >= 0)
+            wl_outputs_value(g_sb2Value + i, lit ? (int)(g_sb2Bright[i] >> 4) : 0);
+    }
+    for (int i = 0; i < 4; i++)
+    {
+        const unsigned char *led = (const unsigned char *)at(g_sb2Bars[i].va);
+        int on = 0;
+        for (int n = 0; n < g_sb2Bars[i].leds; n++)
+            on += led[n >> 3] >> (n & 7) & 1;
+        if (on)
+            bits |= 1u << (16 + i);
+        if (g_sb2Value >= 0)
+            wl_outputs_value(g_sb2Value + 16 + i, on * 255 / g_sb2Bars[i].leds);
+    }
+    wl_outputs_lamps(bits, 20);
+    return 1;
+}
+
+static void sb2_declare_lights(void)
+{
+    static const char *const lamps[20] = {WL_N("Lampe du bouton START"), WL_N("Lumière 1 (non vue au test)"), WL_N("Lampe du bouton VIEW"),
+                                          WL_N("Lumière 3 (non vue au test)"), WL_N("Plaque (Plate)"), WL_N("Lampe du bouton TUNES"),
+                                          WL_N("Leader"), WL_N("Haut (Top) 1"), WL_N("Haut (Top) 2"), WL_N("Haut (Top) 3"),
+                                          WL_N("Tableau de bord (Dash) 1"), WL_N("Caisson (Subwoofer) 1"), WL_N("Caisson (Subwoofer) 2"),
+                                          WL_N("Caisson (Subwoofer) 3"), WL_N("Tableau de bord (Dash) 2"), WL_N("Tableau de bord (Dash) 3"),
+                                          WL_N("Compteur (Speedo, 48 LED)"), WL_N("Feu de frein (Brake, 32 LED)"),
+                                          WL_N("Échappement (Tailpipe) 1, 16 LED"), WL_N("Échappement (Tailpipe) 2, 16 LED")};
+    static const char *names[20];
+    for (int i = 0; i < 20; i++)
+        names[i] = wl_tr(lamps[i]);
+    wl_outputs_name_lamps(WL_N("la carte LED série (LedDisplay)"), names, 20);
+    for (int i = 0; i < 20; i++)
+    {
+        int n = wl_outputs_declare_value(g_sb2ValueNames[i], i < 16 ? wl_tr("intensité (0-255)") : wl_tr("part des LED allumées (0-255)"), names[i]);
+        if (!i)
+            g_sb2Value = n;
+    }
+}
 
 // The game's input poll (its main loop and its test menus): our inputs written in its tables, on
 // the game's thread, before the game reads them (its press flags then cleared without a race)
@@ -1472,6 +1577,16 @@ static void __cdecl sb2_poll(void)
     for (int i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++)
         if (held(g_sb2Inputs, keys[i].input))
             down[keys[i].key] = 1;
+    if (*(volatile unsigned *)at(0x8e2b8c) == 2) // its serial LED board "disconnected" (absent): connected
+        *(volatile unsigned *)at(0x8e2b8c) = 1;
+    // In its service menu (its game mode 6, 0x8e2b48) the lever moves through it, pulled back
+    // (GearUp) down as VOL -, pushed (GearDown) up as VOL +, instead of shifting
+    if (*(volatile unsigned *)at(0x8e2b48) == 6)
+    {
+        down[0x0f] |= down[0x05];
+        down[0x0e] |= down[0xd0];
+        down[0x05] = down[0xd0] = 0;
+    }
     int brake = wl_input_get(&g_sb2Inputs[SB_BRAKE]);
     if (brake > 255 / 3)
         down[0x10] = 1;
@@ -1500,6 +1615,9 @@ static int install_superbikes2(void)
     if (!sites_ok(sites, 1) || !apply_fixes(SB2_FIXES, (int)(sizeof SB2_FIXES / sizeof SB2_FIXES[0]), "fix"))
         return 0;
     redirect(SB2_INPUT_POLL.va, (void *)sb2_poll, "input poll (the board's inputs in its tables)");
+    wl_hook_code(at(0x4bbc10), (void *)sb2_set_control, (void **)&oSb2Set, "SetControl (its lights)");
+    redirect(0x4ee890, (void *)sb2_led_update, "LedDisplay_Update (its lights, the serial LED board absent)");
+    sb2_declare_lights();
     wl_inputs_set_table(g_sb2Inputs, SB_COUNT);
     wl_game_set_boards("Controls on Raw Thrills H2O USB board (written in the game's input tables)", NULL);
     return 1;
@@ -1522,6 +1640,8 @@ enum
     DD_CRANK,
     DD_VOLUP,
     DD_VOLDOWN,
+    DD_GEARUP,   // the shift lever: the crank pulled back, in the service menu its down (pulled back) and up
+    DD_GEARDOWN,
     DD_COUNT
 };
 
@@ -1537,6 +1657,8 @@ static WlInput g_ddInputs[DD_COUNT] = {
     {"Crank", "Nitro", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeUp", "VolumeUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeDown", "VolumeDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"ShiftUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
+    {"ShiftDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static const Fix DD_FIXES[] = {
@@ -1549,6 +1671,9 @@ static const Fix DD_FIXES[] = {
     {{0x639b5c, {0x75, 0x2a}, 2}, {0xeb, 0x2a}, 2},
     {{0x6f236e, {0x8b, 0x46, 0x10}, 3}, {0x90, 0x90, 0x90}, 3},
     {{0x6fb88f, {0x75, 0x07}, 2}, {0x90, 0x90}, 2},
+    // the volume buttons only move through the service menu: outside it they no longer change the
+    // game's volume (its volume bar, +0x47060, left at once; the volume is Windows')
+    {{0x44707f, {0x83, 0x3d, 0x88, 0xc3, 0x98, 0x00, 0x00}, 7}, {0xe9, 0x2e, 0x02, 0x00, 0x00, 0x90, 0x90}, 7},
     // the developer keyboard's throttle and steering ramps: the floats are ours
     {{0x4514bb, {0xd9, 0x44, 0x24, 0x08}, 4}, {0x90, 0x90, 0x90, 0x90}, 4},
     {{0x4514c0, {0xd9, 0x5f, 0x48}, 3}, {0x90, 0x90, 0x90}, 3},
@@ -1562,6 +1687,24 @@ static const unsigned DD_LATCHES = 0x98c490;                        // test, ser
 static const unsigned DD_FORCE = 0x886ec4, DD_TRACK = 0x96f770;     // the race's wheel force, the track (8-14 mirrored)
 
 static volatile LONG g_ddKeyState; // bit 0 Space (START, the crank), bit 1 V (VIEW)
+
+// The screen shown (0x888df8, an object whose second virtual function gives its kind: mov eax, kind;
+// ret): 2 its service menu
+static int dd_in_service_menu(void)
+{
+    __try
+    {
+        void *screen = *(void *volatile *)at(0x888df8);
+        if (!screen)
+            return 0;
+        const unsigned char *f = (const unsigned char *)(*(void ***)screen)[1];
+        return f[0] == 0xB8 && f[5] == 0xC3 && *(const int *)(f + 1) == 2;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0; // a screen just gone
+    }
+}
 
 // The game's keys: Space and V from our inputs, every other key up (the PC's keyboard no longer
 // drives the game), for the game's calls
@@ -1591,14 +1734,19 @@ static DWORD WINAPI dd_thread(void *)
     int coinHeld = 0;
     for (;;)
     {
-        g_ddKeyState = (held(g_ddInputs, DD_START) || held(g_ddInputs, DD_CRANK) ? 1 : 0) | (held(g_ddInputs, DD_VIEW) ? 2 : 0);
         int c = held(g_ddInputs, DD_COIN);
         if (c && !coinHeld)
             coin(0);
         coinHeld = c;
+        // the lever: pulled back (GearUp) the crank pulled, as START and the crank (Space: CRANK
+        // BACKWARD; CRANK FORWARD is its cabinet board's only, no developer key gives it); in the
+        // service menu its navigation instead, pulled back down as VOLUME DOWN, pushed (GearDown) up
+        // as VOLUME UP
+        int menu = dd_in_service_menu(), leverBack = held(g_ddInputs, DD_GEARUP), leverForward = held(g_ddInputs, DD_GEARDOWN);
+        g_ddKeyState = (held(g_ddInputs, DD_START) || held(g_ddInputs, DD_CRANK) || (!menu && leverBack) ? 1 : 0) | (held(g_ddInputs, DD_VIEW) ? 2 : 0);
         static const int latches[4] = {DD_TEST, DD_SERVICE, DD_VOLUP, DD_VOLDOWN};
         for (int i = 0; i < 4; i++)
-            if (held(g_ddInputs, latches[i]))
+            if (held(g_ddInputs, latches[i]) || (menu && i == 2 && leverForward) || (menu && i == 3 && leverBack))
                 *(volatile unsigned *)at(DD_LATCHES + i * 4) = 1;
         *(volatile float *)at(DD_STEER) = wl_input_get(&g_ddInputs[DD_STEERING]) / 1000.0f; // -1 left
         *(volatile float *)at(DD_THROTTLE) = (wl_input_get(&g_ddInputs[DD_GAS]) - wl_input_get(&g_ddInputs[DD_BRAKE])) / 1000.0f;
@@ -2206,11 +2354,14 @@ static void rt_settings(void)
 // The cabinet's reboot after a change of the game's settings (the link's DIP switches, its machine
 // ID): ExitWindowsEx ends the game, the launcher starts it again (wl_system_reboot_restarts). The
 // Fast and the Furious's copy has its ExitWindowsEx removed, Super Bikes' and SuperCars' their reboot
-// function made a ret (the function returns, the game then stood still in an endless loop): that
-// function ends the game the same way
+// function made a ret (the function returns, the game then stood still in an endless loop), Super
+// Bikes 2's its ExitWindowsEx jumped over: that function (its endless wait) ends the game the same way
 static const Site FNF_REBOOT = {0x477b90, {0x83, 0xec, 0x14, 0x8d, 0x44, 0x24, 0x00, 0x56}, 8};
 static const Site SB_REBOOT = {0x450b10, {0xc3, 0x90, 0x90, 0x56, 0xc7, 0x44, 0x24, 0x04}, 8};
 static const Site SC_REBOOT = {0x460b30, {0xc3, 0x90, 0x90, 0x68, 0xb4, 0xa0, 0x62, 0x00}, 8};
+// Super Bikes 2's: its ExitWindowsEx jumped over (+0x69874), then an endless Sleep (+0x6989a, the
+// screen "Rebooting!!!" left): the game ends there
+static const Site SB2_REBOOT = {0x46989a, {0x8b, 0x35, 0x7c, 0x71, 0x71, 0x00, 0x6a, 0x64}, 8};
 
 static void __cdecl rt_reboot(void)
 {
@@ -2271,8 +2422,30 @@ int wl_game_rawthrills(const wchar_t *exePath, const char **name, const char **t
     case FAM_JAMMA:
     case FAM_NICKTOONS:
         ok = install_jamma(k->jamma, k->family == FAM_NICKTOONS);
+        if (ok && k->jamma == &g_superbikes)
+        {
+            // as Drift's (+0x4c251, the volume change at the buttons' repeat; its menus: VIEW up,
+            // TUNES down)
+            static const Fix SB_VOLUME[] = {{{0x44c251, {0x68, 0x0f, 0x10, 0x00, 0x00}, 5}, {0xe9, 0x9f, 0x00, 0x00, 0x00}, 5}};
+            apply_fixes(SB_VOLUME, 1, "volume buttons kept to the service menu");
+        }
+        if (ok && k->jamma == &g_fnf)
+        {
+            // The volume buttons only move through the service menu (with VIEW up, BUTTON 3 down,
+            // START enters, TUNES goes back): outside it they no longer change the game's volume
+            // (+0x41490: VOLUME DOWN, then UP, call the volume change +0x56040; jumped over to its
+            // next input; the volume is Windows')
+            static const Fix FNF_VOLUME[] = {{{0x4414ac, {0x68, 0x0f, 0x10, 0x00, 0x00}, 5}, {0xe9, 0x81, 0x00, 0x00, 0x00}, 5}};
+            apply_fixes(FNF_VOLUME, 1, "volume buttons kept to the service menu");
+        }
         if (ok && k->jamma == &g_drift)
         {
+            // The volume buttons only move through the service menu (with VIEW up, BUTTON 3 down):
+            // outside it they no longer change the game's volume (+0x5794d: VOLUME DOWN, then UP held,
+            // the volume change +0x6f2e0 at their repeat; jumped over to its next input; the volume is
+            // Windows')
+            static const Fix DRIFT_VOLUME[] = {{{0x45794d, {0x68, 0x0f, 0x10, 0x00, 0x00}, 5}, {0xe9, 0x9f, 0x00, 0x00, 0x00}, 5}};
+            apply_fixes(DRIFT_VOLUME, 1, "volume buttons kept to the service menu");
             // Its reading of the board's switches at the start (+0x459ea0: the networking flag 0x1000
             // from switch 8, the machine ID from 1-3, waiting for the board's answer) not called in
             // this copy (its call at +0x4556ea made NOPs): called again, the link possible
@@ -2331,7 +2504,9 @@ int wl_game_rawthrills(const wchar_t *exePath, const char **name, const char **t
     wl_game_on_settings(rt_settings);
     // a change of its settings (the link, the machine ID) taken at a reboot of the cabinet: the game started again
     wl_system_reboot_restarts();
-    const Site *reboot = k->jamma == &g_fnf ? &FNF_REBOOT : k->jamma == &g_superbikes ? &SB_REBOOT : k->family == FAM_SUPERCARS ? &SC_REBOOT : NULL;
+    const Site *reboot = k->jamma == &g_fnf ? &FNF_REBOOT : k->jamma == &g_superbikes ? &SB_REBOOT : k->family == FAM_SUPERCARS ? &SC_REBOOT
+                       : k->family == FAM_SUPERBIKES2                             ? &SB2_REBOOT
+                                                                                  : NULL;
     if (reboot && site_ok(reboot))
         redirect(reboot->va, (void *)rt_reboot, "the cabinet's reboot (the game ended, started again)");
     if (wl_patch_iat(GetModuleHandleW(NULL), "USER32.dll", "EnumWindows", (void *)rt_enum_windows, (void **)&oEnumWindows))

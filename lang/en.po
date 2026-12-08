@@ -353,6 +353,14 @@ msgstr "Game volume (%)"
 msgid "Le volume du jeu dans le mélangeur de Windows ; le jeu y met lui-même celui de son menu de test, très bas sur une borne. 0 : celui du jeu."
 msgstr "The game's volume in Windows' mixer; the game itself puts its test menu's there, very low on a cabinet. 0: the game's."
 
+#: src/common/gameoptions.cpp:373
+msgid "Gain du son (dB)"
+msgstr "Sound gain (dB)"
+
+#: src/common/gameoptions.cpp:374
+msgid "Les sons du jeu plus forts d'autant (jusqu'au plein volume de DirectSound). Monter d'abord BGM et SE VOLUME dans le menu de test du jeu (plein volume à 18 ; 8 en usine, 17 dB en dessous). 0 : tels quels."
+msgstr "The game's sounds that much louder (up to DirectSound's full volume). Raise BGM and SE VOLUME in the game's test menu first (full volume at 18; 8 from the factory, 17 dB down). 0: as they are."
+
 #: src/common/lang.cpp:614
 #, c-format
 msgid "Automatique (%s)"
@@ -747,9 +755,7 @@ msgstr "Read the keyboard in the background"
 
 #: src/hook/menu.cpp:1187
 msgid "Les touches (Échap d'ExitGame comprise) lues même quand la fenêtre d'un autre programme est devant, comme les manettes le sont toujours."
-msgstr ""
-"The keys (ExitGame's Escape included) read even while another program's window is in front, as the "
-"controllers always are."
+msgstr "The keys (ExitGame's Escape included) read even while another program's window is in front, as the controllers always are."
 
 #: src/hook/menu.cpp:1200
 msgid "Ce que reçoit le jeu"
@@ -1336,7 +1342,7 @@ msgstr "blue"
 msgid "Carte LED 837-15070 (mode Cabinet) : LED %d, %s, 0 éteinte à 255"
 msgstr "LED board 837-15070 (Cabinet mode): LED %d, %s, 0 off to 255"
 
-#: src/hook/games/alls.cpp:1013 src/hook/games/alls.cpp:1022 src/hook/games/stormracer.cpp:656
+#: src/hook/games/alls.cpp:1013 src/hook/games/alls.cpp:1022 src/hook/games/rawthrills.cpp:1556 src/hook/games/stormracer.cpp:656 src/hook/games/taito.cpp:259
 msgid "intensité (0-255)"
 msgstr "intensity (0-255)"
 
@@ -1432,6 +1438,94 @@ msgstr "Wheel's motor board"
 msgid "Lecteur de cartes"
 msgstr "Card reader"
 
+#: src/hook/games/rawthrills.cpp:1543
+msgid "Lampe du bouton START"
+msgstr "START button lamp"
+
+#: src/hook/games/rawthrills.cpp:1543
+msgid "Lumière 1 (non vue au test)"
+msgstr "Light 1 (not seen in the test)"
+
+#: src/hook/games/rawthrills.cpp:1543
+msgid "Lampe du bouton VIEW"
+msgstr "VIEW button lamp"
+
+#: src/hook/games/rawthrills.cpp:1544
+msgid "Lumière 3 (non vue au test)"
+msgstr "Light 3 (not seen in the test)"
+
+#: src/hook/games/rawthrills.cpp:1544
+msgid "Plaque (Plate)"
+msgstr "Plate"
+
+#: src/hook/games/rawthrills.cpp:1544
+msgid "Lampe du bouton TUNES"
+msgstr "TUNES button lamp"
+
+#: src/hook/games/rawthrills.cpp:1545
+msgid "Leader"
+msgstr "Leader"
+
+#: src/hook/games/rawthrills.cpp:1545
+msgid "Haut (Top) 1"
+msgstr "Top 1"
+
+#: src/hook/games/rawthrills.cpp:1545
+msgid "Haut (Top) 2"
+msgstr "Top 2"
+
+#: src/hook/games/rawthrills.cpp:1545
+msgid "Haut (Top) 3"
+msgstr "Top 3"
+
+#: src/hook/games/rawthrills.cpp:1546
+msgid "Tableau de bord (Dash) 1"
+msgstr "Dash 1"
+
+#: src/hook/games/rawthrills.cpp:1546
+msgid "Caisson (Subwoofer) 1"
+msgstr "Subwoofer 1"
+
+#: src/hook/games/rawthrills.cpp:1546
+msgid "Caisson (Subwoofer) 2"
+msgstr "Subwoofer 2"
+
+#: src/hook/games/rawthrills.cpp:1547
+msgid "Caisson (Subwoofer) 3"
+msgstr "Subwoofer 3"
+
+#: src/hook/games/rawthrills.cpp:1547
+msgid "Tableau de bord (Dash) 2"
+msgstr "Dash 2"
+
+#: src/hook/games/rawthrills.cpp:1547
+msgid "Tableau de bord (Dash) 3"
+msgstr "Dash 3"
+
+#: src/hook/games/rawthrills.cpp:1548
+msgid "Compteur (Speedo, 48 LED)"
+msgstr "Speedo (48 LEDs)"
+
+#: src/hook/games/rawthrills.cpp:1548
+msgid "Feu de frein (Brake, 32 LED)"
+msgstr "Brake light (32 LEDs)"
+
+#: src/hook/games/rawthrills.cpp:1549
+msgid "Échappement (Tailpipe) 1, 16 LED"
+msgstr "Tailpipe 1 (16 LEDs)"
+
+#: src/hook/games/rawthrills.cpp:1549
+msgid "Échappement (Tailpipe) 2, 16 LED"
+msgstr "Tailpipe 2 (16 LEDs)"
+
+#: src/hook/games/rawthrills.cpp:1553
+msgid "la carte LED série (LedDisplay)"
+msgstr "the serial LED board (LedDisplay)"
+
+#: src/hook/games/rawthrills.cpp:1556
+msgid "part des LED allumées (0-255)"
+msgstr "share of LEDs lit (0-255)"
+
 #: src/hook/games/stormracer.cpp:650
 msgid "la carte USB d'E/S, UsbIO_SetLedLightStatu (usb_io.dll)"
 msgstr "the USB I/O board, UsbIO_SetLedLightStatu (usb_io.dll)"
@@ -1441,7 +1535,63 @@ msgstr "the USB I/O board, UsbIO_SetLedLightStatu (usb_io.dll)"
 msgid "Lumière PWM %d de la carte USB d'E/S, UsbIO_SetPWMLightStatu (usb_io.dll), 0 éteinte à 255"
 msgstr "PWM light %d of the USB I/O board, UsbIO_SetPWMLightStatu (usb_io.dll), 0 off to 255"
 
-#: src/hook/games/taito.cpp:1751 src/hook/games/taito.cpp:1788
+#: src/hook/games/taito.cpp:254
+msgid "Lampe du bouton START, 0 éteinte à 255"
+msgstr "The START button's lamp, 0 off to 255"
+
+#: src/hook/games/taito.cpp:254
+msgid "Sortie analogique JVS 1"
+msgstr "JVS analog output 1"
+
+#: src/hook/games/taito.cpp:255
+msgid "Sortie analogique JVS 2"
+msgstr "JVS analog output 2"
+
+#: src/hook/games/taito.cpp:255
+msgid "Lampe du bouton PATO (rouge), 0 éteinte à 255"
+msgstr "The PATO button's lamp (red), 0 off to 255"
+
+#: src/hook/games/taito.cpp:256
+msgid "Sortie analogique JVS 4 (allumée pendant l'attente)"
+msgstr "JVS analog output 4 (lit during the attract)"
+
+#: src/hook/games/taito.cpp:256
+msgid "Sortie analogique JVS 5"
+msgstr "JVS analog output 5"
+
+#: src/hook/games/taito.cpp:264
+msgid "PATO LIGHT 1"
+msgstr "PATO LIGHT 1"
+
+#: src/hook/games/taito.cpp:264
+msgid "PATO LIGHT 2"
+msgstr "PATO LIGHT 2"
+
+#: src/hook/games/taito.cpp:264
+msgid "PATO LIGHT 3"
+msgstr "PATO LIGHT 3"
+
+#: src/hook/games/taito.cpp:265
+msgid "PATO LIGHT 4"
+msgstr "PATO LIGHT 4"
+
+#: src/hook/games/taito.cpp:265
+msgid "PATO LIGHT 5"
+msgstr "PATO LIGHT 5"
+
+#: src/hook/games/taito.cpp:265
+msgid "PATO LIGHT 6"
+msgstr "PATO LIGHT 6"
+
+#: src/hook/games/taito.cpp:269
+msgid "Toujours allumée"
+msgstr "Always lit"
+
+#: src/hook/games/taito.cpp:270
+msgid "Moteur du volant"
+msgstr "Steering motor"
+
+#: src/hook/games/taito.cpp:1829 src/hook/games/taito.cpp:1866
 msgid "Carte du volant"
 msgstr "Wheel's board"
 
@@ -1891,6 +2041,9 @@ msgstr "windowsloader %s %s — game selection"
 #: src/launcher/picker.cpp:1039
 msgid "Impossible d'ouvrir la fenêtre de choix du jeu (Direct3D 11)."
 msgstr "Cannot open the game selection window (Direct3D 11)."
+
+#~ msgid "Les sons du jeu plus forts d'autant (jusqu'au plein volume de DirectSound) : il les joue 5 à 17 dB en dessous, plus bas que les autres jeux. 0 : tels quels."
+#~ msgstr "The game's sounds that much louder (up to DirectSound's full volume): it plays them 5 to 17 dB down, lower than the other games. 0: as they are."
 
 #~ msgid "Force du moteur dans l'autre sens"
 #~ msgstr "Motor force the other way"
