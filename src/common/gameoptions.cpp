@@ -46,17 +46,20 @@ const WlOptionChoice g_wlCameraChoicesBase[] = {
 const char g_wlNfcLabel[] = WL_N("Lecteur de cartes");
 const char g_wlNfcHelp[] =
     WL_N("Émulé : la carte des options du jeu, posée par Insert (ou P1_Card). Les autres : une vraie carte (Aime, Banapass, FeliCa) "
-         "posée sur un vrai lecteur du PC : PC/SC (ACR122U, Sony RC-S300 ou RC-S380...), une carte PN532 sur un port série, ou un "
-         "lecteur Aime de Sega (ou Arduino) sur un port série. Pris au prochain lancement.");
+         "posée sur un vrai lecteur du PC : PC/SC (ACR122U, Sony RC-S300 ou RC-S380...), une carte PN532 sur un port série, un "
+         "lecteur Aime de Sega (ou Arduino) sur un port série, ou un AIC Pico (lecteur Raspberry Pi Pico de whowechina). Pris au "
+         "prochain lancement.");
 const char g_wlNfcDeviceLabel[] = WL_N("Nom du lecteur ou port série");
 const char g_wlNfcDeviceHelp[] =
     WL_N("PC/SC : une partie du nom du lecteur (ACR122), vide pour le premier trouvé. PN532 et lecteur Sega : son port, COM5 (COM5:38400 "
-         "pour une autre vitesse que 115200). Pris au prochain lancement.");
+         "pour une autre vitesse que 115200). AIC Pico : vide pour trouver tout seul son port « AIC Pico AIME Port », ou ce port. Pris "
+         "au prochain lancement.");
 const WlOptionChoice g_wlNfcChoices[] = {
     {"EMULATED", WL_N("Carte émulée (Insert)")},
     {"PCSC", WL_N("Vrai lecteur PC/SC")},
     {"PN532", WL_N("Vrai lecteur PN532 (port série)")},
     {"SEGA", WL_N("Vrai lecteur Aime de Sega (port série)")},
+    {"PICO", WL_N("Vrai lecteur AIC Pico (USB)")},
     {NULL, NULL},
 };
 

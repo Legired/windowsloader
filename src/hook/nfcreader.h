@@ -20,8 +20,11 @@
 //                       PN532: an NXP PN532 board on a serial port (HSU, 115200 bauds)
 //                       SEGA: a Sega Aime reader on a serial port (837-15396, 837-15286, or an
 //                       Arduino one speaking its protocol), 115200 bauds
+//                       PICO: an AIC Pico (whowechina/aic_pico, a Raspberry Pi Pico with a PN532 or a
+//                       PN5180) on its "AIC Pico AIME Port", spoken to in the Sega reader's protocol
 //   CARD_READER_DEVICE  PCSC: a part of the reader's name, empty for the first one; PN532 and SEGA:
-//                       the port, COM5 (COM5:38400 for another speed)
+//                       the port, COM5 (COM5:38400 for another speed); PICO: empty to find the Pico's
+//                       AIME port by itself (USB VID CAFF, interface 5), or its port
 // The cards: a MIFARE Classic Aime or Banapass (its access code read from block 2, bytes 6 to 15,
 // with the Aime's or the Banapass's key), or a FeliCa (Amusement IC Aime, Banapass, any FeliCa: its
 // IDm; its access code the IDm in decimal, as ArcServer and ARTEMiS make it). The reader is read by a
@@ -38,7 +41,8 @@ enum
     WL_NFC_EMULATED,
     WL_NFC_PCSC,
     WL_NFC_PN532,
-    WL_NFC_SEGA
+    WL_NFC_SEGA,
+    WL_NFC_PICO
 };
 
 enum
@@ -77,3 +81,8 @@ void wl_nfc_access_digits(const WlNfcCard *card, char out[21]);
 
 // The card's ID as 32 hex digits, its UID or IDm then zeros (a Banapass's "chip ID")
 void wl_nfc_chip_hex(const WlNfcCard *card, char out[33]);
+
+// The colour the game gives the reader's LEDs (its LED board, address 8, colour 81): sent to a Sega
+// reader or an AIC Pico from then on, in place of the loader's own colours (blue waiting, green while a
+// card read is on it, red while a card not read is)
+void wl_nfc_led(unsigned char r, unsigned char g, unsigned char b);
