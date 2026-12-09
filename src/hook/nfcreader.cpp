@@ -938,7 +938,7 @@ static void sega_put(unsigned char *f, int *n, unsigned char b)
 }
 
 // The LEDs: the game's colour (wl_nfc_led) when it gives one, else the loader's own (blue waiting,
-// green 1.5 s for a card read, red for a card whose blocks could not be read). The AIC Pico, as a
+// green while a card read is on the reader, red while a card whose blocks could not be read is). The AIC Pico, as a
 // Sega reader, keeps its own (red) until it is told one
 static volatile LONG g_ledGame; // 0x1000000 | RGB once the game gave a colour
 
@@ -1077,12 +1077,11 @@ static void sega_loop(HANDLE h)
     if (sega_request(h, 0x32, NULL, 0, a, &an, 500) >= 0)
         wl_log("nfc: %s reader, hardware %.*s", g_mode == WL_NFC_PICO ? "AIC Pico (Sega protocol)" : "Sega", an, (const char *)a);
     LONG ledSent = -1, flash = 0;
-    DWORD flashUntil = 0;
     int hadCard = 0;
     for (;;)
     {
         static const unsigned char both = 0x03; // MIFARE and FeliCa
-        LONG game = g_ledGame, led = game ? game & 0xFFFFFF : (LONG)(GetTickCount() - flashUntil) < 0 ? flash : 0x0000C0;
+        LONG game = g_ledGame, led = game ? game & 0xFFFFFF : hadCard ? flash : 0x0000FF;
         if (led != ledSent)
         {
             if (!sega_led(h, led))
@@ -1133,11 +1132,8 @@ static void sega_loop(HANDLE h)
                 if (!c.blocksRead)
                     memset(c.blocks, 0, sizeof c.blocks);
             }
-            if (!hadCard) // a card just put on: green read, red not read
-            {
+            if (!hadCard) // a card just put on: green read, red not read, while it stays on
                 flash = c.type == WL_NFC_FELICA || c.blocksRead ? 0x00FF00 : 0xFF0000;
-                flashUntil = GetTickCount() + 1500;
-            }
             hadCard = 1;
             publish(&c);
         }
