@@ -142,22 +142,6 @@ static void access_code(char *out, size_t size)
     else
     {
         wl_settings_get(SECTION, "AIME_ACCESS_CODE", "", raw, sizeof raw);
-        // The old default (), written by the launcher's options window of
-        // earlier builds into every player's settings file: the test card, nobody's own, taken as
-        // no card set (else every player without a card would play on that same card)
-        char digits[24];
-        size_t d = 0;
-        for (const char *p = raw; *p && d < 20; p++)
-            if (*p >= '0' && *p <= '9')
-                digits[d++] = *p;
-        digits[d] = 0;
-        if (!strcmp(digits, ""))
-        {
-            static LONG told;
-            if (!InterlockedExchange(&told, 1))
-                wl_log("card unit: AIME_ACCESS_CODE is the old default (): taken as no card set (guest play)");
-            raw[0] = 0;
-        }
     }
     size_t n = 0;
     for (const char *p = raw; *p && n + 1 < size && n < 20; p++)
