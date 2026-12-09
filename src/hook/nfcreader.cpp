@@ -937,6 +937,34 @@ static void sega_put(unsigned char *f, int *n, unsigned char b)
     f[(*n)++] = b;
 }
 
+// The LEDs: the game's colour (wl_nfc_led) when it gives one, else the loader's own (blue waiting,
+// green 1.5 s for a card read, red for a card whose blocks could not be read). The AIC Pico, as a
+// Sega reader, keeps its own (red) until it is told one
+static volatile LONG g_ledGame; // 0x1000000 | RGB once the game gave a colour
+
+void wl_nfc_led(unsigned char r, unsigned char g, unsigned char b)
+{
+    InterlockedExchange(&g_ledGame, 0x1000000 | r << 16 | g << 8 | b);
+}
+
+// Colour 81 to the LED board (address 8): no answer
+static int sega_led(HANDLE h, LONG rgb)
+{
+    unsigned char raw[8] = {8, 0x08, ++g_segaSeq, 0x81, 3, (unsigned char)(rgb >> 16), (unsigned char)(rgb >> 8),
+                            (unsigned char)rgb},
+                  f[20];
+    int fn = 0;
+    unsigned char sum = 0;
+    f[fn++] = 0xE0;
+    for (int i = 0; i < 8; i++)
+    {
+        sum += raw[i];
+        sega_put(f, &fn, raw[i]);
+    }
+    sega_put(f, &fn, sum);
+    return serial_write(h, f, fn);
+}
+
 // A request to the NFC part (address 0): the answer's status, its payload in out (*outLength); -1 none, -2 the port lost
 static int sega_request(HANDLE h, unsigned char cmd, const unsigned char *payload, int n, unsigned char *out, int *outLength, DWORD timeoutMs)
 {
@@ -1048,9 +1076,19 @@ static void sega_loop(HANDLE h)
     an = sizeof a;
     if (sega_request(h, 0x32, NULL, 0, a, &an, 500) >= 0)
         wl_log("nfc: %s reader, hardware %.*s", g_mode == WL_NFC_PICO ? "AIC Pico (Sega protocol)" : "Sega", an, (const char *)a);
+    LONG ledSent = -1, flash = 0;
+    DWORD flashUntil = 0;
+    int hadCard = 0;
     for (;;)
     {
         static const unsigned char both = 0x03; // MIFARE and FeliCa
+        LONG game = g_ledGame, led = game ? game & 0xFFFFFF : (LONG)(GetTickCount() - flashUntil) < 0 ? flash : 0x0000C0;
+        if (led != ledSent)
+        {
+            if (!sega_led(h, led))
+                return;
+            ledSent = led;
+        }
         an = sizeof a;
         if (sega_request(h, 0x40, &both, 1, a, &an, 300) == -2)
             return;
@@ -1095,10 +1133,19 @@ static void sega_loop(HANDLE h)
                 if (!c.blocksRead)
                     memset(c.blocks, 0, sizeof c.blocks);
             }
+            if (!hadCard) // a card just put on: green read, red not read
+            {
+                flash = c.type == WL_NFC_FELICA || c.blocksRead ? 0x00FF00 : 0xFF0000;
+                flashUntil = GetTickCount() + 1500;
+            }
+            hadCard = 1;
             publish(&c);
         }
         else
+        {
+            hadCard = 0;
             publish(NULL);
+        }
         an = sizeof a;
         sega_request(h, 0x41, NULL, 0, a, &an, 300);
         Sleep(200);
