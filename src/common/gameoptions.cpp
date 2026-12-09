@@ -383,7 +383,8 @@ static const WlGameOption g_id8Options[] = {
      0, "8088", 1, NULL},
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
      WL_N("Les 20 chiffres de ta carte. Insert pose ta carte Initial D dans le lecteur : ses données sont sur ArcServer (copie dans le "
-          "dossier du jeu, cards\\). Sans carte encore, achète-en une dans le jeu : elle sera gardée sous ce numéro."),
+          "dossier du jeu, cards\\). Vide : pas de carte, on joue en invité (Insert ne fait rien) ; une carte achetée dans le jeu "
+          "reçoit alors un numéro à elle, écrit ici."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     WL_CARD_READER_OPTIONS,
     {"FREE_PLAY", WL_N("Jeu gratuit"),

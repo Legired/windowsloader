@@ -47,6 +47,9 @@
 // in the game: the stocker's next card is a blank one, the game writes it, and the card ejected is
 // sent to ArcServer (PUT) under that access code. A copy is kept beside the game (cards\<code>.bin),
 // read when the server cannot be reached (TITLE_SERVER LOCAL: only that copy).
+// No access code set (AIME_ACCESS_CODE empty, the default): no card is ever put in, Insert does
+// nothing, the player plays as a guest (or buys a card: a new access code is then made for it and
+// written to the settings file, so that nobody else's card is ever loaded or overwritten).
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -125,21 +128,55 @@ static void blank_card(void)
 // ------------------------------------------------------------------------------
 // The real reader's card's access code, when CARD_READER chose one (nfcreader.h): the card put on it
 static char g_realCode[24];
+// The access code made for a card bought with none set (new_code), until the settings file has it
+static char g_newCode[24];
 
+// The player's access code, 20 digits; "" when none is set: a guest, no card of anybody's put in
 static void access_code(char *out, size_t size)
 {
     char raw[64];
     if (g_realCode[0])
         snprintf(raw, sizeof raw, "%s", g_realCode);
+    else if (g_newCode[0])
+        snprintf(raw, sizeof raw, "%s", g_newCode);
     else
         wl_settings_get(SECTION, "AIME_ACCESS_CODE", "", raw, sizeof raw);
     size_t n = 0;
     for (const char *p = raw; *p && n + 1 < size && n < 20; p++)
         if (*p >= '0' && *p <= '9')
             out[n++] = *p;
+    if (n == 0)
+    {
+        if (size)
+            out[0] = 0;
+        return;
+    }
     while (n < 20 && n + 1 < size)
         out[n++] = '0';
     out[n] = 0;
+}
+
+// A card bought with no access code set: a new one for this player (5370 and 16 random digits),
+// written to the settings file so that Insert puts that card back in at the next game
+static void new_code(char *out, size_t size)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    unsigned long long x = (unsigned long long)t.QuadPart ^ ((unsigned long long)GetTickCount() << 32) ^ GetCurrentProcessId();
+    char code[24] = "5370";
+    for (int i = 4; i < 20; i++)
+    {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        code[i] = (char)('0' + x % 10);
+    }
+    code[20] = 0;
+    snprintf(g_newCode, sizeof g_newCode, "%s", code);
+    snprintf(out, size, "%s", code);
+    int saved = wl_settings_write(wl_settings_file(), SECTION, "AIME_ACCESS_CODE", code);
+    wl_log("card unit: no card number set: the card bought is kept under a new one, %s%s", code,
+           saved ? " (written to the settings file, AIME_ACCESS_CODE)" : " (the settings file could not be written: note it down)");
 }
 
 static int server_on(void)
@@ -297,7 +334,13 @@ static void save_card(const char *why)
     if (g_cardPlayer)
         snprintf(s->code, sizeof s->code, "%s", g_cardCode);
     else
+    {
         access_code(s->code, sizeof s->code);
+        if (!s->code[0])
+            new_code(s->code, sizeof s->code);
+        // The card just bought is this player's from now on
+        snprintf(g_cardCode, sizeof g_cardCode, "%s", s->code);
+    }
     memcpy(s->card, g_card, CARD_SIZE);
     s->seq = InterlockedIncrement(&g_saveSeq);
     g_cardDirty = 0;
@@ -324,6 +367,12 @@ static DWORD WINAPI insert_thread(LPVOID)
 {
     char code[24];
     access_code(code, sizeof code);
+    if (!code[0])
+    {
+        wl_log("card unit: Insert: no card number set (AIME_ACCESS_CODE empty): no card put in, the player plays as a guest");
+        InterlockedExchange(&g_insertHeld, 0);
+        return 0;
+    }
     unsigned char *card = (unsigned char *)malloc(CARD_SIZE);
     int found = 0;
     if (server_on())
@@ -697,8 +746,12 @@ int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title
             wl_log("card unit: picodaemon's waits between the unit's answers cut to a tenth");
         CloseHandle(CreateThread(NULL, 0, key_thread, NULL, 0, NULL));
         CloseHandle(CreateThread(NULL, 0, autosave_thread, NULL, 0, NULL));
-        wl_log("game: the card reader-writer's daemon (picodaemon.exe): Insert puts card %s in (%s)", code,
-               server_on() ? "kept on ArcServer" : "kept beside the game");
+        if (code[0])
+            wl_log("game: the card reader-writer's daemon (picodaemon.exe): Insert puts card %s in (%s)", code,
+                   server_on() ? "kept on ArcServer" : "kept beside the game");
+        else
+            wl_log("game: the card reader-writer's daemon (picodaemon.exe): no card number set (AIME_ACCESS_CODE): "
+                   "guest play, Insert puts no card in");
     }
     else
         wl_log("game: the card reader-writer's daemon (picodaemon.exe), no card inserted");
