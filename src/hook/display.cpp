@@ -128,6 +128,8 @@ static HMONITOR chosen_monitor(void)
     return MonitorFromWindow(g_wnd, MONITOR_DEFAULTTOPRIMARY);
 }
 static int g_windowVsync = 1;      // [Display] WINDOW_VSYNC: a game in a window waits for the screen in its Present
+static volatile LONG g_vsync;      // [Display] VSYNC (WlVsync)
+static const char *const g_vsyncNames[WL_VSYNC_COUNT] = {"GAME", "ON", "OFF"};
 static volatile LONG g_showFrame;  // [Display] SHOW_FRAME: the frame's number in the window's title
 static volatile LONG g_keepActive = 1; // [Display] KEEP_ACTIVE: the game never told it lost the activation
 static int g_hideCursor = 1;           // [Display] HIDE_CURSOR: no mouse pointer over a full screen picture
@@ -220,11 +222,19 @@ static const char *g_defaults =
     "# screen's rate. For a game held under 60 fps by its Present's wait. Default: true\r\n"
     "WINDOW_VSYNC = true\r\n"
     "\r\n"
+    "# The wait for the screen's refresh. GAME: the one the game asks. ON: every frame waits for the\r\n"
+    "# screen even when the game asks none (no tearing, a game that presents too fast held to the screen's\r\n"
+    "# rate). OFF: no wait. Direct3D 11 at once, Direct3D 9 at the game's next start. Default: GAME\r\n"
+    "VSYNC = GAME\r\n"
+    "\r\n"
     "[Input]\r\n"
     "# The settings menu's controls page numbers a joystick's buttons from 1, as Windows and vJoy do (true),\r\n"
     "# or from 0, as SDL and controls.ini do (false). controls.ini keeps SDL's numbers either way: \"Bouton 1\"\r\n"
     "# is JOY0_BUTTON_0 there. Default: true\r\n"
     "BUTTONS_FROM_ONE = true\r\n"
+    "# true: the keyboard's keys (ExitGame's Escape too) are read even while another program's window is in\r\n"
+    "# front (a cabinet's front end); the joysticks always are. false: only while the game's is. Default: false\r\n"
+    "KEYBOARD_BACKGROUND = false\r\n"
     "\r\n"
     "[Emulation]\r\n"
     "# true: the game's JVS I/O board is emulated (the controls). false: the game's JVS port goes to a real\r\n"
@@ -388,6 +398,11 @@ void wl_display_load(void)
     g_windowVsync = wl_settings_get_bool("Display", "WINDOW_VSYNC", 1);
     if (!g_windowVsync)
         wl_log("display: WINDOW_VSYNC false: a game in a window presents without waiting for the screen");
+    wl_settings_get("Display", "VSYNC", "GAME", v, sizeof v);
+    g_vsync = name_index(g_vsyncNames, WL_VSYNC_COUNT, v, WL_VSYNC_GAME);
+    if (g_vsync != WL_VSYNC_GAME)
+        wl_log("display: VSYNC %s: %s", g_vsyncNames[g_vsync],
+               g_vsync == WL_VSYNC_ON ? "every frame waits for the screen" : "no frame waits for the screen");
     char mon[16];
     wl_settings_get("Display", "MONITOR", "AUTO", mon, sizeof mon);
     g_monitor = atoi(mon) > 0 ? atoi(mon) : 0;
@@ -425,6 +440,7 @@ int wl_display_save(const wchar_t *file)
     ok &= wl_settings_write(file, "Display", "DISPLAY_MODE", g_modeNames[g_modeChosen]);
     ok &= wl_settings_write(file, "Display", "SHOW_FRAME", g_showFrame ? "true" : "false");
     ok &= wl_settings_write(file, "Display", "KEEP_ACTIVE", g_keepActive ? "true" : "false");
+    ok &= wl_settings_write(file, "Display", "VSYNC", g_vsyncNames[g_vsync]);
     snprintf(n, sizeof n, "%d", g_nextW);
     ok &= wl_settings_write(file, "Display", "WIDTH", g_nextW > 0 ? n : "AUTO");
     snprintf(n, sizeof n, "%d", g_nextH);
@@ -494,6 +510,17 @@ void wl_display_set_crop(int position, int barrel, int center, int radius)
 int wl_display_window_vsync(void)
 {
     return g_windowVsync;
+}
+
+int wl_display_vsync(void)
+{
+    return (int)g_vsync;
+}
+
+void wl_display_set_vsync(int vsync)
+{
+    if (vsync >= 0 && vsync < WL_VSYNC_COUNT && InterlockedExchange(&g_vsync, vsync) != vsync)
+        wl_log("display: VSYNC %s (the menu)", g_vsyncNames[vsync]);
 }
 
 int wl_display_show_frame(void)
@@ -971,6 +998,13 @@ static void take_focus(HWND wnd)
             how = "input attached";
         }
     }
+    // Last, the way Alt+Tab switches (a program started from afar, a scheduled task: the front end
+    // in front kept refusing the two above)
+    if (!focus_is_ours())
+    {
+        SwitchToThisWindow(wnd, TRUE);
+        how = "switched to";
+    }
     if (focus_is_ours() && cursor_hidden())
         SetCursor(NULL);
     if (focus_is_ours() && told < 3)
@@ -1001,7 +1035,8 @@ static void focus_step(void)
     {
         g_focusUntil = 0;
         if (!focus_is_ours())
-            wl_log("display: the game's window is not in front (another program kept it): its keys are read once it is clicked");
+            wl_log("display: the game's window is not in front (another program kept it): its keys are read once it is clicked, ExitGame's "
+                   "until then");
         return;
     }
     if (focus_is_ours())
@@ -1183,6 +1218,27 @@ static int take_proc(HWND wnd)
     return 1;
 }
 
+// Alt+F4 (a cabinet's exit, BackForceFeeder's "Exit" sends it) or a WM_CLOSE sent to the game's
+// window, the one it draws in (a front end's exit): a game that ignores it (Ford Racing: its window kept, the race on;
+// Crazy Speed: its window closed, the game and its sound on) ends 1.5 s later, as by ExitGame
+static DWORD WINAPI close_watch(LPVOID what)
+{
+    Sleep(1500);
+    if (wl_menu_is_open())
+        return 0;
+    wl_log("display: %s: the game still runs 1.5 s later: it ends", (const char *)what);
+    TerminateProcess(GetCurrentProcess(), 0);
+    return 0;
+}
+
+static void close_watch_start(const char *what)
+{
+    static volatile LONG started;
+    HANDLE t;
+    if (!InterlockedExchange(&started, 1) && (t = CreateThread(NULL, 0, close_watch, (LPVOID)what, 0, NULL)) != NULL)
+        CloseHandle(t);
+}
+
 static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     // Alt+F4 quits. Any other close asked of the window (WM_CLOSE, the window menu's Close,
@@ -1206,6 +1262,10 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     log_window_event(h, msg, wp, lp);
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(lp & (1 << 30)))
         wl_controls_key_pressed((int)wp);
+    if (msg == WM_SYSKEYDOWN && wp == VK_F4 && (lp & (1 << 29)) && !(lp & (1 << 30)) && !wl_menu_is_open())
+        close_watch_start("Alt+F4");
+    else if ((msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE)) && h == g_wnd && !wl_menu_is_open())
+        close_watch_start(msg == WM_CLOSE ? "WM_CLOSE" : "SC_CLOSE");
     // A game that pauses when its window loses the activation (Sega Rally 3: its threads stopped, a
     // race's loading or the race itself frozen while another program's window is in front, until the
     // game's is clicked; Battle Gear 4 too): a cabinet's game runs on, the loss not passed on (KEEP_ACTIVE)

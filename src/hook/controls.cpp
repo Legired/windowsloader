@@ -24,6 +24,7 @@
 
 #include "controls.h"
 #include "ffb.h"
+#include "game.h"
 #include "hooks.h"
 #include "inputs.h"
 #include "io4in.h"
@@ -255,16 +256,33 @@ static int parse_source(const char *text, Source *s)
     return 0;
 }
 
+static int g_ownRead; // read_binding took a key of the game's own section
+
 static void read_binding(const char *section, const char *action, Binding *b)
 {
     memset(b, 0, sizeof *b);
     if (!action)
         return;
-    wchar_t ws[64], wk[96], wv[1024];
+    wchar_t ws[96], wk[96], wv[1024];
     char v[3 * 1024]; // 3 UTF-8 bytes at most per UTF-16 unit
-    MultiByteToWideChar(CP_UTF8, 0, section, -1, ws, 64);
     MultiByteToWideChar(CP_UTF8, 0, action, -1, wk, 96);
-    GetPrivateProfileStringW(ws, wk, L"", wv, 1024, g_ini);
+    // The game's own section first, [<section>.<game's short name>] ([Driving.swdc]): a key there
+    // replaces the section's for that game only (a cabinet's button another game uses for other
+    // things); the others from the section
+    char own[96];
+    snprintf(own, sizeof own, "%s.%s", section, wl_game_name());
+    MultiByteToWideChar(CP_UTF8, 0, own, -1, ws, 96);
+    GetPrivateProfileStringW(ws, wk, L"\x01", wv, 1024, g_ini);
+    if (wv[0] == 1 && !wv[1])
+    {
+        MultiByteToWideChar(CP_UTF8, 0, section, -1, ws, 96);
+        GetPrivateProfileStringW(ws, wk, L"", wv, 1024, g_ini);
+    }
+    else
+    {
+        g_ownRead = 1;
+        wl_log("controls: [%s] %s: the game's own", own, action);
+    }
     wl_u8(wv, v, sizeof v);
 
     char *ctx = NULL;
@@ -300,6 +318,27 @@ struct Device
 
 static Device g_players[MAX_PLAYERS];
 static int g_keyboardFocus;
+// [Input] KEYBOARD_BACKGROUND (false by default): the keyboard's keys (ExitGame's too) read whatever
+// window is in front, as the joysticks always are (a cabinet: a front end's window kept in front)
+static volatile LONG g_keyboardBackground = -1;
+
+int wl_controls_keyboard_background(void)
+{
+    if (g_keyboardBackground < 0)
+    {
+        InterlockedExchange(&g_keyboardBackground, wl_settings_get_bool("Input", "KEYBOARD_BACKGROUND", 0) ? 1 : 0);
+        wl_log("controls: [Input] KEYBOARD_BACKGROUND = %s", g_keyboardBackground ? "true (the keyboard read whatever window is in front)"
+                                                                                  : "false (the keyboard read while the game's window is in front)");
+    }
+    return (int)g_keyboardBackground;
+}
+
+void wl_controls_set_keyboard_background(int on)
+{
+    InterlockedExchange(&g_keyboardBackground, on ? 1 : 0);
+    wl_settings_write(wl_settings_file(), "Input", "KEYBOARD_BACKGROUND", on ? "true" : "false");
+    wl_log("menu: [Input] KEYBOARD_BACKGROUND = %s", on ? "true" : "false");
+}
 // Held to change g_players (the controls thread, exclusive) and by the settings menu to read them
 static SRWLOCK g_devicesLock = SRWLOCK_INIT;
 
@@ -656,11 +695,29 @@ static void assign_devices(void)
     ReleaseSRWLockExclusive(&g_devicesLock);
 }
 
+// The controllers connected at the last opening: SDL_Init announces them again
+// (SDL_EVENT_JOYSTICK_ADDED), which must not open them all a second time (closing and opening a
+// device again at once: vJoy's driver has been seen never to answer, the controls thread stuck)
+#define MAX_KNOWN 64
+static SDL_JoystickID g_known[MAX_KNOWN];
+static int g_knownCount;
+
+static int known_device(SDL_JoystickID id)
+{
+    for (int i = 0; i < g_knownCount; i++)
+        if (g_known[i] == id)
+            return 1;
+    return 0;
+}
+
 static void open_devices(void)
 {
     close_devices();
     int count = 0;
     SDL_JoystickID *ids = SDL_GetJoysticks(&count);
+    g_knownCount = 0;
+    for (int i = 0; ids && i < count && g_knownCount < MAX_KNOWN; i++)
+        g_known[g_knownCount++] = ids[i];
     if (!ids)
         return;
     int taken[64] = {0};
@@ -1160,6 +1217,7 @@ static void load_bindings(void)
     char s[96];
     read_binding("Common", "ExitGame", &g_exitGame);
     wl_log("controls: ExitGame = [Common] ExitGame (%d bindings)", g_exitGame.count);
+    wl_controls_keyboard_background(); // read and told once
     int ramp = GetPrivateProfileIntW(L"Config", L"Axis_Key_Ramp", 500, g_ini), back = GetPrivateProfileIntW(L"Config", L"Axis_Key_Return", 250, g_ini);
     InterlockedExchange(&g_keyRampMs, ramp < 0 ? 0 : ramp > 10000 ? 10000 : ramp);
     InterlockedExchange(&g_keyReturnMs, back < 0 ? 0 : back > 10000 ? 10000 : back);
@@ -1172,6 +1230,7 @@ static void load_bindings(void)
         if (!in->action)
             continue;
         const char *section = section_of(in);
+        g_ownRead = 0;
         read_binding(section, in->action, &b->main);
         if (in->type == WL_INPUT_AXIS)
         {
@@ -1191,7 +1250,11 @@ static void load_bindings(void)
         wchar_t key[96];
         swprintf(key, 96, L"%hs_DeadZone", bare);
         b->deadzone = GetPrivateProfileIntW(L"Config", key, in->type == WL_INPUT_SWITCH ? 0 : 500, g_ini) / 32767.0;
-        wl_log("controls: %s = [%s] %s (%d bindings)", in->name, section, in->action, b->main.count + b->low.count + b->high.count);
+        if (g_ownRead)
+            wl_log("controls: %s = [%s.%s] %s (%d bindings, the game's own section)", in->name, section, wl_game_name(), in->action,
+                   b->main.count + b->low.count + b->high.count);
+        else
+            wl_log("controls: %s = [%s] %s (%d bindings)", in->name, section, in->action, b->main.count + b->low.count + b->high.count);
     }
 }
 
@@ -1249,6 +1312,23 @@ void wl_controls_key_pressed(int vk)
         InterlockedExchange(&g_keyPresses[vk], 1);
 }
 
+// ExitGame's keys count while the game's window is in front, or before it has ever been: a front
+// end started from afar (a scheduled task, another session's program) keeps its own window in front
+// and Windows refuses the game's, whose Escape would otherwise end nothing. Once the game's window
+// has had the focus, another program's in front keeps them (not in agent mode: no window of its own)
+static int g_hadFocus;
+
+static int exit_keys_count(void)
+{
+    static int agent = -1;
+    if (agent < 0)
+    {
+        wchar_t v[8];
+        agent = GetEnvironmentVariableW(L"WINDOWSLOADER_AGENT", v, 8) && v[0] == L'1';
+    }
+    return g_keyboardFocus || (!g_hadFocus && !agent);
+}
+
 // A key counts when it is held, or was pressed in the game's window since the last poll
 // (wl_controls_key_pressed)
 static int exit_pressed(void)
@@ -1265,7 +1345,7 @@ static int exit_pressed(void)
                 continue;
             }
             int counted = s->index > 0 && s->index < 256 && InterlockedExchange(&g_keyPresses[s->index], 0); // taken in any case
-            all = g_keyboardFocus && (counted || (GetAsyncKeyState(s->index) & 0x8000));
+            all = exit_keys_count() && (counted || (GetAsyncKeyState(s->index) & 0x8000));
         }
         if (all)
             return 1;
@@ -1273,13 +1353,45 @@ static int exit_pressed(void)
     return 0;
 }
 
+// ExitGame's keys held while another program's window is in front (the game's not taking them):
+// told once a press, with the program in front, for a cabinet where Escape did not end the game
+static void exit_keys_elsewhere(void)
+{
+    static int was, told;
+    int down = 0;
+    for (int i = 0; i < g_exitGame.count && !down; i++)
+        for (int j = 0; j < g_exitGame.alt[i].count && !down; j++)
+        {
+            const Source *s = &g_exitGame.alt[i].parts[j];
+            down = s->kind == SRC_KEY && s->index > 0 && s->index < 256 && (GetAsyncKeyState(s->index) & 0x8000);
+        }
+    if (down && !was && !exit_keys_count() && told < 20)
+    {
+        told++;
+        char name[MAX_PATH] = "?";
+        DWORD pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        DWORD size = MAX_PATH;
+        if (p)
+        {
+            QueryFullProcessImageNameA(p, 0, name, &size);
+            CloseHandle(p);
+        }
+        wl_log("controls: ExitGame's key pressed, but another program's window is in front (%s): not taken", name);
+    }
+    was = down;
+}
+
 static void exit_step(void)
 {
     static int was = 1;
+    exit_keys_elsewhere();
     int down = exit_pressed();
     if (down && !was && !wl_menu_is_open())
     {
-        wl_log("controls: ExitGame: the game ends");
+        wl_log(g_keyboardFocus ? "controls: ExitGame: the game ends"
+                               : "controls: ExitGame: the game ends (its window never had the focus: another program's in front)");
         TerminateProcess(GetCurrentProcess(), 0);
     }
     was = down;
@@ -1310,6 +1422,10 @@ static void system_xinput(void)
     }
 }
 
+static volatile LONG g_aliveTick;                         // GetTickCount at the controls loop's last turn
+static const char *volatile g_stage = "starting SDL"; // what the controls thread does, for the watch
+static void controls_alive(void);
+
 static DWORD WINAPI controls_thread(LPVOID)
 {
     g_controlsThread = GetCurrentThreadId();
@@ -1324,6 +1440,7 @@ static DWORD WINAPI controls_thread(LPVOID)
     }
     else
         wl_io4_start(); // a real IO4 board, one more controller once found
+    g_stage = "opening the controllers";
     assign_devices();
 
     for (;;)
@@ -1331,13 +1448,25 @@ static DWORD WINAPI controls_thread(LPVOID)
         int changed = 0;
         SDL_Event e;
         while (SDL_PollEvent(&e))
-            if (e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_JOYSTICK_REMOVED)
+            if ((e.type == SDL_EVENT_JOYSTICK_ADDED && !known_device(e.jdevice.which)) ||
+                (e.type == SDL_EVENT_JOYSTICK_REMOVED && known_device(e.jdevice.which)))
                 changed = 1;
         if (changed)
+        {
+            g_stage = "opening the controllers";
             assign_devices();
+        }
         else if (InterlockedExchange(&g_ffbReopen, 0)) // FFB_Device changed in the settings menu
+        {
+            g_stage = "opening the force feedback device";
             open_haptic();
+        }
+        g_stage = "reading the controls";
         g_keyboardFocus = focus_is_ours();
+        if (g_keyboardFocus)
+            g_hadFocus = 1;
+        else if (wl_controls_keyboard_background())
+            g_keyboardFocus = 1;
         if (InterlockedExchange(&g_reload, 0))
             load_bindings();
         capture_step();
@@ -1351,13 +1480,89 @@ static DWORD WINAPI controls_thread(LPVOID)
             // held is checked again under the agent's lock: a hold made meanwhile wins
             wl_input_set_unheld(in, wl_input_raw_of(in, input_value(in, &g_binds[i])));
         }
+        g_stage = "sending the force feedback";
         if (InterlockedExchange(&g_ffbStopAsked, 0))
         {
             ffb_stop_now();
             SetEvent(g_ffbStopDone);
         }
         update_haptic();
+        controls_alive();
         Sleep(2);
+    }
+}
+
+// The controls thread's watch: a device's driver that never answers (vJoy's, seen once at its
+// opening) holds the controls thread, no key read any more, ExitGame neither. Told in the log,
+// and ExitGame's keys read here meanwhile (the keyboard's alone: SDL belongs to the stuck thread)
+#define STUCK_MS 3000
+
+static void controls_alive(void)
+{
+    InterlockedExchange(&g_aliveTick, (LONG)GetTickCount());
+}
+
+static int exit_keys_pressed(void)
+{
+    if (!focus_is_ours())
+        return 0;
+    for (int i = 0; i < g_exitGame.count; i++)
+    {
+        int all = g_exitGame.alt[i].count > 0;
+        for (int j = 0; j < g_exitGame.alt[i].count && all; j++)
+        {
+            const Source *s = &g_exitGame.alt[i].parts[j];
+            if (s->kind != SRC_KEY || s->index <= 0 || s->index >= 256)
+                all = 0;
+            else
+                all = InterlockedExchange(&g_keyPresses[s->index], 0) || (GetAsyncKeyState(s->index) & 0x8000);
+        }
+        if (all)
+            return 1;
+    }
+    return 0;
+}
+
+static DWORD WINAPI controls_watch(LPVOID)
+{
+    int stuck = 0, was = 1;
+    DWORD stuckSince = 0, lastWatch = GetTickCount();
+    for (;;)
+    {
+        Sleep(100);
+        DWORD now = GetTickCount(), since = now - (DWORD)g_aliveTick;
+        // This watch woke late itself: the whole process stood still (a game loading, its threads
+        // held), the controls thread with it, not alone: not told, its time counted from now
+        if (now - lastWatch > 1000 && !stuck)
+        {
+            lastWatch = now;
+            InterlockedExchange(&g_aliveTick, (LONG)now);
+            continue;
+        }
+        lastWatch = now;
+        if (since < STUCK_MS)
+        {
+            if (stuck)
+                wl_log("controls: the controls thread runs again, after %lu s", (now - stuckSince) / 1000);
+            stuck = 0;
+            was = 1;
+            continue;
+        }
+        if (!stuck)
+        {
+            stuck = 1;
+            stuckSince = now - since;
+            wl_log("controls: the controls thread has not run for %lu s (%s): a device's driver not answering? No "
+                   "control is read meanwhile; ExitGame's keys still are",
+                   since / 1000, g_stage);
+        }
+        int down = exit_keys_pressed();
+        if (down && !was && !wl_menu_is_open())
+        {
+            wl_log("controls: ExitGame: the game ends (the controls thread stuck)");
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+        was = down;
     }
 }
 
@@ -1384,9 +1589,14 @@ void wl_controls_start(const wchar_t *iniPath)
     if (!wl_inputs_count())
         return;
     g_ffbStopDone = CreateEventW(NULL, TRUE, FALSE, NULL);
+    controls_alive();
     HANDLE t = CreateThread(NULL, 0, controls_thread, NULL, 0, NULL);
     if (t)
+    {
         CloseHandle(t);
+        if ((t = CreateThread(NULL, 0, controls_watch, NULL, 0, NULL)) != NULL)
+            CloseHandle(t);
+    }
 }
 
 // ------------------------------------------------------------------------------

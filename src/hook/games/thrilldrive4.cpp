@@ -174,8 +174,21 @@ static int calibrating(void)
 
 static volatile LONG g_lastSend = -1; // the motor's last 4 bytes
 
+// A pause of the game's calls longer than 500 ms (the first 100), told with what was paused:
+// whether the game still reads its controls and drives its motor while the car stands still
+static void call_gap(volatile LONG *last, const char *what)
+{
+    static volatile LONG told;
+    DWORD now = GetTickCount(), was = (DWORD)InterlockedExchange(last, (LONG)now);
+    if (was && now - was > 500 && InterlockedIncrement(&told) <= 100)
+        wl_log("thrill drive 4: %s not called for %lu ms", what, now - was);
+}
+
+static volatile LONG g_lastMotorCall, g_lastControlsCall;
+
 static int __cdecl d44h_set_senddata(const unsigned char *data)
 {
+    call_gap(&g_lastMotorCall, "the motor (D44H senddata)");
     if (!data)
         return 1;
     LONG packed;
@@ -294,6 +307,7 @@ static SRWLOCK g_statusLock = SRWLOCK_INIT;
 
 static int __cdecl pjei_update_control_status_buffer(void)
 {
+    call_gap(&g_lastControlsCall, "the controls (PJEI update)");
     unsigned char s[40] = {0};
     if (held(IN_TEST))
         s[16] |= 0x20;
@@ -336,6 +350,19 @@ static int __cdecl pjei_update_control_status_buffer(void)
                !!(s[4] & 0x20), !!(s[4] & 0x40), !!(s[4] & 0x80), s[16]);
     }
     was = now;
+    // Twice a second (the first 1200 times, ten minutes): the wheel and pedals as the game is given
+    // them, with the motor's last bytes: whether they still move while the car stands still
+    static DWORD next;
+    static int traced;
+    DWORD tick = GetTickCount();
+    if (traced < 1200 && (LONG)(tick - next) >= 0)
+    {
+        next = tick + 500;
+        traced++;
+        LONG motor = g_lastSend;
+        wl_log("thrill drive 4: controls wheel %+.2f gas %.2f brake %.2f, buttons %02x, motor %02x %02x%s", t[0], t[1], t[2], s[4], motor & 0xFF,
+               (motor >> 8) & 0xFF, calibrating() ? ", calibrating" : "");
+    }
     AcquireSRWLockExclusive(&g_statusLock);
     memcpy(g_status, s, sizeof s);
     ReleaseSRWLockExclusive(&g_statusLock);

@@ -176,6 +176,7 @@ add_library(wl_hook SHARED
     src/hook/settings.cpp
     src/hook/games/segarally3.cpp
     src/hook/games/daytona.cpp
+    src/hook/games/model2drive.cpp
     src/hook/games/fordracing.cpp
     src/hook/games/ringedge.cpp
     src/hook/games/taito.cpp

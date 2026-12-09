@@ -94,7 +94,7 @@ static void told_size(D3DPRESENT_PARAMETERS *pp)
 }
 
 // Full screen -> window, with the presentation settings a window accepts (1 when made so); the
-// interval kept, IMMEDIATE in a window with WINDOW_VSYNC false
+// interval kept, IMMEDIATE in a window with WINDOW_VSYNC false, as [Display] VSYNC says
 static int make_windowed(D3DPRESENT_PARAMETERS *pp)
 {
     if (pp)
@@ -103,6 +103,17 @@ static int make_windowed(D3DPRESENT_PARAMETERS *pp)
     if (pp && !wl_display_window_vsync() && (pp->Windowed || g_wl.windowed) && pp->PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE)
     {
         wl_log("  interval 0x%x: IMMEDIATE in the window (WINDOW_VSYNC false)", pp->PresentationInterval);
+        pp->PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    }
+    // [Display] VSYNC: ON a wait for every refresh, OFF none, whatever the game asks
+    if (pp && wl_display_vsync() == WL_VSYNC_ON && pp->PresentationInterval == D3DPRESENT_INTERVAL_IMMEDIATE)
+    {
+        wl_log("  interval IMMEDIATE: ONE (VSYNC ON)");
+        pp->PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+    }
+    else if (pp && wl_display_vsync() == WL_VSYNC_OFF && pp->PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE)
+    {
+        wl_log("  interval 0x%x: IMMEDIATE (VSYNC OFF)", pp->PresentationInterval);
         pp->PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
     }
     if (!g_wl.windowed || !pp || pp->Windowed)

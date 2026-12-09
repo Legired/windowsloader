@@ -33,6 +33,7 @@
 #include <windows.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -55,7 +56,8 @@ enum
     IN_ACCEL,
     IN_BRAKE,
     IN_BIT0,
-    IN_COUNT = IN_BIT0 + 24
+    IN_COIN = IN_BIT0 + 24, // not on the board: a credit added to the game's own count (coin_setup)
+    IN_COUNT
 };
 
 static WlInput g_inputs[IN_COUNT] = {
@@ -78,6 +80,21 @@ static const struct
 };
 static char g_bitNames[24][8];
 
+// Sega Rally 3 counts its credits itself, without a coin switch on its board: a u32 at +0x741748
+// (the object at +0x741738), a game started while it is above 0 unless in free play ([Credit]
+// Freeplay of ..\ShellData\ShellData.ini). Each coin adds one, the game takes one at Start; NULL
+// when this is not the Rally.exe it was found in
+static volatile LONG *g_credits;
+static int g_coinHeld;
+
+static void count_coin(void)
+{
+    int coin = wl_input_get(&g_inputs[IN_COIN]) != 0;
+    if (coin && !g_coinHeld && g_credits)
+        wl_log("segarally3: coin, %ld credits", InterlockedIncrement(g_credits));
+    g_coinHeld = coin;
+}
+
 static void fill_input(unsigned char *r, int length)
 {
     r[0] = 0;
@@ -91,6 +108,7 @@ static void fill_input(unsigned char *r, int length)
     r[6] = (unsigned char)bits;
     r[7] = (unsigned char)(bits >> 8);
     r[8] = (unsigned char)(bits >> 16);
+    count_coin();
 }
 
 static const WlVirtualHid g_board = {
@@ -287,6 +305,48 @@ static volatile LONG g_champPage; // the championships' list shown (state 3 to o
 
 static void revo_champs(void);
 
+static int all_zero(const unsigned char *p, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (p[i])
+            return 0;
+    return 1;
+}
+
+// A difficulty's times (0x74 bytes, dwords): the laps' count, then 7 a lap: its number, the seconds
+// at its start, then those added at its checkpoints 1 to 5 (0 past the track's last). A Revo track
+// has its own checkpoints, often more than its model's: one past the model's added nothing, the
+// time over before the lap's end (Safari's championship on Canyon4's). Those 0 after the lap's
+// last given are given the mean of its checkpoints; a lap with none given is left. The laps filled
+static int fill_checkpoints(unsigned char *node)
+{
+    int filled = 0;
+    for (int j = 0; j < 9; j++)
+        for (int d = 0; d < 3; d++)
+        {
+            unsigned *t = (unsigned *)(node + j * 0x160 + 4 + d * 0x74);
+            unsigned laps = t[0];
+            if (laps < 1 || laps > 4)
+                continue;
+            for (unsigned l = 0; l < laps; l++)
+            {
+                unsigned *cp = t + 1 + 7 * l + 2; // checkpoints 1 to 5
+                int given = 0;
+                unsigned sum = 0;
+                while (given < 5 && cp[given] && cp[given] < 200)
+                    sum += cp[given++];
+                if (!given || given == 5)
+                    continue;
+                unsigned mean = (sum + given / 2) / given;
+                for (int k = given; k < 5; k++)
+                    if (!cp[k])
+                        cp[k] = mean;
+                filled++;
+            }
+        }
+    return filled;
+}
+
 // The Revo tracks added to the database once, at the first listing (it is loaded at the start)
 static int revo_database(void)
 {
@@ -321,6 +381,23 @@ static int revo_database(void)
     {
         const int e = g_revo[i].env, model = g_envs[e].sr3;
         memcpy(more + (count + i) * group + 4, times + model * group + 4, group);
+        // A group is a dword, then the 3 difficulties' times (0x74 bytes each). Desert4, Safari's
+        // model, is in no championship: its groups 3 and 6 (the championship's, there on Tropical4,
+        // Canyon4, Alpine4 and Lakeside4) are 0, the race over at its countdown. A group the model
+        // has no time in is taken whole from Canyon4 (dust, as Safari), as a Canyon track has it
+        const int other = 1;
+        for (int j = 1; j < 9 && other < count && model != other; j++)
+        {
+            const size_t at = j * 0x160;
+            if (!all_zero(times + model * group + at + 4, 0x15c) || all_zero(times + other * group + at + 4, 0x15c))
+                continue;
+            memcpy(more + (count + i) * group + at, times + other * group + at, 0x160);
+            if (i == 0 || g_revo[i - 1].env != e)
+                wl_log("segarally3: Revo: %s's time limits, group %d, none on Sega Rally 3's track %d: track %d's", g_envs[e].lang, j, model, other);
+        }
+        int filled = fill_checkpoints(more + (count + i) * group);
+        if (filled && (i == 0 || g_revo[i - 1].env != e))
+            wl_log("segarally3: Revo: %s's time limits: %d laps' checkpoints past the model's given their mean", g_envs[e].lang, filled);
         unsigned *n = (unsigned *)VirtualAlloc(NULL, 0x40, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (!n)
             break;
@@ -1642,11 +1719,35 @@ static void cams_setup(void)
     chase_apply(value);
     hidden_apply(wl_game_option_bool("HIDDEN_CAMERAS") ? "true" : "false");
 }
+
+// Before Revo's changes (revo_setup): the bytes it checks are this build's
+static void coin_setup(void)
+{
+    static int done;
+    if (done)
+        return;
+    done = 1;
+    g_image = (unsigned char *)GetModuleHandleW(NULL);
+    static const unsigned char fill[] = {0x83, 0xEC, 0x40, 0x6A, 0x3F};
+    static const unsigned char vote[] = {0x8B, 0x15, 0x50, 0xA8, 0xB2, 0x00};
+    volatile LONG *credits = (volatile LONG *)VA(0xb41748);
+    if (memcmp(VA(0x600660), fill, sizeof fill) || memcmp(VA(0x64efca), vote, sizeof vote) ||
+        *(unsigned *)VA(0x7246ec) != 0x648370 || (unsigned long)*credits > 1000)
+    {
+        wl_log("segarally3: coins: not the Rally.exe this was made for (9228B72E): no credits added");
+        return;
+    }
+    g_credits = credits;
+    wl_log("segarally3: coins: one credit per coin (the game's count at +0x741748, %ld now)", *credits);
+}
 #else
 static void revo_setup(const wchar_t *) // the game is 32 bits
 {
 }
 static void cams_setup(void)
+{
+}
+static void coin_setup(void)
 {
 }
 static void chase_apply(const char *)
@@ -1662,9 +1763,26 @@ static void hidden_apply(const char *)
 
 static wchar_t g_gameDir[MAX_PATH];
 
+// [Game.segarally3] FFB_DAMPER: a damper the wheel plays by itself, against its own speed (a wheel
+// light to turn made heavier); the game's force left as it is
+static void damper_apply(const char *value)
+{
+    int percent = value ? atoi(value) : 0;
+    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    static int was = -1;
+    if (percent != was)
+        wl_log("segarally3: the wheel's damper %d%%", percent);
+    was = percent;
+    wl_ffb_set_conditions(0, 0, 0, percent / 100.0);
+}
+
 static void sr3_settings(void)
 {
     wl_link_settings(GetModuleHandleW(NULL));
+    char v[16];
+    wl_game_option("FFB_DAMPER", v, sizeof v);
+    damper_apply(v);
+    coin_setup();
     revo_setup(g_gameDir);
     cams_setup();
 }
@@ -1700,6 +1818,13 @@ int wl_game_segarally3(const wchar_t *exePath)
         in->rawHigh = 1;
         in->rawRest = 0;
     }
+    WlInput *coin = &g_inputs[IN_COIN];
+    coin->name = "Coin";
+    coin->action = "P1_Coin";
+    coin->type = WL_INPUT_SWITCH;
+    coin->rawLow = 0;
+    coin->rawHigh = 1;
+    coin->rawRest = 0;
     read_calibration(dir);
     wl_inputs_set_table(g_inputs, IN_COUNT);
     wl_vhid_register(&g_board);
@@ -1715,6 +1840,7 @@ int wl_game_segarally3(const wchar_t *exePath)
     wl_game_use_options("segarally3");
     wl_game_option_hooks("CHASE_CAM", chase_apply, NULL);
     wl_game_option_hooks("HIDDEN_CAMERAS", hidden_apply, NULL);
+    wl_game_option_hooks("FFB_DAMPER", damper_apply, NULL);
     wl_game_on_settings(sr3_settings);
     return 1;
 }

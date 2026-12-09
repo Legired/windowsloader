@@ -88,6 +88,20 @@ void wl_display_set_crop(int position, int barrel, int center, int radius);
 // SHOW_FRAME: the number of the frame presented in the window's title (read when the title is written)
 int wl_display_show_frame(void);
 int wl_display_window_vsync(void); // [Display] WINDOW_VSYNC
+
+// [Display] VSYNC: GAME the wait for the screen the game asks (the default), ON every frame waits
+// for the screen's refresh even when the game asks none (Direct3D 11's sync interval 0 made 1, its
+// tearing flag dropped; Direct3D 9's IMMEDIATE made ONE, at its device's making), OFF none. Direct3D
+// 11's at the next frame, Direct3D 9's at the game's next start
+enum WlVsync
+{
+    WL_VSYNC_GAME,
+    WL_VSYNC_ON,
+    WL_VSYNC_OFF,
+    WL_VSYNC_COUNT
+};
+int wl_display_vsync(void);
+void wl_display_set_vsync(int vsync);
 void wl_display_set_show_frame(int on);
 
 // WIDTH x HEIGHT, 0 x 0 for AUTO: the one the game started with, and the one to save (used at the

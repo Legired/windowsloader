@@ -220,7 +220,11 @@ and runs on as on a cabinet; Sega Rally 3 and Battle Gear 4 Tuned paused then; `
 Windows does; also on the menu's display page), `MONITOR` (`AUTO`, the screen the window opens on;
 `1`, `2`…: Windows' display n, `\\.\DISPLAYn`), `WINDOW_VSYNC` (`true` by default; `false`: a
 Direct3D 9 game kept in a window presents without waiting for the screen, Windows' compositor still
-showing whole frames), `FRAME_STATS` (`true`: every 10 s the log tells where the time between two
+showing whole frames), `VSYNC` (`GAME` by default, the wait for the screen the game asks; `ON`:
+every frame waits for the screen's refresh even when the game asks none, against tearing and a game
+presenting faster than the screen, Direct3D 11's interval 0 made 1 and its tearing flag dropped,
+Direct3D 9's IMMEDIATE made ONE; `OFF`: no wait; Direct3D 11 at once, Direct3D 9 at the game's next
+start; also on the menu's display page; the log gives the interval the game asks), `FRAME_STATS` (`true`: every 10 s the log tells where the time between two
 frames goes: Present and its wait, the game's Sleep and waits and their callers, its CPU, the rest)
 and `FRAME_PROFILE` (`true`, with `FRAME_STATS`: the presenting thread sampled every millisecond, the
 modules and the game's code its CPU goes to, and the game's fiber switches), `DISPLAY_MODE` (`WINDOW`,
@@ -286,6 +290,12 @@ Dirty Drivin'
 (`[Game.dirtydrivin]`) is told a 1360x768 screen at least (`VIRTUAL_DISPLAY`), its loading stopping
 on a lower one, and started with `-WinPC -Windowed -r 1360x768` by the picker, as windowsarcadeloader
 does.
+Its volume buttons (VolumeUp, VolumeDown) only move through its service menu, the shift lever
+too (GearUp, the lever pulled back, moves down; GearDown up); outside the menu the lever pulled back is the crank
+pulled (CRANK BACKWARD, as START; CRANK FORWARD comes from its cabinet's board only): outside the menu they no longer change the game's volume (Windows' sets it).
+The Fast and the Furious', its Drift's, Super Bikes' and Super Bikes 2's volume buttons the same (their service menus also move with
+VIEW up, BUTTON 3 down (Super Bikes: TUNES), START to enter); in their service menu only, the lever moves through it too (pulled back,
+GearUp, down; pushed, GearDown, up), the gear kept for the race.
 
 **Setting up a link between cabinets.** Every game whose Link column says yes or partly (the table
 above) links the same way:
@@ -534,6 +544,13 @@ device's page) and "Défaut" (the device's inputs of that action as a new `contr
 "Réinitialiser..." does the same for all the device's actions. Below the devices: what the game gets of each of its inputs (the value its board reads), and
 the dead zones and other `[Config]` options. Every change is written to `controls.ini` and taken at once.
 
+A game can have its own bindings for some actions: a section named after its section and the
+game's short name (`--list-games`' second column), `[Driving.swdc]` for Sega World Drivers
+Championship, whose keys replace `[Driving]`'s for that game only (the others still come from
+`[Driving]`). For a cabinet button that one game uses for something else: `ViewChange` on another
+button for the games whose colour buttons are `View1` to `View4`. The menu's controls page shows
+and changes the common sections only.
+
 A real Sega 837-15257 "IO4" I/O board on USB (VID 0CA3, PID 0021) is one more controller: "SEGA
 IO4 837-15257" in the devices, a `JOY<n>` bound and captured as the others (its GUID in
 `[ControllerGUIDs]` to give it a player). Its 8 ADCs are axes 0 to 7 (0x0000 to 0xFFFF, a wheel at
@@ -572,6 +589,28 @@ and held within the maximum force `81`, as a real board (cold: `81 40`, `83 40`,
 strength). The log gives the effects as they change (`ffb: effects`). The scales of the damper,
 of the spring's point and of the pages are readings, not measures. The other DirectInput dampers are not played; the Sega board's raw frames sent to BackForceFeeder by the
 network outputs stay as the game sent them. The log says the gains read (`ffb: gains`).
+DiRT Showdown's force is a stiff centring spring and a term of the wheel's speed, made for a
+cabinet's heavy wheel: a quick wheel driven at full scale swings by itself. `[Game.showdown]
+FFB_STRENGTH` (0 to 200 %, 70 by default) scales its force for it alone, and `FFB_DAMPER` (0 to 100 %,
+100 by default) has the wheel play a damper against its own speed (a DirectInput damper, its scale
+the wheel software's); both are on the settings menu's game options page. While Showdown or GRID
+writes no motor byte for 300 ms (a race loading), their last force is let go.
+Sega Rally 3 has the same wheel damper, `[Game.segarally3] FFB_DAMPER` (25 % by default), its force left as it is.
+Ford Racing Full Blown's force swings a quick wheel too: `[Game.fordracing] FFB_STRENGTH` (100 % by default) and
+`FFB_DAMPER` (50 %); with the accelerator full down its force is at its maximum, its direction changing (the game's wheelspin).
+Chase H.Q. 2's motor torque is scaled by `[Game.chasehq2] FFB_STRENGTH` (0 to 200 %, 50 by default), its wheel
+damped by `FFB_DAMPER` (100 %), and `FFB_AVERAGE` (ms, 0 by default) averages its full torques given one frame in two.
+Its 3D sounds are placed around the listener the game last set (head-relative): where DirectSound 3D is too slow to
+commit each frame, the listener stayed at the origin and the sounds, given in the world's coordinates, far away.
+Its own volume it sets by winmm (waveOutSetVolume, a mixer control), which Windows makes its volume in the mixer:
+`SOUND_VOLUME` (percent, 100 by default; 0: the game's) leaves those calls out and sets that volume itself.
+Its lamps: the START button's and the PATO button's (red) are analog outputs, sent as `start_lamp` and `pato_lamp_r`
+(0-255, and `analog1`, `analog2`, `analog4`, `analog5`); the six PATO LIGHT are RawLamps' lamp11, lamp5, lamp6, lamp8, lamp12
+and lamp7 (lamp2 to lamp4, lamp9 and lamp10 its motor).
+Its test menu's BGM and SE VOLUME are 1.7 dB a step, full volume at 18 (8 from the factory: 17 dB down); `SOUND_GAIN`
+(dB, 0 to 20, 0 by default) raises each volume it gives its sounds, up to DirectSound's full volume, for a menu that cannot.
+A game that ignores Alt+F4 (the exit a cabinet's wheel software sends) still running 1.5 s later is
+ended, as by ExitGame.
 The force's direction is SDL's own, as linuxloader's: a positive constant force pushes the wheel to
 the left (SDL gives the direction a force comes from). Up to the 20261028-3 release, windowsloader
 sent it the other way round: a `controls.ini` saved with `FFB_Invert = 1` to make up for it must go
@@ -585,7 +624,7 @@ by the controls thread); a crash or a game killed from outside leaves them to th
 `KEY_Escape, GC0_BUTTON_START + GC0_BUTTON_BACK` (also `JOY0_BUTTON_11 + JOY0_BUTTON_10` up to the
 20261118-1 release), added to an existing
 `controls.ini` that lacks it; `ExitGame =` (empty) turns it off. The keyboard counts only while the
-game's window has the focus, nothing while the settings menu is open; the launcher then closes the
+game's window has the focus, or before it has ever had it (a front end started from afar keeps its own in front), or always with `[Input] KEYBOARD_BACKGROUND = true` (the keyboard read whatever window is in front, as the joysticks always are; false by default), nothing while the settings menu is open; the launcher then closes the
 programs it started with the game.
 
 The common actions' default keys are MAME's: `Test` F2 (T before), `P1_Coin` 5, `P2_Coin` 6,
@@ -713,11 +752,15 @@ and whose I/O board gets no lamps from the game). A game's companion opens no se
 The lamps of boards that are not JVS ones go out the same way (`RawLamps`..., `lamp<n>`): Wasteland
 Racers 2071's SDC2 board (`SetDigitalOut`, `lamp0` to `lamp15`, named after its `Inputs.xml`),
 SWDC's IO4 board (14 outputs, `lamp0` Start, passed on by amdaemon), Storm Racer G's USB board
-(`lamp0` to `lamp5`), GTI Club 3's HBHI board (`lamp0` to `lamp7`). Their other lights are values
+(`lamp0` to `lamp5`), GTI Club 3's HBHI board (`lamp0` to `lamp7`), Super Bikes 2's serial LED
+board (`lamp0` to `lamp15` its lights: START, VIEW and TUNES buttons, plate, leader, top, subwoofer,
+dash; `lamp16` to `lamp19` its LED bars with an LED lit: speedometer, brake light, tailpipes). Their other lights are values
 of their own: Storm Racer G's PWM lights `pwm0` to `pwm5` (0 to 255), GTI Club 3's brightness
 `bright0` to `bright7` (0 to 31), Crazy Ride's lights (`BoxLight_r`, `_g`, `_b`, `EdgeLight_...`,
 `SideLight_...`, `MachineSideLight_...`, 0 or 1; `SpeedLight`, `StopLight`, `BrakeLight`, 0 to 3;
-`GameStateLight`; `StartLight`), Mario Kart Arcade GP DX's cabinet LEDs (Namco commands 0x78 to
+`GameStateLight`; `StartLight`), Super Bikes 2's lights' brightness (`start_lamp`, `view_lamp`,
+`tunes_lamp`, `plate`, `leader`, `top1`..., `sub1`..., `dash1`..., 0 to 255) and its LED bars' share of LEDs
+lit (`speedo`, `brake`, `tailpipe1`, `tailpipe2`, 0 to 255), Mario Kart Arcade GP DX's cabinet LEDs (Namco commands 0x78 to
 0x7A, 9 RGB LEDs each): `led0_r`, `led0_g`, `led0_b` ... `led26_b`, 0 to 15 (the colours' order
 supposed, as Crazy Ride's), SWDC's in a full cabinet (its LED board and dashboard, see above); the
 other games give their I/O board no lamps.

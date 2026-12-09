@@ -711,15 +711,40 @@ static BOOL speed_read(void *buffer, DWORD size, DWORD *read, LONGLONG offset)
 //          a second time, its strength (s16, -10000..10000) and its frequency (u16, 1/25 Hz,
 //          0.1..9 Hz)
 // The force > 0 pushes the wheel to the right as the board reads it (the wheel 0 at its left end):
-// made windowsloader's (> 0 to the left)
+// made windowsloader's (> 0 to the left). The game resends it while it lasts (0.15 s a frame): with
+// no frame for 300 ms, it is let go (the last one was kept, the wheel pulled to one side)
+static volatile LONG g_speedForceTick, g_speedForceHeld;
+
+static DWORD WINAPI speed_force_stale(LPVOID)
+{
+    for (;;)
+    {
+        Sleep(50);
+        DWORD since = GetTickCount() - (DWORD)g_speedForceTick;
+        if (g_speedForceHeld && since > 300 && InterlockedExchange(&g_speedForceHeld, 0))
+        {
+            static int told;
+            if (told++ < 5)
+                wl_log("unis: Crazy Speed: no wheel force frame for %lu ms: the force let go", since);
+            wl_ffb_set(0);
+        }
+    }
+}
+
 static void speed_force(const unsigned char *f)
 {
     short force;
     memcpy(&force, f + 6, 2);
     static int told;
-    if (force && told++ < 5)
+    if (force && told++ < 20)
         wl_log("unis: Crazy Speed's wheel force %d (the board's, -10000..10000; wheel %d)", force,
                wl_input_get(&g_speedInputs[CS_STEERING]));
+    static volatile LONG started;
+    HANDLE t;
+    if (!InterlockedExchange(&started, 1) && (t = CreateThread(NULL, 0, speed_force_stale, NULL, 0, NULL)) != NULL)
+        CloseHandle(t);
+    InterlockedExchange(&g_speedForceTick, (LONG)GetTickCount());
+    InterlockedExchange(&g_speedForceHeld, force != 0);
     wl_ffb_set(-force / 10000.0);
 }
 

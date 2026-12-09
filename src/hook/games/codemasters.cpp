@@ -40,7 +40,9 @@
 //   UDP and TCP on 7342; the address it advertises from gethostbyname(its PC's name).
 
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -137,19 +139,83 @@ static const WlVirtualJoystick g_board = {
     fill_board,
 };
 
-// The motor's port back to the force -1..1, > 0 pushing left, as Sega Rally 3's
+// The motor's port back to the force -1..1, > 0 pushing left
 static unsigned short g_ffbPort; // GRID 0x1020 (the Europa-R's), Showdown 0x378 (the parallel port's)
-#define FFB_SIGN -1.0
+
+// [Game.showdown] FFB_DAMPER: a damper the wheel plays by itself, against its own speed. Showdown's
+// force is a stiff centring spring and a term of the wheel's speed (+0xd2e000), made for a cabinet's
+// wheel, heavy and slow: a quick wheel, the force reaching it a few milliseconds late, swings
+// from side to side by itself (a wave of 3 to 12 Hz, up to 10 of 15 levels). The damper, played
+// at once by the wheel, takes that swing away
+static void damper_apply(const char *value)
+{
+    int percent = value ? atoi(value) : 0;
+    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    static int was = -1;
+    if (percent != was)
+        wl_log("codemasters: the wheel's damper %d%%", percent);
+    was = percent;
+    wl_ffb_set_conditions(0, 0, 0, percent / 100.0);
+}
+
+// [Game.showdown] FFB_STRENGTH: the game's force scaled (percent), for its own spring the stiffer
+// the stronger: the wheel's own motor, much stronger for its wheel than a cabinet's, swung it
+static volatile LONG g_strength = 100;
+
+static void strength_apply(const char *value)
+{
+    int percent = value && *value ? atoi(value) : 100;
+    percent = percent < 0 ? 0 : percent > 200 ? 200 : percent;
+    if (percent != (int)g_strength)
+        wl_log("codemasters: the game's force at %d%%", percent);
+    InterlockedExchange(&g_strength, percent);
+}
+
+// The game's last force and when it wrote it: a game that stops writing (Showdown while it loads a
+// race, its thread busy for seconds) leaves its last force held, the wheel pushed to its end stop;
+// after 300 ms without a byte the force is let go, until the next
+static volatile LONG g_lastWrite;
+static volatile LONG g_holding;
+
+static DWORD WINAPI stale_thread(LPVOID)
+{
+    int told = 0;
+    for (;;)
+    {
+        Sleep(50);
+        DWORD since = GetTickCount() - (DWORD)g_lastWrite;
+        if (g_lastWrite && since > 300 && InterlockedExchange(&g_holding, 0))
+        {
+            wl_ffb_set(0);
+            if (told++ < 50)
+                wl_log("codemasters: no motor byte for %lu ms: the force let go", since);
+        }
+    }
+}
 
 static void port_write(unsigned short port, unsigned short value)
 {
     if (port != g_ffbPort)
         return;
+    InterlockedExchange(&g_lastWrite, (LONG)GetTickCount());
+    // The bytes as the game writes them, each change (the first 60): what it sends at rest and as
+    // a race starts
+    static unsigned short was = 0xFFFF;
+    static int told;
+    if (value != was && told < 60)
+    {
+        told++;
+        wl_log("codemasters: motor 0x%02x", value);
+    }
+    was = value;
+    // Showdown's byte (+0xd2dd80; GRID's alike): its force f (-1..1, > 0 pushing left) times its
+    // strength, bit 4 clear and the nibble 15 - trunc(14 |f|) for f >= 0 (15 none, 1 the
+    // strongest), bit 4 set and 15 - trunc(15 |f|) for f < 0 (15 none, 0 the strongest)
     int nibble = value & 0x0F;
-    double f = nibble ? (15 - nibble) / 14.0 : 0;
-    if (!(value & 0x10))
-        f = -f;
-    wl_ffb_set(FFB_SIGN * f);
+    double f = (value & 0x10) ? -(15 - nibble) / 15.0 : nibble ? (15 - nibble) / 14.0 : 0;
+    f *= g_strength / 100.0;
+    InterlockedExchange(&g_holding, f != 0);
+    wl_ffb_set(f);
 }
 
 // [Network] of ShellData.ini: alone, cabinet 1 of 1; linked (link.h), LINK's count and CABINET
@@ -173,6 +239,11 @@ static int ini_override(const char *file, const char *section, const char *key, 
 static void showdown_settings(void)
 {
     wl_link_settings(GetModuleHandleW(NULL));
+    char v[16];
+    wl_game_option("FFB_DAMPER", v, sizeof v);
+    damper_apply(v);
+    wl_game_option("FFB_STRENGTH", v, sizeof v);
+    strength_apply(v);
 }
 
 // GRID's: cabinets 1 to 6
@@ -369,6 +440,9 @@ int wl_game_codemasters(const wchar_t *exePath, const char **name, const char **
     wl_inputs_set_table(g_inputs, IN_COUNT);
     wl_vdinput_register(&g_board);
     wl_ioports_set_writer(port_write);
+    HANDLE stale = CreateThread(NULL, 0, stale_thread, NULL, 0, NULL);
+    if (stale)
+        CloseHandle(stale);
     wl_files_set_ini_override(ini_override);
     wl_display_set_internal_supported(1);
     wl_hooks_add(g_hooks, sizeof g_hooks / sizeof g_hooks[0]);
@@ -382,6 +456,8 @@ int wl_game_codemasters(const wchar_t *exePath, const char **name, const char **
         g_shell.freeplay = GetPrivateProfileIntA("Credit", "Freeplay", 1, ini) != 0;
         wl_segashell_start(&g_shell);
         wl_game_use_options("showdown");
+        wl_game_option_hooks("FFB_DAMPER", damper_apply, NULL);
+        wl_game_option_hooks("FFB_STRENGTH", strength_apply, NULL);
         wl_game_on_settings(showdown_settings);
     }
     if (grid)
