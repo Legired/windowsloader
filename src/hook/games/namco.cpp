@@ -894,9 +894,20 @@ static int WINAPI bng_wait_touch(UINT number, int a, UINT b, void *callback, voi
         wl_game_option("BANAPASS_CHIP_ID", chip, sizeof chip);
     }
     if (strlen(access) != 20 || strspn(access, "0123456789") != 20)
-        snprintf(access, sizeof access, "%s", ""); // OpenBanapass's
+    {
+        // No card number set (BANAPASS_ACCESS_CODE): no card touched, the game plays without one
+        static LONG told;
+        if (!InterlockedExchange(&told, 1))
+            wl_log("namco: no Banapass card number set (BANAPASS_ACCESS_CODE, 20 digits): no card touched");
+        return -1;
+    }
     if (strlen(chip) != 32 || strspn(chip, "0123456789abcdefABCDEF") != 32)
-        snprintf(chip, sizeof chip, "%s", "");
+    {
+        // No chip ID set: one made from the access code, the same card each time (32 hex digits)
+        char made[48];
+        snprintf(made, sizeof made, "%s000000000000", access);
+        snprintf(chip, sizeof chip, "%.32s", made);
+    }
     memcpy(g_bngCard, g_bngCardTemplate, sizeof g_bngCardTemplate);
     memcpy(g_bngCard + 0x2C, chip, 33);
     memcpy(g_bngCard + 0x50, access, 21);
