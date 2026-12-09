@@ -1108,7 +1108,12 @@ static void aime_request(const unsigned char *r, int length)
             aime_answer(r, 0, info, 12);
         else if (cmd == 0xF5) // reset
             aime_answer(r, 0, &zero, 1);
-        else if (cmd != 0x81) // a colour (0x81) gets no answer
+        else if (cmd == 0x81) // a colour gets no answer; a real reader's LEDs take it
+        {
+            if (n >= 3 && length >= 8)
+                wl_nfc_led(r[5], r[6], r[7]);
+        }
+        else
             aime_answer(r, 0, NULL, 0);
         return;
     }
