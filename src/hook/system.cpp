@@ -21,9 +21,11 @@
 #include <shellapi.h>
 #include <strmif.h>
 #include <stdio.h>
+#include <string.h>
 
 struct sockaddr; // read as bytes: winsock's headers are not needed
 
+#include "game.h"
 #include "hooks.h"
 #include "wlshared.h"
 #include "controls.h"
@@ -443,10 +445,20 @@ static void process_refused(const char *app, const char *cmd, const char *dir, c
 
 static BOOL(WINAPI *oCreateProcessA)(LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID, LPCSTR, LPSTARTUPINFOA,
                                      LPPROCESS_INFORMATION);
+// A program the game module lets start as it is (its handler answers 2): a cabinet daemon of the
+// game's own folder (AMAuthd's muchacd)
+static int process_let_start(const char *app, const char *cmd)
+{
+    if (!g_processHandler || g_processHandler(app ? app : "", cmd ? cmd : "") != 2)
+        return 0;
+    wl_log("CreateProcess \"%s\" \"%s\": started (the game module's daemon)", app ? app : "", cmd ? cmd : "");
+    return 1;
+}
+
 static BOOL WINAPI hCreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags, LPVOID env,
                                    LPCSTR dir, LPSTARTUPINFOA si, LPPROCESS_INFORMATION pi)
 {
-    if (wl_busy() || wl_is_system_caller(WL_CALLER))
+    if (wl_busy() || wl_is_system_caller(WL_CALLER) || process_let_start(app, cmd))
         return oCreateProcessA(app, cmd, pa, ta, inherit, flags, env, dir, si, pi);
     process_refused(app, cmd, dir, WL_CALLER);
     return FALSE;
@@ -460,6 +472,8 @@ static BOOL WINAPI hCreateProcessW(LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRIBUTE
     if (wl_busy() || wl_is_system_caller(WL_CALLER))
         return oCreateProcessW(app, cmd, pa, ta, inherit, flags, env, dir, si, pi);
     char a[MAX_PATH * 2], c[1024], d[MAX_PATH * 2];
+    if (process_let_start(app ? wl_u8(app, a, sizeof a) : NULL, cmd ? wl_u8(cmd, c, sizeof c) : NULL))
+        return oCreateProcessW(app, cmd, pa, ta, inherit, flags, env, dir, si, pi);
     process_refused(app ? wl_u8(app, a, sizeof a) : NULL, cmd ? wl_u8(cmd, c, sizeof c) : NULL, dir ? wl_u8(dir, d, sizeof d) : NULL, WL_CALLER);
     return FALSE;
 }
@@ -746,6 +760,8 @@ static LSTATUS vkey_set(int k, const char *name, DWORD type, const BYTE *data, D
     }
     LeaveCriticalSection(&g_vkeyLock);
     wl_log("registry: HKLM\\%s %s written (type %lu, %lu bytes, kept for this run)", g_vkeys[k].path, name ? name : "(default)", type, size);
+    if (v && name && !_stricmp(name, "SystemError") && v->type == REG_SZ && v->size)
+        wl_log("registry: SystemError = %.*s", (int)v->size, (const char *)v->data);
     return ERROR_SUCCESS;
 }
 
@@ -1665,6 +1681,46 @@ static int WINAPI hbind(UINT_PTR s, const struct sockaddr *a, int len)
     return r;
 }
 
+// Addresses of the local network a game may reach all the same: a server the user named (the
+// cabinet's ALL.Net authentication, AMAuthd's naominet.jp). Network order
+static volatile LONG g_allowedCount;
+static ULONG g_allowed[8];
+
+void wl_system_allow_address(unsigned long ip, const char *why)
+{
+    for (LONG i = 0; i < g_allowedCount && i < 8; i++)
+        if (g_allowed[i] == ip)
+            return;
+    LONG i = InterlockedIncrement(&g_allowedCount) - 1;
+    if (i >= 8)
+        return;
+    g_allowed[i] = ip;
+    wl_log("network: %lu.%lu.%lu.%lu reachable by the game (%s)", ip & 0xFF, ip >> 8 & 0xFF, ip >> 16 & 0xFF, ip >> 24, why);
+}
+
+// A module's own test of an address the game may reach (allnet.cpp: Artemis, TITLE_SERVER=ARTEMIS), asked
+// when the address is first refused: the settings are read by then
+static int (*g_allowCheck)(unsigned long ip);
+
+void wl_system_allow_check(int (*check)(unsigned long ip))
+{
+    g_allowCheck = check;
+}
+
+// An address the game may reach although it is on the local network (link.cpp asks it too)
+int wl_system_address_allowed(unsigned long ip)
+{
+    for (LONG i = 0; i < g_allowedCount && i < 8; i++)
+        if (g_allowed[i] == ip)
+            return 1;
+    if (g_allowCheck && g_allowCheck(ip))
+    {
+        wl_system_allow_address(ip, "the server TITLE_HOST names");
+        return 1;
+    }
+    return 0;
+}
+
 // The game only talks to this PC (127.0.0.0/8): its links with the other cabinets would reach
 // the user's own network. Each address refused is logged once.
 static int lan_refused(const struct sockaddr *a, int len, const char *what, const void *caller)
@@ -1674,6 +1730,15 @@ static int lan_refused(const struct sockaddr *a, int len, const char *what, cons
     const unsigned char *b = (const unsigned char *)a;
     if (b[4] == 127 || (!b[4] && !b[5] && !b[6] && !b[7]))
         return 0;
+    ULONG ip = *(const ULONG *)(b + 4);
+    for (LONG i = 0; i < g_allowedCount && i < 8; i++)
+        if (g_allowed[i] == ip)
+            return 0;
+    if (g_allowCheck && g_allowCheck(ip))
+    {
+        wl_system_allow_address(ip, "the server TITLE_HOST names");
+        return 0;
+    }
     static unsigned g_seen[32];
     static volatile LONG g_seenCount;
     unsigned key = ((unsigned)b[4] << 24 | (unsigned)b[5] << 16 | (unsigned)b[6] << 8 | b[7]) ^ ((unsigned)b[2] << 8 | b[3]);
@@ -1868,6 +1933,53 @@ void wl_system_loopback_broadcast(int on)
     g_loopbackBroadcast = on;
 }
 
+// A game that finds its shop's server by broadcast (Initial D 8's server box) sends it to the server
+// its module names instead, the same port: asked at the first broadcast, the settings read by then;
+// 0, the broadcast refused as any other address of the local network
+static unsigned long (*g_broadcastTarget)(void);
+
+void wl_system_broadcast_to(unsigned long (*target)(void))
+{
+    g_broadcastTarget = target;
+}
+
+static unsigned short g_portFrom[16], g_portTo[16]; // network order
+static int g_portMaps;
+
+void wl_system_port_map(unsigned short from, unsigned short to)
+{
+    if (g_portMaps < 16)
+    {
+        g_portFrom[g_portMaps] = htons(from);
+        g_portTo[g_portMaps] = htons(to);
+        g_portMaps++;
+    }
+}
+
+unsigned short wl_system_mapped_port(unsigned short port)
+{
+    for (int i = 0; i < g_portMaps; i++)
+        if (g_portFrom[i] == port)
+            return g_portTo[i];
+    return port;
+}
+
+// The address with its port mapped (wl_system_port_map), in out[16]; NULL when it is not mapped
+static const struct sockaddr *port_mapped(const struct sockaddr *a, int len, unsigned char out[16])
+{
+    if (!g_portMaps || !a || len < 8 || ((const unsigned short *)a)[0] != 2 /* AF_INET */)
+        return NULL;
+    unsigned short port = ((const unsigned short *)a)[1], to = wl_system_mapped_port(port);
+    if (to == port)
+        return NULL;
+    memcpy(out, a, len > 16 ? 16 : len);
+    ((unsigned short *)out)[1] = to;
+    static volatile LONG told;
+    if (InterlockedIncrement(&told) <= 12)
+        wl_log("network: port %u taken to %u", ntohs(port), ntohs(to));
+    return (const struct sockaddr *)out;
+}
+
 static int(WINAPI *osendto)(UINT_PTR, const char *, int, int, const struct sockaddr *, int);
 static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const struct sockaddr *a, int len)
 {
@@ -1890,6 +2002,27 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
         }
         return osendto(s, buf, n, flags, (const struct sockaddr *)local, len);
     }
+    if (g_broadcastTarget && a && len >= 8 && ((const unsigned short *)a)[0] == 2 /* AF_INET */ && b[7] == 255 && !wl_busy() &&
+        !wl_is_system_caller(WL_CALLER))
+    {
+        unsigned long ip = g_broadcastTarget();
+        if (ip)
+        {
+            unsigned char to[16];
+            len = len > 16 ? 16 : len;
+            memcpy(to, a, len);
+            memcpy(to + 4, &ip, 4);
+            ((unsigned short *)to)[1] = wl_system_mapped_port(((const unsigned short *)to)[1]);
+            static volatile LONG told;
+            if (InterlockedIncrement(&told) == 1)
+            {
+                char t[32], u[32], where[128];
+                wl_log("sendto %s: to %s instead, the shop's server [%s]", sockaddr_text(a, len, t, sizeof t),
+                       sockaddr_text((const struct sockaddr *)to, len, u, sizeof u), where_of(WL_CALLER, where, sizeof where));
+            }
+            return osendto(s, buf, n, flags, (const struct sockaddr *)to, len);
+        }
+    }
     if (g_cabinetNet && a && len >= 8 && ((const unsigned short *)a)[0] == 2 /* AF_INET */ && (b[4] << 16 | b[5] << 8 | b[6]) == g_cabinetNet)
     {
         static volatile LONG dropped;
@@ -1899,6 +2032,12 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
             wl_log("sendto %s: dropped, the cabinet is alone on its network [%s]", sockaddr_text(a, len, t, sizeof t), where_of(WL_CALLER, where, sizeof where));
         }
         return n;
+    }
+    unsigned char mapped[16];
+    if (const struct sockaddr *m = port_mapped(a, len, mapped))
+    {
+        a = m;
+        len = len > 16 ? 16 : len;
     }
     if (!wl_busy() && !wl_is_system_caller(WL_CALLER) && lan_refused(a, len, "sendto", WL_CALLER))
         return -1;
@@ -1916,9 +2055,29 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
 // WinHTTP's connections go through Windows' own modules, out of lan_refused's reach: the game's
 // own WinHttpConnect is refused anything but this PC (Mario Kart Arcade GP DX's server at
 // amk3-cn01.nbgi-amnet.jp, its ALL.Net at 127.0.0.1)
+// unless the game module lets them out: the game online on a server the user named
+static volatile LONG g_winhttpAllowed;
+
+void wl_system_allow_winhttp(const char *why)
+{
+    if (!InterlockedExchange(&g_winhttpAllowed, 1))
+        wl_log("network: the game's WinHTTP connections let out (%s)", why);
+}
+
 static void *(WINAPI *oWinHttpConnect)(void *, LPCWSTR, WORD, DWORD);
 static void *WINAPI hWinHttpConnect(void *session, LPCWSTR server, WORD port, DWORD reserved)
 {
+    if (g_winhttpAllowed && !wl_busy() && !wl_is_system_caller(WL_CALLER) && server)
+    {
+        void *h = oWinHttpConnect(session, server, port, reserved);
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 20)
+        {
+            char where[128], s[256];
+            wl_log("WinHttpConnect %s:%u -> %p [%s]", wl_u8(server, s, sizeof s), port, h, where_of(WL_CALLER, where, sizeof where));
+        }
+        return h;
+    }
     if (!wl_busy() && !wl_is_system_caller(WL_CALLER) && server && _wcsicmp(server, L"localhost") && wcsncmp(server, L"127.", 4))
     {
         static volatile LONG logged;

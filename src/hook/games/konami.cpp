@@ -18,6 +18,7 @@
 // time it talks to the board. Its update drives E:\UP and F:\UP are the copy's EUP and FUP.
 
 #include <windows.h>
+#include <mmsystem.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -286,6 +287,27 @@ static void lamps_hook(void)
     }
 }
 
+// The frame's threads meet by polling: the main thread starts a worker (+0x523260) and waits for
+// it with Sleep(1) until it is done, the worker (+0x522930) waits for the start likewise. With
+// Windows' default timer each Sleep(1) lasts 15.6 ms: a frame then took about two of them, 25 to 29
+// frames a second instead of 60 (the cabinet's logs, at any resolution and either PRESENT), the
+// game slowed while its clock and the others' cars were not. The timer at 1 ms for the whole run;
+// Windows 11 may otherwise ignore it for a window it judges hidden (the GDI copy's), hence the
+// power throttling's IGNORE_TIMER_RESOLUTION turned off for the process.
+static void timer_resolution(void)
+{
+    MMRESULT r = timeBeginPeriod(1);
+    typedef BOOL(WINAPI * SetInfo)(HANDLE, int, LPVOID, DWORD);
+    SetInfo set = (SetInfo)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+    struct
+    {
+        ULONG Version, ControlMask, StateMask;
+    } throttling = {1, 0x4 /* PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION */, 0};
+    BOOL kept = set && set(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &throttling, sizeof throttling);
+    wl_log("gti club 3: timer at 1 ms (timeBeginPeriod %s, kept when hidden %s)", r == TIMERR_NOERROR ? "ok" : "failed",
+           kept ? "yes" : "no");
+}
+
 static int exists(const wchar_t *dir, const wchar_t *name)
 {
     wchar_t path[MAX_PATH];
@@ -295,12 +317,45 @@ static int exists(const wchar_t *dir, const wchar_t *name)
 
 // The link between cabinets (link.h): a broadcast on 255.255.255.255, the cabinets' lobby, its
 // address from the PC's cards (GetAdaptersInfo, "machine IP %s, GIP %s, GPORT %d"); each cabinet
-// its own CABINET ID (the test menu's NETWORK OPTIONS: "THE DUPLICATED CABINET ID EXISTS" otherwise)
+// its own CABINET ID (the test menu's NETWORK OPTIONS: "THE DUPLICATED CABINET ID EXISTS" otherwise).
+// That id is kept at the link's number (CABINET, or the PC's place in LINK): cloned cabinets have
+// the same backup (CONF\NVRAM\*\gti3.dat, encrypted), so the same id. The network options in use
+// are 19 dwords at 0x332099c (read from the backup; the test menu shows +4 as the GROUP ID's letter,
+// +8 plus 1 as the CABINET ID, 0x5218a0), and the network takes its own copy of the id when it
+// starts (0x46cf29: +8's byte to 0x918cb7, the id its packets carry)
+
+static const unsigned GTI_NET_OPTIONS = 0x332099c, GTI_NET_ID = 0x918cb7, GTI_NET_COPY = 0x46cf29;
+
+static DWORD WINAPI gti_cabinet_keeper(void *)
+{
+    static const char *const what[2] = {"in use", "the network's"};
+    volatile unsigned char *ids[2] = {(unsigned char *)(ULONG_PTR)(GTI_NET_OPTIONS + 8), (unsigned char *)(ULONG_PTR)GTI_NET_ID};
+    unsigned char want = (unsigned char)(wl_link_cabinet() - 1);
+    for (int said = 0;; Sleep(20))
+        for (int i = 0; i < 2; i++)
+            if (*ids[i] != want)
+            {
+                if (said++ < 9)
+                    wl_log("gti club: its CABINET ID (%s) was %d: %d (the link's number)", what[i], *ids[i] + 1, want + 1);
+                *ids[i] = want;
+            }
+}
 
 static void gti_settings(void)
 {
     render_resolution();
-    wl_link_settings(GetModuleHandleW(NULL));
+    if (!wl_link_settings(GetModuleHandleW(NULL)))
+        return;
+    // mov ecx, 13h; mov esi, 0x332099c; ... mov byte [0x918cb7], dl: the code this is read from
+    static const unsigned char copy[6] = {0xB9, 0x13, 0x00, 0x00, 0x00, 0xBE};
+    const unsigned char *at = (const unsigned char *)(ULONG_PTR)GTI_NET_COPY;
+    if (memcmp(at, copy, 6) || *(const unsigned *)(at + 6) != GTI_NET_OPTIONS || *(const unsigned *)(at + 0x21) != GTI_NET_ID)
+    {
+        wl_log("gti club: unexpected code where the network reads its CABINET ID: the test menu's is kept");
+        return;
+    }
+    CloseHandle(CreateThread(NULL, 0, gti_cabinet_keeper, NULL, 0, NULL));
+    wl_log("gti club: CABINET ID kept at %d (the link's number)", wl_link_cabinet());
 }
 
 int wl_game_konami(const wchar_t *exePath, const char **name, const char **title)
@@ -329,6 +384,7 @@ int wl_game_konami(const wchar_t *exePath, const char **name, const char **title
     // are the board's (above): the PC's controllers hidden from it
     wl_dinput_hide_controllers();
     lamps_hook();
+    timer_resolution();
     wl_display_set_internal_supported(1);
     wl_game_use_options("gticlub3");
     wl_game_on_settings(gti_settings);

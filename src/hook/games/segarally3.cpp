@@ -142,12 +142,18 @@ static void port_write(unsigned short port, unsigned short value)
 
 // The render resolution of windowsloader.ini ([Display] WIDTH / HEIGHT) given to the game when
 // it reads its own: [Graphics] HorizontalResolution / VerticalResolution of Rally\config.ini.
-// Linked, the cabinet's number: [Network] CabinetID of ShellData.ini ("For Link play: must be on
-// same LAN and change CabinetID to 1..4"), Enabled
+// The cabinet's number: [Network] CabinetID, which Rally.exe reads in its own Rally\config.ini
+// (+0x252dd7: GetPrivateProfileString("Network", "CabinetID", "1", .., "./config.ini")), not in
+// ShellData.ini ("For Link play: must be on same LAN and change CabinetID to 1..4"), which
+// windowsloader answered alone until 3 December 2026 (each cabinet's own config.ini was taken).
+// Linked, its number in the link (LINK = AUTO: the one it chose); alone, 1: the lowest number hosts
+// at once (+0x2598d0), the others wait (number + 3) s for a session of a lower number (+0x259bf3)
+// and join only those (+0x259540). Enabled, linked, in either file
 static int ini_override(const char *file, const char *section, const char *key, char *value, size_t size)
 {
     size_t n = strlen(file);
-    if (wl_link_count() && n >= 13 && !_stricmp(file + n - 13, "ShellData.ini") && !_stricmp(section, "Network"))
+    int network = !_stricmp(section, "Network") && ((n >= 13 && !_stricmp(file + n - 13, "ShellData.ini")) || (n >= 10 && !_stricmp(file + n - 10, "config.ini")));
+    if (network && (wl_link_count() || !_stricmp(key, "CabinetID")))
     {
         if (!_stricmp(key, "CabinetID"))
             snprintf(value, size, "%d", wl_link_cabinet());
@@ -170,12 +176,17 @@ static int ini_override(const char *file, const char *section, const char *key, 
     return 1;
 }
 
-// The analogue ranges follow the cabinet's calibration, so the full travel of a controller
-// covers what the game expects
+// The analogue ranges follow the calibration the game itself reads, so the full travel of a
+// controller covers what it expects: [CalibrationData] of Rally\config.ini, 0 to 255 for the keys
+// missing there (the game's own defaults). Not ShellData\ShellData.ini's: a copy whose ShellData
+// says 39..211 and whose config.ini has none had its brake held at 16 % at rest (42 of 255), the
+// accelerator doing nothing and the brake reversing (a cabinet, 1 December 2026)
 static void read_calibration(const wchar_t *gameDir)
 {
     wchar_t ini[MAX_PATH];
-    swprintf(ini, MAX_PATH, L"%s..\\ShellData\\ShellData.ini", gameDir);
+    swprintf(ini, MAX_PATH, L"%sconfig.ini", gameDir);
+    g_inputs[IN_STEERING].rawLow = g_inputs[IN_ACCEL].rawLow = g_inputs[IN_BRAKE].rawLow = 0;
+    g_inputs[IN_STEERING].rawHigh = g_inputs[IN_ACCEL].rawHigh = g_inputs[IN_BRAKE].rawHigh = 255;
     struct
     {
         int input;

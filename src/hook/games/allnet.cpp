@@ -21,15 +21,18 @@
 //   240.0.0.0/4), the shop's router and its broadband line (tenporouter.loc, bbrouter.loc) the
 //   cabinet's gateway (netenv.cpp); the mobile and DSL lines' routers are not found;
 // - its connections to 192.0.2.1:80 (ALL.Net's HTTP) go to the server below, on 127.0.0.1:40180,
-//   those to 192.0.2.1:22345 to the Aime server, on 127.0.0.1:40182;
+//   those to 192.0.2.1:22345 to the Aime server, on 127.0.0.1:40182, or Artemis :22345
+//   when TITLE_SERVER=ARTEMIS;
 // - that server answers POST /sys/servlet/PowerOn, ALL.Net's authentication, with the fields
 //   ARTEMiS's core/allnet.py gives (its fields, not its code); with "Pragma: DFI" the body is zlib
 //   then base64, both ways. The title server it gives the game (uri, a host: the game's library
-//   makes "http://" uri ":80" of it, +0x2626f28) is 192.0.2.1 too; the game's connections to
-//   192.0.2.1:80 go to its own server, on 127.0.0.1:40181 (wl_allnet_game);
+//   makes "http://" uri ":80" of it, +0x2626f28) is 192.0.2.1 by default, or Artemis when
+//   TITLE_SERVER=ARTEMIS (uri/host = TITLE_HOST, default srv.idac.legitech.ovh; the game's
+//   connections to that host:80 go to TITLE_PORT, default 80). LOCAL keeps the in-process ABaaS on 127.0.0.1:40181;
 // - the title server, in the game's process (below), answers its startup's requests: the
 //   season's, events' and settings' data (/api/data/load), empty rankings, the rest acknowledged;
-// - the Aime server (below) answers amdaemon as a server that knows no card.
+// - the Aime server (below) answers amdaemon as a server that knows no card, unless
+//   TITLE_SERVER=ARTEMIS sends lookups to Artemis Aimedb.
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -37,19 +40,70 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
+#include "display.h"
 #include "filecrc.h"
 #include "game.h"
 #include "hooks.h"
 #include "log.h"
+#include "settings.h"
 
 #define SERVER_PORT 40180 // ALL.Net, in amdaemon
 #define TITLE_PORT 40181  // the title server, in the game
 #define AIME_PORT 40182   // the Aime server, in amdaemon
+#define MATCHING_PORT 55000 // UNetBattleClient, matching_server_* from the title server
 
 static int g_serverPort = SERVER_PORT; // this process's server's
 #define ALLNET_ADDRESS "192.0.2.1"     // ALL.Net's names' answer
 #define ALLNET_ADDRESS_N 0x010200C0u // the same, in network order
+
+static char g_titleUri[64] = ALLNET_ADDRESS; // PowerOn uri/host (hostname only: the game adds :80)
+static int g_titleArtemis;                   // TITLE_SERVER=ARTEMIS
+static int g_titleHostPort;                  // TITLE_PORT; 80 = the game already talks to Artemis
+
+// Read on first use: the game's module starts (wl_game_init) before windowsloader reads the settings
+// (wl_settings_init), so reading them in wl_allnet_game/wl_allnet_start only ever saw the defaults.
+static BOOL CALLBACK title_load(PINIT_ONCE, PVOID, PVOID *)
+{
+    char server[WL_OPTION_VALUE_SIZE];
+    wl_game_option("TITLE_SERVER", server, sizeof server);
+    if (_stricmp(server, "ARTEMIS"))
+        return TRUE;
+    char host[WL_OPTION_VALUE_SIZE], portStr[WL_OPTION_VALUE_SIZE];
+    wl_game_option("TITLE_HOST", host, sizeof host);
+    wl_game_option("TITLE_PORT", portStr, sizeof portStr);
+    if (!host[0])
+        snprintf(host, sizeof host, "srv.idac.legitech.ovh");
+    // "192.168.10.3:8188": the port written with the host wins over TITLE_PORT
+    char *colon = strchr(host, ':');
+    if (colon)
+    {
+        *colon = 0;
+        snprintf(portStr, sizeof portStr, "%s", colon + 1);
+    }
+    snprintf(g_titleUri, sizeof g_titleUri, "%s", host);
+    g_titleArtemis = 1;
+    g_titleHostPort = atoi(portStr);
+    if (g_titleHostPort <= 0 || g_titleHostPort > 65535)
+        g_titleHostPort = 80;
+    wl_log("allnet: title server is Artemis %s, port %d (Aime :22345)", g_titleUri, g_titleHostPort);
+    return TRUE;
+}
+
+static void title_from_options(void)
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, title_load, NULL, NULL);
+}
+
+static int title_artemis(void)
+{
+    title_from_options();
+    return g_titleArtemis;
+}
+
+static unsigned long aime_artemis_ip(void); // billing DNS → TITLE_HOST before its definition
 
 static char g_router[16]; // the cabinet's gateway, "192.168.172.1"
 
@@ -329,9 +383,48 @@ static const char *address_of(const char *name)
     char decoded[256] = "";
     if (name)
         rot13(name, decoded, sizeof decoded);
+    // Billing host (ib.naominet.jp): resolve to Artemis's real LAN IP so alpb fills Auth Server IP
+    // and dials :8443 on the title host (Docker-published). 192.0.2.1 never lands in that field.
+    if (name && title_artemis() && (!_stricmp(name, "ib.naominet.jp") || !_stricmp(decoded, "ib.naominet.jp")))
+    {
+        static char billingIp[16];
+        unsigned long ip = aime_artemis_ip();
+        if (ip && ip != INADDR_NONE)
+        {
+            const unsigned char *b = (const unsigned char *)&ip;
+            snprintf(billingIp, sizeof billingIp, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+            return billingIp;
+        }
+    }
+    // Initial D 7's game servers (initialD.ini USERDB/MATCH/EVENT_SERVER_ADDR_n: id7-gm01.sega-initiald.net,
+    // linux050.am3.sega.co.jp...): Initial D 7 has no server list from the shop's database, as Initial D
+    // 8 has, and dials those names itself. All on the title host, as the billing.
+    size_t nlen = name ? strlen(name) : 0;
+    static const char *const games[] = {".sega-initiald.net", ".am3.sega.co.jp", "sega-initiald.cn"};
+    for (int i = 0; name && title_artemis() && i < (int)(sizeof games / sizeof games[0]); i++)
+    {
+        size_t g = strlen(games[i]);
+        if (nlen >= g && !_stricmp(name + nlen - g, games[i]))
+        {
+            static char gameIp[16];
+            unsigned long ip = aime_artemis_ip();
+            if (ip && ip != INADDR_NONE)
+            {
+                const unsigned char *b = (const unsigned char *)&ip;
+                snprintf(gameIp, sizeof gameIp, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+                return gameIp;
+            }
+        }
+    }
     for (int i = 0; name && i < (int)(sizeof local / sizeof local[0]); i++)
         if (!_stricmp(name, local[i]) || !_stricmp(decoded, local[i]))
             return ALLNET_ADDRESS;
+    // amdaemon's play log (<game>.amlog.sys-all.net:80, ALL.Net accounting): answered here too. A game
+    // Sega no longer runs has no such name (SDDF: Initial D Zero), and its ALL.Net icon stayed yellow
+    size_t len = name ? strlen(name) : 0;
+    static const char amlog[] = ".amlog.sys-all.net";
+    if (len > sizeof amlog - 1 && !_stricmp(name + len - (sizeof amlog - 1), amlog))
+        return ALLNET_ADDRESS;
     for (int i = 0; name && i < (int)(sizeof routers / sizeof routers[0]); i++)
         if (!_stricmp(name, routers[i]))
             return g_router;
@@ -440,21 +533,110 @@ static int WSAAPI allnet_getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA 
     return ogetaddrinfo(a ? a : node, service, hints, result);
 }
 
+static hostent *(WSAAPI *ogethostbyname)(const char *);
+static hostent *WSAAPI allnet_gethostbyname(const char *name)
+{
+    const char *a = address_of(name);
+    log_name("gethostbyname", name, a);
+    if (a == g_absent)
+    {
+        WSASetLastError(WSAHOST_NOT_FOUND);
+        return NULL;
+    }
+    return ogethostbyname(a ? a : name); // an address's text gives its own hostent
+}
+
+static unsigned long aime_artemis_ip(void)
+{
+    title_from_options();
+    static unsigned long cached;
+    static int tried;
+    if (tried)
+        return cached;
+    tried = 1;
+    unsigned long ip = inet_addr(g_titleUri);
+    if (ip != INADDR_NONE && ip != INADDR_ANY)
+    {
+        cached = ip;
+        return cached;
+    }
+    ADDRINFOA hints = {}, *info = NULL;
+    hints.ai_family = AF_INET;
+    int(WSAAPI *gai)(PCSTR, PCSTR, const ADDRINFOA *, PADDRINFOA *) = ogetaddrinfo ? ogetaddrinfo : getaddrinfo;
+    if (gai && !gai(g_titleUri, NULL, &hints, &info) && info)
+    {
+        cached = ((sockaddr_in *)info->ai_addr)->sin_addr.s_addr;
+        freeaddrinfo(info);
+    }
+    return cached;
+}
+
 // ALL.Net's HTTP (192.0.2.1:80 once its name is answered) to the server, Aime's (192.0.2.1:22345) to
-// the Aime server; to is filled then
+// the Aime server or Artemis Aimedb; TITLE_SERVER=ARTEMIS sends the game's title host:80 to TITLE_PORT.
+// to is filled then
 static int to_server(const sockaddr *a, int len, sockaddr_in *to, const char *how)
 {
     const sockaddr_in *in = (const sockaddr_in *)a;
     if (a && len >= (int)sizeof(sockaddr_in) && a->sa_family == AF_INET)
     {
         static volatile LONG logged;
-        int port = in->sin_addr.s_addr != ALLNET_ADDRESS_N ? 0 : in->sin_port == htons(80) ? g_serverPort : in->sin_port == htons(22345) ? AIME_PORT : 0;
-        if (InterlockedIncrement(&logged) <= 20)
+        // Aimedb stays on this PC even when TITLE_SERVER=ARTEMIS. Forwarding
+        // hello/campaign to Artemis :22345 made amdaemon close the reader and
+        // the attract screen show "Aime under maintenance". /api/user/load still
+        // goes to Artemis; lookup below returns this cabinet's aime_user.
+        unsigned long titleIp = title_artemis() ? aime_artemis_ip() : 0;
+        int titlePort = g_titleHostPort > 0 && g_titleHostPort < 65536 ? g_titleHostPort : 80;
+        // ALL.Net PowerOn (192.0.2.1:80): Artemis TITLE_HOST:TITLE_PORT, else local :40180.
+        // Aimedb :22345 stays local.
+        int port = 0;
+        if (in->sin_addr.s_addr == ALLNET_ADDRESS_N)
+        {
+            if (in->sin_port == htons(80))
+                port = titleIp ? -1 : g_serverPort; // -1: ArcServer below
+            else if (in->sin_port == htons(22345))
+                port = AIME_PORT;
+        }
+        // Title host:80 (uri from PowerOn) -> TITLE_HOST:TITLE_PORT. ID8's AUTH client often writes
+        // the peer IP in host order into sin_addr (3.10.168.192 for 192.168.10.3), so match both.
+        int titleProxy = 0;
+        if (titleIp && in->sin_port == htons(80))
+        {
+            unsigned long titleHost = ntohl(titleIp);
+            unsigned long gwNet = inet_addr(g_router[0] ? g_router : "192.168.1.1");
+            unsigned long gwHost = gwNet != INADDR_NONE ? ntohl(gwNet) : 0xC0A80101u;
+            if (in->sin_addr.s_addr == titleIp || in->sin_addr.s_addr == titleHost ||
+                (gwNet != INADDR_NONE && (in->sin_addr.s_addr == gwNet || in->sin_addr.s_addr == gwHost)))
+                titleProxy = 1;
+        }
+        static volatile LONG loggedLocal;
+        int local = in->sin_addr.s_addr == htonl(INADDR_LOOPBACK);
+        if (InterlockedIncrement(local ? &loggedLocal : &logged) <= 80)
         {
             const unsigned char *b = (const unsigned char *)&in->sin_addr;
-            wl_log("allnet: %s %u.%u.%u.%u:%u%s", how, b[0], b[1], b[2], b[3], ntohs(in->sin_port), port ? " -> this PC's server" : "");
+            if (titleProxy || port < 0)
+            {
+                const unsigned char *t = (const unsigned char *)&titleIp;
+                wl_log("allnet: %s %u.%u.%u.%u:%u -> %u.%u.%u.%u:%d (Artemis)", how, b[0], b[1], b[2], b[3], ntohs(in->sin_port), t[0],
+                       t[1], t[2], t[3], titlePort);
+            }
+            else
+                wl_log("allnet: %s %u.%u.%u.%u:%u%s", how, b[0], b[1], b[2], b[3], ntohs(in->sin_port), port ? " -> this PC's server" : "");
         }
-        if (port)
+        if (titleProxy || port < 0)
+        {
+            *to = *in;
+            to->sin_addr.s_addr = titleIp;
+            to->sin_port = htons((u_short)titlePort);
+            return 1;
+        }
+        // Billing HTTPS (ib.naominet.jp:8443) → Artemis billing (needs :8443 open on TITLE_HOST).
+        if (titleIp && in->sin_addr.s_addr == ALLNET_ADDRESS_N && in->sin_port == htons(8443))
+        {
+            *to = *in;
+            to->sin_addr.s_addr = titleIp;
+            return 1;
+        }
+        if (port > 0)
         {
             *to = *in;
             to->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -468,6 +650,45 @@ static int to_server(const sockaddr *a, int len, sockaddr_in *to, const char *ho
 static int(WSAAPI *oconnect)(SOCKET, const sockaddr *, int);
 static int WSAAPI allnet_connect(SOCKET s, const sockaddr *a, int len)
 {
+    // A socket with no address yet. ID8's shop database does this while "get Server List" is
+    // waiting for the RSA hello: the port is still 0. Port 80 is the title HTTP server, which
+    // never sends that hello, so certification times out and the cabinet shows 8303. The shop
+    // database (initialD.ini STORE_DB_SERVER_PORT_TCP) is 51783. Other games keep port 80.
+    sockaddr_in rewritten, mapped;
+    if (a && len >= (int)sizeof(sockaddr_in) && a->sa_family == AF_INET)
+    {
+        const sockaddr_in *in = (const sockaddr_in *)a;
+        // A port another game's server answers on (wl_system_port_map: Initial D 7's on Initial D 8's)
+        unsigned short port = wl_system_mapped_port(in->sin_port);
+        if (port != in->sin_port && in->sin_addr.s_addr)
+        {
+            mapped = *in;
+            mapped.sin_port = port;
+            static volatile LONG told;
+            if (InterlockedIncrement(&told) <= 12)
+                wl_log("allnet: connect port %u taken to %u", ntohs(in->sin_port), ntohs(port));
+            a = (const sockaddr *)&mapped;
+            in = &mapped;
+        }
+        if (in->sin_addr.s_addr == 0)
+        {
+            unsigned long titleIp = wl_allnet_artemis_ip();
+            if (titleIp)
+            {
+                int shopDb = wl_game_name() && (!strcmp(wl_game_name(), "initiald8") || !strcmp(wl_game_name(), "initiald7"));
+                rewritten = *in;
+                rewritten.sin_family = AF_INET;
+                rewritten.sin_addr.s_addr = titleIp;
+                if (!rewritten.sin_port)
+                    rewritten.sin_port = htons(shopDb ? 51783 : 80);
+                static volatile LONG once;
+                if (InterlockedIncrement(&once) <= 4)
+                    wl_log("allnet: connect 0.0.0.0:0 -> Artemis :%u", ntohs(rewritten.sin_port));
+                a = (const sockaddr *)&rewritten;
+                len = (int)sizeof rewritten;
+            }
+        }
+    }
     sockaddr_in to;
     if (to_server(a, len, &to, "connect"))
         return oconnect(s, (const sockaddr *)&to, sizeof to);
@@ -521,6 +742,8 @@ static void respond(SOCKET c, int status, const char *headers, const char *body,
     send_all(c, body, n);
 }
 
+static int title_forward(const char *method, const char *path, const char *body, int n, unsigned char *out, int room);
+
 // ALL.Net's servlets: PowerOn, the authentication, and DownloadOrder, the network delivery's
 // question (nothing to download: uri=null)
 static void allnet_servlet(SOCKET c, const char *what, const char *body, int n, int dfi)
@@ -546,28 +769,89 @@ static void allnet_servlet(SOCKET c, const char *what, const char *body, int n, 
         return;
     }
     form[len] = 0;
-    char serial[32], token[32];
+    char serial[32], token[32], gameId[16];
     form_field((char *)form, "serial", serial, sizeof serial);
     form_field((char *)form, "token", token, sizeof token);
+    form_field((char *)form, "game_id", gameId, sizeof gameId);
     wl_log("allnet: %s: %s", what, (char *)form);
     LeaveCriticalSection(&g_inflateLock);
 
-    char text[1024];
+    char text[2048];
     int tn;
     if (!strcmp(what, "PowerOn"))
     {
+        title_from_options();
+        // Artemis: forward the decoded form (plain), patch empty Id8 uri, then DFI-wrap for the game.
+        if (title_artemis())
+        {
+            unsigned char ans[2048];
+            int an = title_forward("POST", "/sys/servlet/PowerOn", (const char *)form, len, ans, sizeof ans - 1);
+            if (an > 0)
+            {
+                ans[an] = 0;
+                char *p = (char *)ans;
+                while (an > 0 && (p[an - 1] == '\n' || p[an - 1] == '\r'))
+                    p[--an] = 0;
+                char *u = strstr(p, "uri=");
+                int uriEmpty = !u || u[4] == '&' || u[4] == 0;
+                char *h = strstr(p, "host=");
+                int hostEmpty = !h || h[5] == '&' || h[5] == 0;
+                if (uriEmpty || hostEmpty)
+                {
+                    char fixed[2048];
+                    if (uriEmpty)
+                    {
+                        char *stat = strstr(p, "stat=");
+                        char *amp = stat ? strchr(stat, '&') : NULL;
+                        if (amp)
+                            snprintf(fixed, sizeof fixed, "%.*s&uri=http://%s/%s", (int)(amp - p), p, g_titleUri, amp);
+                        else if (stat)
+                            snprintf(fixed, sizeof fixed, "%s&uri=http://%s/", p, g_titleUri);
+                        else
+                            snprintf(fixed, sizeof fixed, "uri=http://%s/&%s", g_titleUri, p);
+                    }
+                    else
+                        snprintf(fixed, sizeof fixed, "%s", p);
+                    if (hostEmpty || !strstr(fixed, "host=") || (strstr(fixed, "host=") && strstr(fixed, "host=")[5] == '&'))
+                    {
+                        size_t L = strlen(fixed);
+                        snprintf(fixed + L, sizeof fixed - L, "&host=%s", g_titleUri);
+                    }
+                    tn = snprintf(text, sizeof text, "%s\n", fixed);
+                }
+                else
+                    tn = snprintf(text, sizeof text, "%s\n", p);
+                wl_log("allnet: PowerOn from Artemis (%d bytes), answered %d", an, tn);
+                goto poweron_send;
+            }
+            wl_log("allnet: PowerOn Artemis forward failed, local answer");
+        }
         // The PC's own time zone and time
         TIME_ZONE_INFORMATION tz;
         DWORD dst = GetTimeZoneInformation(&tz);
         long bias = -(tz.Bias + (dst == TIME_ZONE_ID_DAYLIGHT ? tz.DaylightBias : 0));
         SYSTEMTIME t;
         GetSystemTime(&t);
+        // Initial D Zero (SDDF): no uri, the host is its UserDB's host:port (Artemis's titles/idz,
+        // USERDB_PORT, 10000 by default), which the game and its server box join
+        char uri[64], host[80];
+        snprintf(uri, sizeof uri, "%s", g_titleUri);
+        snprintf(host, sizeof host, "%s", g_titleUri);
+        if (!strcmp(gameId, "SDDF") && title_artemis())
+        {
+            char portStr[WL_OPTION_VALUE_SIZE];
+            wl_game_option("USERDB_PORT", portStr, sizeof portStr);
+            int port = atoi(portStr);
+            uri[0] = 0;
+            snprintf(host, sizeof host, "%s:%d", g_titleUri, port > 0 && port < 65536 ? port : 10000);
+        }
         tn = snprintf(text, sizeof text,
-                      "stat=1&uri=%s&host=%s&place_id=123&name=windowsloader&nickname=windowsloader&region0=1&region_name0=W&"
+                      "stat=1&uri=%s&host=%s&place_id=0123&name=windowsloader&nickname=windowsloader&region0=1&region_name0=W&"
                       "region_name1=&region_name2=&region_name3=&country=JPN&allnet_id=456&client_timezone=%c%02ld%02ld&"
                       "utc_time=%04u-%02u-%02uT%02u:%02u:%02uZ&setting=1&res_ver=3&token=%s\n",
-                      ALLNET_ADDRESS, ALLNET_ADDRESS, bias < 0 ? '-' : '+', labs(bias) / 60, labs(bias) % 60, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+                      uri, host, bias < 0 ? '-' : '+', labs(bias) / 60, labs(bias) % 60, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
                       t.wSecond, token);
+    poweron_send:;
     }
     else
         tn = snprintf(text, sizeof text, "stat=1&serial=%s&uri=null\n", serial);
@@ -609,10 +893,17 @@ static BCryptGenKey oBCryptGenerateSymmetricKey;
 static LONG WINAPI title_BCryptGenerateSymmetricKey(void *alg, void **key, unsigned char *object, ULONG objectSize, unsigned char *secret, ULONG n,
                                                     ULONG flags)
 {
-    if (secret && n == sizeof g_aesKey && !InterlockedCompareExchange(&g_aesKeyKnown, 1, 0))
+    if (secret && (n == 16 || n == 24 || n == 32))
     {
-        memcpy(g_aesKey, secret, sizeof g_aesKey);
-        wl_log("allnet: the title server's AES key taken from the game");
+        char hex[65];
+        int hn = n < 32 ? (int)n : 32;
+        for (int i = 0; i < hn; i++)
+            snprintf(hex + i * 2, 3, "%02X", secret[i]);
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 8)
+            wl_log("allnet: BCryptGenerateSymmetricKey AES-%u %s", n * 8, hex);
+        if (n == sizeof g_aesKey && !InterlockedCompareExchange(&g_aesKeyKnown, 1, 0))
+            memcpy(g_aesKey, secret, sizeof g_aesKey);
     }
     return oBCryptGenerateSymmetricKey(alg, key, object, objectSize, secret, n, flags);
 }
@@ -678,12 +969,12 @@ static int title_decode(const unsigned char *body, int n, char *json, int room)
 
 // An answer: its header, 01 01, the status (0), the JSON's CRC-32 and its length, big-endian (the
 // library checks both, +0x264478a: -8 otherwise), 4 bytes more, then the JSON, if any, packed
-static int title_encode(const unsigned char *request, const char *json, unsigned char *out, int room)
+static int title_encode_v(const unsigned char *request, const char *json, unsigned char *out, int room, unsigned char v0, unsigned char v1)
 {
     unsigned char *head = out;
     int n = json ? (int)strlen(json) : 0;
     unsigned crc = wl_crc32(json, n);
-    head[0] = 1, head[1] = 1, head[2] = 0, head[3] = 0;
+    head[0] = v0, head[1] = v1, head[2] = 0, head[3] = 0;
     for (int i = 0; i < 4; i++)
     {
         head[4 + i] = (unsigned char)(crc >> (24 - 8 * i));
@@ -704,6 +995,152 @@ static int title_encode(const unsigned char *request, const char *json, unsigned
     }
     free(packed);
     return total;
+}
+
+// The game title server's answers: format 01 01
+static int title_encode(const unsigned char *request, const char *json, unsigned char *out, int room)
+{
+    return title_encode_v(request, json, out, room, 1, 1);
+}
+
+static int json_int_field(const char *json, const char *key)
+{
+    if (!json || !key)
+        return 0;
+    char pat[64];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    const char *p = strstr(json, pat);
+    if (!p)
+        return 0;
+    p = strchr(p + (int)strlen(pat), ':');
+    if (!p)
+        return 0;
+    p++;
+    while (*p == ' ' || *p == '"')
+        p++;
+    return atoi(p);
+}
+
+static void swdc_user_path(int user_id, char *out, size_t size)
+{
+    char dir[MAX_PATH] = "";
+    HMODULE dll = GetModuleHandleA("windowsloader64.dll");
+    if (!dll)
+        dll = GetModuleHandleA("windowsloader.dll");
+    if (dll)
+        GetModuleFileNameA(dll, dir, MAX_PATH);
+    char *slash = strrchr(dir, '\\');
+    if (slash)
+        slash[1] = 0;
+    else
+        snprintf(dir, sizeof dir, ".\\");
+    snprintf(out, size, "%sswdc-user-%d.json", dir, user_id);
+}
+
+static void swdc_user_store(int user_id, const char *json, int n)
+{
+    if (user_id <= 0 || !json || n <= 0)
+        return;
+    char path[MAX_PATH];
+    swdc_user_path(user_id, path, sizeof path);
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+    {
+        wl_log("allnet: could not write %s", path);
+        return;
+    }
+    DWORD w = 0;
+    WriteFile(f, json, (DWORD)n, &w, NULL);
+    CloseHandle(f);
+    wl_log("allnet: stored SWDC user %d (%d bytes) in %s", user_id, n, path);
+}
+
+static int swdc_user_load(int user_id, char *json, int room)
+{
+    if (user_id <= 0)
+        return -1;
+    char path[MAX_PATH];
+    swdc_user_path(user_id, path, sizeof path);
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return -1;
+    DWORD n = 0;
+    BOOL ok = ReadFile(f, json, (DWORD)(room - 1), &n, NULL);
+    CloseHandle(f);
+    if (!ok || n <= 0)
+        return -1;
+    json[n] = 0;
+    return (int)n;
+}
+
+static int title_forward(const char *method, const char *path, const char *body, int n, unsigned char *out, int room)
+{
+    unsigned long ip = aime_artemis_ip();
+    if (!ip)
+        return -1;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET)
+        return -1;
+    DWORD ms = 8000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&ms, sizeof ms);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (char *)&ms, sizeof ms);
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = ip;
+    int dstPort = g_titleHostPort > 0 ? g_titleHostPort : 80;
+    a.sin_port = htons((u_short)dstPort);
+    int(WSAAPI * con)(SOCKET, const sockaddr *, int) = oconnect ? oconnect : connect;
+    if (con(s, (const sockaddr *)&a, sizeof a))
+    {
+        wl_log("allnet: Artemis proxy connect %s:%d failed (%d)", g_titleUri, dstPort, WSAGetLastError());
+        closesocket(s);
+        return -1;
+    }
+    char head[512];
+    int hn = snprintf(head, sizeof head,
+                      "%s %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/octet-stream\r\n"
+                      "Content-Length: %d\r\nConnection: close\r\n\r\n",
+                      method && *method ? method : "POST", path, g_titleUri, n);
+    send_all(s, head, hn);
+    if (n > 0)
+        send_all(s, body, n);
+    char *buf = (char *)malloc(1 << 20);
+    int len = 0;
+    if (buf)
+    {
+        for (;;)
+        {
+            int r = recv(s, buf + len, (1 << 20) - 1 - len, 0);
+            if (r <= 0)
+                break;
+            len += r;
+            if (len >= (1 << 20) - 1)
+                break;
+        }
+        buf[len] = 0;
+    }
+    closesocket(s);
+    int copied = -1;
+    if (buf && len > 0)
+    {
+        char *hdr = strstr(buf, "\r\n\r\n");
+        if (hdr)
+        {
+            int bodyOff = (int)(hdr - buf) + 4;
+            int bn = len - bodyOff;
+            if (bn >= 0 && bn <= room)
+            {
+                memcpy(out, buf + bodyOff, bn);
+                copied = bn;
+            }
+            else if (bn > room)
+                wl_log("allnet: Artemis proxy answer too large (%d)", bn);
+        }
+        else
+            wl_log("allnet: Artemis proxy: no HTTP body (%d bytes)", len);
+    }
+    free(buf);
+    return copied;
 }
 
 // The keys of a request's "free_buckets": {"keys": [...]}, each in turn
@@ -746,53 +1183,89 @@ static const struct
     {"event_setting1", "\"{\\\"id\\\":\\\"1\\\",\\\"year\\\":\\\"2018\\\",\\\"rounds\\\":[1],\\\"primary_rounds\\\":[1],"
                        "\\\"grid_sort_rule\\\":\\\"0\\\",\\\"car_class\\\":\\\"0\\\",\\\"team_category\\\":\\\"0\\\","
                        "\\\"teams_num\\\":\\\"0\\\",\\\"is_close\\\":\\\"1\\\"}\""},
+    {"matching_server_allnet", "\"127.0.0.1\""},
+    {"matching_server_allnet_v105", "\"127.0.0.1\""},
+    {"matching_server_allnet_v220", "\"127.0.0.1\""},
+    {"matching_server_local", "\"127.0.0.1\""},
+    {"matching_server_develop", "\"127.0.0.1\""},
+    {"ssd_enalbe_player_data_client_conversion", "\"1\""},
+    {"s000_setting", "\"{\\\"id\\\":\\\"1\\\",\\\"year\\\":\\\"2018\\\",\\\"no\\\":\\\"1\\\",\\\"primary_year\\\":\\\"2018\\\","
+                     "\\\"primary_no\\\":\\\"1\\\",\\\"time_start\\\":\\\"1514764800\\\",\\\"time_end\\\":\\\"2145916799\\\","
+                     "\\\"rounds\\\":[1],\\\"primary_rounds\\\":[1]}\""},
+    {"s000_title", "\"{\\\"title\\\":\\\"windowsloader\\\",\\\"primary_title\\\":\\\"windowsloader\\\"}\""},
+    {"s000_t000_result", "\"{}\""},
+    {"s000_t303_result", "\"{}\""},
+    {"s000_t087_result", "\"{}\""},
 };
 
 static void title_server(SOCKET c, const char *method, const char *path, const char *headers, const char *body, int n)
 {
-    static char json[1 << 16];
-    static SRWLOCK lock = SRWLOCK_INIT;
-    AcquireSRWLockExclusive(&lock);
+    static char json[1 << 18];
+    static CRITICAL_SECTION lock;
+    static volatile LONG once;
+    if (!InterlockedExchange(&once, 1))
+        InitializeCriticalSection(&lock);
+    EnterCriticalSection(&lock);
     int len = title_decode((const unsigned char *)body, n, json, sizeof json);
-    if (len <= 0)
-        json[0] = 0;
+    int interesting = path && (strstr(path, "/api/user") || strstr(path, "/api/data/save") || strstr(path, "/api/data/load"));
     static volatile LONG logged;
-    int log = InterlockedIncrement(&logged) <= 60;
+    int log = interesting || InterlockedIncrement(&logged) <= 60;
     if (log)
-        wl_log("allnet: title server: %s %s, %d bytes: %.*s", method, path, n, len > 0 ? (len < 300 ? len : 300) : 0, len > 0 ? json : "");
-    // The answer's JSON, NULL for none
-    static char answer[1 << 16];
-    const char *reply = NULL;
-    if (!strcmp(path, "/api/data/load") && strstr(json, "\"free_buckets\""))
+        wl_log("allnet: title server: %s %s, %d bytes: %.*s", method, path, n, len > 0 ? (len < 800 ? len : 800) : 0, len > 0 ? json : "");
+    int user_id = len > 0 ? json_int_field(json, "user_id") : 0;
+    if (len > 0 && path && (strstr(path, "/api/user/save") || strstr(path, "/api/data/save")) && user_id > 0)
+        swdc_user_store(user_id, json, len);
+
+    static unsigned char out[1 << 18];
+    int on = -1;
+    if (title_artemis())
     {
-        int a = snprintf(answer, sizeof answer, "{\"free_buckets\":{");
-        const char *p = strstr(json, "\"keys\"");
-        p = p ? strchr(p, '[') : NULL;
-        char key[128];
-        int first = 1;
-        while (p && (p = next_key(p, key, sizeof key)) != NULL)
-            for (int i = 0; i < (int)(sizeof g_titleData / sizeof g_titleData[0]); i++)
-                if (!strcmp(key, g_titleData[i].key) && a < (int)sizeof answer - 2)
-                {
-                    a += snprintf(answer + a, sizeof answer - a, "%s\"%s\":%s", first ? "" : ",", key, g_titleData[i].value);
-                    first = 0;
-                }
-        snprintf(answer + a, sizeof answer - a, "}}");
-        reply = answer;
+        on = title_forward(method, path, body, n, out, sizeof out);
+        if (on >= 0)
+            wl_log("allnet: Artemis proxy %s -> %d bytes", path, on);
+        // The answer goes to the game as Artemis wrote it: this proxy no longer reads nor rewrites the
+        // profile (it used to force login_count 1, driver_level 2, penalties 0, dates, menus, team).
     }
-    else if (!strcmp(path, "/api/ranking/list"))
-        reply = "{\"rankings\":[]}";
-    static unsigned char out[1 << 17];
-    int on = n >= 16 ? title_encode((const unsigned char *)body, reply, out, sizeof out) : -1;
-    ReleaseSRWLockExclusive(&lock);
+    if (on < 0)
+    {
+        static char answer[1 << 16];
+        const char *reply = NULL;
+        if (path && !strcmp(path, "/api/user/load") && user_id > 0)
+        {
+            int sn = swdc_user_load(user_id, answer, sizeof answer);
+            if (sn > 0)
+                reply = answer;
+        }
+        else if (path && !strcmp(path, "/api/data/load") && len > 0 && strstr(json, "\"free_buckets\""))
+        {
+            int a = snprintf(answer, sizeof answer, "{\"free_buckets\":{");
+            const char *p = strstr(json, "\"keys\"");
+            p = p ? strchr(p, '[') : NULL;
+            char key[128];
+            int first = 1;
+            while (p && (p = next_key(p, key, sizeof key)) != NULL)
+                for (int i = 0; i < (int)(sizeof g_titleData / sizeof g_titleData[0]); i++)
+                    if (!strcmp(key, g_titleData[i].key) && a < (int)sizeof answer - 2)
+                    {
+                        a += snprintf(answer + a, sizeof answer - a, "%s\"%s\":%s", first ? "" : ",", key, g_titleData[i].value);
+                        first = 0;
+                    }
+            snprintf(answer + a, sizeof answer - a, "}}");
+            reply = answer;
+        }
+        else if (path && !strcmp(path, "/api/ranking/list"))
+            reply = "{\"rankings\":[]}";
+        on = n >= 16 ? title_encode((const unsigned char *)body, reply, out, sizeof out) : -1;
+        if (log)
+            wl_log("allnet: title server answered %s: %.300s", path, reply ? reply : "(the header only)");
+    }
+    LeaveCriticalSection(&lock);
     if (on < 0)
     {
         wl_log("allnet: title server: %s not answered (no key yet, or not its format)", path);
         respond(c, 400, NULL, "", 0);
         return;
     }
-    if (log)
-        wl_log("allnet: title server answered %s: %.300s", path, reply ? reply : "(the header only)");
     respond(c, 200, "Content-Type: application/octet-stream\r\n", (const char *)out, on);
 }
 
@@ -859,6 +1332,53 @@ static int recv_all(SOCKET c, unsigned char *p, int n)
     return 0;
 }
 
+// SWDC (SDDS) takes a user id under 10 for a dummy player (Todoroki +0x401981 and 8 more places:
+// cmp [id], 0xa): KeepPlay then ends the session at once, and GameOver skips the save ("Not Login!").
+// Its Aime users are given to it as Artemis's id plus this base; the swdc title module of Artemis
+// takes it back off (titles/swdc/const.py, USER_ID_BASE), so the profile stays the aime_user's.
+#define SWDC_USER_ID_BASE 100000000
+
+// The card's lookup or registration asked of Artemis's Aimedb (TITLE_SERVER=ARTEMIS): the user id
+// it gives, -1 for a card it does not know, -2 when it could not be asked. Only these commands go
+// there: hello and campaigns stay on this PC (forwarded, amdaemon closed the reader, "Aime under
+// maintenance"), and each goes on a connection of its own.
+static int aime_artemis_user(const unsigned char *q, int length, unsigned char *answer, int *answerLength)
+{
+    *answerLength = 0;
+    unsigned long ip = title_artemis() ? aime_artemis_ip() : 0;
+    if (!ip || length < 0x30 || length > 0x200)
+        return -2;
+    unsigned char packet[0x200], a[0x200];
+    if (aes_ecb(1, q, (ULONG)length, packet))
+        return -2;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET)
+        return -2;
+    DWORD ms = 5000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&ms, sizeof ms);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (char *)&ms, sizeof ms);
+    sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    to.sin_addr.s_addr = ip;
+    to.sin_port = htons(22345);
+    int(WSAAPI * con)(SOCKET, const sockaddr *, int) = oconnect ? oconnect : connect;
+    int uid = -2;
+    if (!con(s, (const sockaddr *)&to, sizeof to) && (send_all(s, (const char *)packet, length), 1) &&
+        !recv_all(s, packet, 16) && !aes_ecb(0, packet, 16, a) && a[0] == 0x3E && a[1] == 0xA1)
+    {
+        int n = a[6] | a[7] << 8;
+        if (n >= 0x24 && n <= (int)sizeof a && n % 16 == 0 && !recv_all(s, packet + 16, n - 16) &&
+            !aes_ecb(0, packet + 16, n - 16, a + 16))
+        {
+            memcpy(&uid, a + 0x20, 4);
+            memcpy(answer, a, n);
+            *answerLength = n;
+        }
+    }
+    closesocket(s);
+    return uid;
+}
+
 // A request's answer, its length; 0 for none (goodbye)
 static int aime_answer(const unsigned char *q, unsigned char *a)
 {
@@ -899,11 +1419,50 @@ static int aime_answer(const unsigned char *q, unsigned char *a)
     a[6] = (unsigned char)length, a[7] = (unsigned char)(length >> 8);
     a[8] = 1;                       // status: done
     memcpy(a + 10, q + 10, 6 + 4 + 12); // the game, the shop, the keychip
-    if (cmd == 0x04 || cmd == 0x0F || cmd == 0x11)
-        memset(a + 0x20, 0xFF, 4); // the user: -1, not known
-    if (cmd == 0x05)
-        a[0x20] = 1; // registered: user 1
-    if (cmd == 0x11)
+    int forwarded = 0;
+    if (cmd == 0x01 || cmd == 0x02 || cmd == 0x04 || cmd == 0x05 || cmd == 0x0F || cmd == 0x11)
+    {
+        // The card's aime_user is Artemis's (TITLE_SERVER=ARTEMIS); without Artemis, user 7 for every
+        // card, as before. A card Artemis does not know: -1, and amdaemon then registers it (05).
+        // Artemis's whole answer is passed on: a FeliCa's lookup (01, 11) carries the access code
+        // Artemis makes of its IDm, which amdaemon then registers (05); kept at zero, it registered
+        // 00000000000000000000, which Artemis refuses
+        int qLength = q[6] | q[7] << 8, artemisLength = 0;
+        static unsigned char artemis[0x200];
+        int uid = aime_artemis_user(q, qLength, artemis, &artemisLength);
+        int asked = uid != -2;
+        if (asked && artemisLength == length)
+        {
+            memcpy(a + 0x20, artemis + 0x20, length - 0x20);
+            a[8] = artemis[8]; // its status
+            forwarded = 1;
+        }
+        if (cmd == 0x01 || cmd == 0x02) // their body: the FeliCa's index, then its access code; no user id
+        {
+            if (forwarded)
+            {
+                char ac[21];
+                for (int i = 0; i < 10; i++)
+                    snprintf(ac + i * 2, 3, "%02X", a[0x24 + i]);
+                wl_log("allnet: aime: FeliCa %s cmd %02x -> access code %s (Artemis)", cmd == 0x02 ? "register" : "lookup", cmd, ac);
+            }
+            return length;
+        }
+        if (!asked)
+            uid = title_artemis() ? -1 : 7;
+        int game = !memcmp(q + 10, "SDDS", 4) && uid > 0;
+        if (game)
+            uid += SWDC_USER_ID_BASE;
+        memcpy(a + 0x20, &uid, 4);
+        char ac[21] = "";
+        if (cmd == 0x11 && forwarded)
+            for (int i = 0; i < 10; i++)
+                snprintf(ac + i * 2, 3, "%02X", a[0x2C + i]);
+        wl_log("allnet: aime: %s cmd %02x -> user_id %d%s%s%s", cmd == 0x05 ? "register" : "lookup", cmd, uid,
+               !asked ? (title_artemis() ? " (Artemis Aimedb did not answer)" : "") : game ? " (Artemis's + SWDC base)" : " (Artemis)",
+               ac[0] ? ", access code " : "", ac);
+    }
+    if (cmd == 0x11 && !forwarded)
         memset(a + 0x24, 0xFF, 8); // its relations: -1
     return length;
 }
@@ -915,12 +1474,23 @@ static DWORD WINAPI aime_connection(void *arg)
     unsigned char q[0x1000], a[0x200], packet[0x200];
     for (;;)
     {
-        if (recv_all(c, packet, 16) || aes_ecb(0, packet, 16, q) || q[0] != 0x3E || q[1] != 0xA1)
+        if (recv_all(c, packet, 16) || aes_ecb(0, packet, 16, q))
+        {
+            wl_log("allnet: aime: header decrypt failed");
             break;
+        }
+        if (q[0] != 0x3E || q[1] != 0xA1)
+        {
+            wl_log("allnet: aime: bad magic %02x %02x (not A13E)", q[0], q[1]);
+            break;
+        }
         int length = q[6] | q[7] << 8;
         if (length < 0x20 || length > (int)sizeof q || length % 16 || recv_all(c, q + 16, length - 16) ||
             aes_ecb(0, q + 16, length - 16, q + 16))
+        {
+            wl_log("allnet: aime: body decrypt failed (len=%d cmd=%02x)", length, q[4] | q[5] << 8);
             break;
+        }
         static volatile LONG logged;
         if (InterlockedIncrement(&logged) <= 40)
             wl_log("allnet: aime: command %02x (%d bytes), game %.6s, keychip %.12s", q[4] | q[5] << 8, length, q + 10, q + 20);
@@ -1008,7 +1578,39 @@ static DWORD WINAPI connection_thread(void *arg)
         const char *body = buf + headerEnd;
         int n = len - headerEnd;
         int dfi = !_stricmp(header_value(headers, "Pragma", value, sizeof value), "DFI");
-        if (!_stricmp(path, "/sys/servlet/PowerOn"))
+        if (strstr(header_value(headers, "Host", value, sizeof value), "amlog"))
+        {
+            // The play log: logged in full, acknowledged
+            static volatile LONG logged;
+            if (InterlockedIncrement(&logged) <= 40)
+            {
+                // amdaemon's ABaaS: the title server's format (16 bytes of header, AES-256-CBC(zlib(JSON))),
+                // its key taken from amdaemon's BCryptGenerateSymmetricKey
+                static char json[16384];
+                int jn = title_decode((const unsigned char *)body, n, json, sizeof json);
+                char hex[100];
+                int hn = 0;
+                for (int i = 0; i < 16 && i < n; i++)
+                    hn += snprintf(hex + hn, sizeof hex - hn, "%02x", (unsigned char)body[i]);
+                if (jn >= 0)
+                    wl_log("allnet: amlog %s %s (%d bytes, header %s): %.*s", method, path, n, hex, jn < 3000 ? jn : 3000, json);
+                else
+                    wl_log("allnet: amlog %s %s (%d bytes, header %s): not decoded (key %s)", method, path, n, hex,
+                           g_aesKeyKnown ? "known" : "not seen");
+            }
+            // The answer in the same format (am::abaas::HttpResponseDataSuite: the header, the AES, zlib, the
+            // JSON's CRC; ResponseJson::analyze reads "upload", "delete", "next_segment"): nothing to send up
+            static unsigned char answer[1024];
+            // amdaemon's version of the format in the header (02 01; the game's is 01 01)
+            int an = n >= 16 ? title_encode_v((const unsigned char *)body, "{\"upload\":[],\"delete\":[]}", answer, sizeof answer,
+                                              (unsigned char)body[0], (unsigned char)body[1])
+                             : -1;
+            if (an > 0)
+                respond(c, 200, "Content-Type: application/octet-stream\r\n", (const char *)answer, an);
+            else
+                respond(c, 200, "Content-Type: text/plain\r\n", "OK", 2);
+        }
+        else if (!_stricmp(path, "/sys/servlet/PowerOn"))
             allnet_servlet(c, "PowerOn", body, n, dfi);
         else if (!_stricmp(path, "/sys/servlet/DownloadOrder"))
             allnet_servlet(c, "DownloadOrder", body, n, dfi);
@@ -1057,22 +1659,253 @@ static DWORD WINAPI server_thread(void *unused)
     return 0;
 }
 
-// In the game: its title server here, its connections to it (192.0.2.1:80) to this server, its AES key
+// SWDC matching (fmp2p): first byte is the type, the rest is XOR 0x73. ConnectTest (0x0c)
+// needs no reply. CONNECT (0x15) must be answered with UserIdResult (0x17) or
+// CommandInterface::command(MATCHING) fails ([Command+0x3c] stays 0). MATCHING (0x0a)
+// is answered with Complete (0x12): UserCount=1, MatchingID=1. The player list waits
+// on that callback; without it UpdateTimeoutLeftTime fires (~23s). Full P2P race later.
+#define MATCHING_XOR 0x73
+#define MATCHING_TYPE_MATCHING 0x0a
+#define MATCHING_TYPE_TEST 0x0c
+#define MATCHING_TYPE_COMPLETE 0x12
+#define MATCHING_TYPE_CONNECT 0x15
+#define MATCHING_TYPE_USERID 0x17
+#define MATCHING_USER_ID 1
+
+static int matching_frame_len(unsigned char type)
+{
+    switch (type)
+    {
+    case MATCHING_TYPE_TEST:
+        return 5;
+    case MATCHING_TYPE_CONNECT:
+        return 9;
+    case MATCHING_TYPE_MATCHING:
+        return 37;
+    default:
+        return 0;
+    }
+}
+
+static int matching_send(SOCKET c, const unsigned char *p, int n)
+{
+    int sent = 0;
+    while (sent < n)
+    {
+        int k = send(c, (const char *)p + sent, n - sent, 0);
+        if (k <= 0)
+            return 0;
+        sent += k;
+    }
+    return 1;
+}
+
+static void matching_log_pkt(const char *what, const unsigned char *p, int n)
+{
+    static volatile LONG logged;
+    if (InterlockedIncrement(&logged) > 60)
+        return;
+    char hex[160];
+    int h = n < 40 ? n : 40, pos = 0;
+    for (int i = 0; i < h && pos + 3 < (int)sizeof hex; i++)
+        pos += snprintf(hex + pos, sizeof hex - pos, "%02x ", p[i]);
+    wl_log("allnet: matching %s: %d bytes %s", what, n, hex);
+}
+
+static void matching_handle(SOCKET c, unsigned char *pkt, int n)
+{
+    unsigned char type = pkt[0];
+    matching_log_pkt("recv", pkt, n);
+    if (type == MATCHING_TYPE_CONNECT)
+    {
+        unsigned char reply[5];
+        unsigned int id = MATCHING_USER_ID;
+        reply[0] = MATCHING_TYPE_USERID;
+        memcpy(reply + 1, &id, 4);
+        for (int i = 1; i < 5; i++)
+            reply[i] ^= MATCHING_XOR;
+        matching_log_pkt("UserIdResult", reply, 5);
+        matching_send(c, reply, 5);
+        return;
+    }
+    if (type == MATCHING_TYPE_MATCHING)
+    {
+        // Complete: type + xor73(u64 MatchingID, 10×u32 user ids, u8 UserCount) = 50 bytes
+        unsigned char reply[50];
+        memset(reply, 0, sizeof reply);
+        reply[0] = MATCHING_TYPE_COMPLETE;
+        unsigned long long mid = MATCHING_USER_ID;
+        unsigned int uid = MATCHING_USER_ID;
+        memcpy(reply + 1, &mid, 8);
+        memcpy(reply + 9, &uid, 4);
+        reply[49] = 1;
+        for (int i = 1; i < 50; i++)
+            reply[i] ^= MATCHING_XOR;
+        matching_log_pkt("Complete", reply, 50);
+        matching_send(c, reply, 50);
+    }
+}
+
+static DWORD WINAPI matching_connection(void *arg)
+{
+    SOCKET c = (SOCKET)arg;
+    wl_busy_enter();
+    BOOL nodelay = 1;
+    setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char *)&nodelay, sizeof nodelay);
+    unsigned char buf[4096];
+    int have = 0;
+    for (;;)
+    {
+        int n = recv(c, (char *)buf + have, (int)sizeof buf - have, 0);
+        if (n <= 0)
+            break;
+        have += n;
+        for (;;)
+        {
+            if (have < 1)
+                break;
+            int need = matching_frame_len(buf[0]);
+            if (need <= 0)
+            {
+                matching_handle(c, buf, have);
+                have = 0;
+                break;
+            }
+            if (have < need)
+                break;
+            matching_handle(c, buf, need);
+            have -= need;
+            if (have)
+                memmove(buf, buf + need, have);
+        }
+    }
+    shutdown(c, SD_SEND);
+    closesocket(c);
+    wl_busy_leave();
+    return 0;
+}
+
+static DWORD WINAPI matching_server(void *unused)
+{
+    wl_busy_enter();
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(MATCHING_PORT);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    BOOL reuse = 1;
+    if (s != INVALID_SOCKET)
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof reuse);
+    if (s == INVALID_SOCKET || bind(s, (const sockaddr *)&a, sizeof a) || listen(s, 16))
+    {
+        wl_log("allnet: matching could not listen on 127.0.0.1:%d (error %d)", MATCHING_PORT, WSAGetLastError());
+        if (s != INVALID_SOCKET)
+            closesocket(s);
+        wl_busy_leave();
+        return 0;
+    }
+    wl_log("allnet: matching on 127.0.0.1:%d (CONNECT/MATCHING)", MATCHING_PORT);
+    for (;;)
+    {
+        SOCKET c = accept(s, NULL, NULL);
+        if (c == INVALID_SOCKET)
+            break;
+        HANDLE t = CreateThread(NULL, 0, matching_connection, (void *)c, 0, NULL);
+        if (t)
+            CloseHandle(t);
+        else
+            closesocket(c);
+    }
+    return 0;
+}
+
+// No hook in the game's code any more: the profile repairs (menus opened, level and team kept,
+// dates, license, season conversion, penalty, name) made up for a session the game never had
+// (user id under 10, card misread). With the real profile from Artemis the game plays as is.
+
+// SWDC (and other ALLS titles) treat Alt-Tab as a cabinet fault. Keep telling
+// the game its window is in front; windowsloader's own menu still uses the real API.
+static HWND(WINAPI *oGetForegroundWindow)(void);
+static HWND WINAPI hGetForegroundWindow(void)
+{
+    HWND w = wl_display_hwnd();
+    return w ? w : oGetForegroundWindow();
+}
+
+// Artemis (TITLE_SERVER=ARTEMIS) reachable from every process of the game: Initial D Zero's game and
+// server box join its UserDB, on the local network
+static int artemis_address(unsigned long ip)
+{
+    return title_artemis() && ip && aime_artemis_ip() == ip;
+}
+
+void wl_allnet_allow_artemis(void)
+{
+    wl_system_allow_check(artemis_address);
+}
+
+unsigned long wl_allnet_artemis_ip(void)
+{
+    return title_artemis() ? aime_artemis_ip() : 0;
+}
+
+// In the game: its title server here (LOCAL), or Artemis (TITLE_SERVER=ARTEMIS); connections to :80
 void wl_allnet_game(void)
 {
     g_serverPort = TITLE_PORT;
     InitializeCriticalSection(&g_inflateLock);
     HMODULE exe = GetModuleHandleW(NULL);
+    if (wl_patch_iat(exe, "user32.dll", "GetForegroundWindow", (void *)hGetForegroundWindow, (void **)&oGetForegroundWindow))
+        wl_log("allnet: SWDC GetForegroundWindow always the game window");
     if (!wl_patch_iat(exe, "bcrypt.dll", "BCryptGenerateSymmetricKey", (void *)title_BCryptGenerateSymmetricKey, (void **)&oBCryptGenerateSymmetricKey))
-        wl_log("allnet: the game's BCryptGenerateSymmetricKey not in its import table: no title server");
+        wl_log("allnet: the game's BCryptGenerateSymmetricKey not in its import table: no title key");
     int con = wl_patch_iat(exe, "WS2_32.dll", (const char *)(ULONG_PTR)4, (void *)allnet_connect, (void **)&oconnect) || // by its number
               wl_patch_iat(exe, "WS2_32.dll", "connect", (void *)allnet_connect, (void **)&oconnect);
     int wsaCon = wl_patch_iat(exe, "WS2_32.dll", "WSAConnect", (void *)allnet_WSAConnect, (void **)&oWSAConnect);
-    wl_log("allnet: the game's connections to the title server (%s:80) to 127.0.0.1:%d: connect %d, WSAConnect %d", ALLNET_ADDRESS, TITLE_PORT, con,
-           wsaCon);
+    // TITLE_SERVER/TITLE_HOST/TITLE_PORT are read on the first connection (title_from_options)
+    wl_log("allnet: the game's connections to the title server to 127.0.0.1:%d: connect %d, WSAConnect %d", TITLE_PORT, con, wsaCon);
     HANDLE t = CreateThread(NULL, 0, server_thread, NULL, 0, NULL);
     if (t)
         CloseHandle(t);
+    HANDLE match = CreateThread(NULL, 0, matching_server, NULL, 0, NULL);
+    if (match)
+        CloseHandle(match);
+}
+
+// In the game (Initial D THE ARCADE): the names it looks up itself (its echo and matching servers,
+// dac-echo01.sega-initiald.net...) answered as amdaemon's are (address_of: on the server when
+// TITLE_SERVER=ARTEMIS)
+static int(WSAAPI *oGetAddrInfoW)(PCWSTR, PCWSTR, const ADDRINFOW *, PADDRINFOW *);
+static int WSAAPI allnet_GetAddrInfoW(PCWSTR node, PCWSTR service, const ADDRINFOW *hints, PADDRINFOW *result)
+{
+    char name[256] = "";
+    if (node)
+        WideCharToMultiByte(CP_ACP, 0, node, -1, name, sizeof name, NULL, NULL);
+    const char *a = node ? address_of(name) : NULL;
+    log_name("GetAddrInfoW", node ? name : NULL, a);
+    if (a == g_absent)
+    {
+        if (result)
+            *result = NULL;
+        return WSAHOST_NOT_FOUND;
+    }
+    if (!a)
+        return oGetAddrInfoW(node, service, hints, result);
+    wchar_t w[64];
+    MultiByteToWideChar(CP_ACP, 0, a, -1, w, 64);
+    return oGetAddrInfoW(w, service, hints, result);
+}
+
+void wl_allnet_game_names(void)
+{
+    HMODULE exe = GetModuleHandleW(NULL);
+    int gai = wl_patch_iat(exe, "WS2_32.dll", "getaddrinfo", (void *)allnet_getaddrinfo, (void **)&ogetaddrinfo);
+    int gaiw = wl_patch_iat(exe, "WS2_32.dll", "GetAddrInfoW", (void *)allnet_GetAddrInfoW, (void **)&oGetAddrInfoW);
+    int ghn = wl_patch_iat(exe, "WS2_32.dll", (const char *)(ULONG_PTR)52, (void *)allnet_gethostbyname, (void **)&ogethostbyname) ||
+              wl_patch_iat(exe, "WS2_32.dll", "gethostbyname", (void *)allnet_gethostbyname, (void **)&ogethostbyname);
+    wl_log("allnet: the game's own name lookups taken: getaddrinfo %d, GetAddrInfoW %d, gethostbyname %d", gai, gaiw, ghn);
 }
 
 void wl_allnet_start(unsigned gateway)
@@ -1086,8 +1919,21 @@ void wl_allnet_start(unsigned gateway)
     int con = wl_patch_iat(exe, "WS2_32.dll", (const char *)(ULONG_PTR)4, (void *)allnet_connect, (void **)&oconnect) || // by its number
               wl_patch_iat(exe, "WS2_32.dll", "connect", (void *)allnet_connect, (void **)&oconnect);
     int wsaCon = wl_patch_iat(exe, "WS2_32.dll", "WSAConnect", (void *)allnet_WSAConnect, (void **)&oWSAConnect);
-    wl_log("allnet: amdaemon's imports taken: DnsQuery_A %d, DnsQueryEx %d, getaddrinfo %d, connect %d, WSAConnect %d; the shop's router at %s", dnsA,
-           dnsEx, gai, con, wsaCon, g_router);
+    // amdaemon's ABaaS key (its amlog requests, decoded in the server's log)
+    int key = wl_patch_iat(exe, "bcrypt.dll", "BCryptGenerateSymmetricKey", (void *)title_BCryptGenerateSymmetricKey, (void **)&oBCryptGenerateSymmetricKey);
+    wl_log("allnet: amdaemon's imports taken: DnsQuery_A %d, DnsQueryEx %d, getaddrinfo %d, connect %d, WSAConnect %d, BCryptGenerateSymmetricKey %d; the "
+           "shop's router at %s",
+           dnsA, dnsEx, gai, con, wsaCon, key, g_router);
+    // The billing's own libcurl (Initial D 8's alpb) resolves and connects by itself
+    HMODULE curl = GetModuleHandleW(L"libcurl.dll");
+    if (curl)
+    {
+        int cgai = wl_patch_iat(curl, "WS2_32.dll", (const char *)(ULONG_PTR)52, (void *)allnet_gethostbyname, (void **)&ogethostbyname) ||
+                   wl_patch_iat(curl, "WS2_32.dll", "gethostbyname", (void *)allnet_gethostbyname, (void **)&ogethostbyname);
+        int ccon = wl_patch_iat(curl, "WS2_32.dll", (const char *)(ULONG_PTR)4, (void *)allnet_connect, (void **)&oconnect) ||
+                   wl_patch_iat(curl, "WS2_32.dll", "connect", (void *)allnet_connect, (void **)&oconnect);
+        wl_log("allnet: libcurl's imports taken: names %d, connect %d", cgai, ccon);
+    }
     HANDLE t = CreateThread(NULL, 0, server_thread, NULL, 0, NULL);
     if (t)
         CloseHandle(t);

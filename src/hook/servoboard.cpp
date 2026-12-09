@@ -31,9 +31,11 @@
 
 #include <windows.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "ffb.h"
+#include "game.h"
 #include "log.h"
 #include "outputs.h"
 #include "servoboard.h"
@@ -200,12 +202,53 @@ static int g_page = -1, g_pageInvert; // FB's page playing, -1 none
 static ULONGLONG g_pageStart;
 static ULONGLONG g_lastFrame;
 
+// The game's options for its board (gameoptions.cpp, WL_SERVOBOARD_OPTIONS), read at the first frame,
+// once the settings are known:
+// - FFB_FULL: the board at its full strength, 81's cap and 83's gain left at 127 whatever the game
+//   sets. A real board's half (Initial D Zero sets 81 40 40 and never 83: 64 of 127) moves a cabinet's
+//   strong motor; through a Model 2/3 drive board (BackForceFeeder) or a shop's wheel it is too weak;
+// - FFB_GAIN: this game's share of the torque, a page and the sine, in percent (the spring and the
+//   damper left to [ForceFeedback]'s gains). Initial D Zero's torques reach 104 of 127 in a race (a
+//   cabinet's log), and its menus centre the wheel themselves with up to 28: above 100 % that loop
+//   swings the wheel left and right, so 100 % for it as for the others.
+// A game without them (their table has none): the board as njz3's, 100 %.
+static int g_optionsRead, g_full;
+static double g_gameGain = 1;
+static int g_strongest; // the strongest torque the game asked, logged as it grows (to set FFB_GAIN)
+
+static void read_options(void) // under g_fxLock
+{
+    if (g_optionsRead)
+        return;
+    g_optionsRead = 1;
+    g_full = wl_game_option_bool("FFB_FULL");
+    char v[16];
+    wl_game_option("FFB_GAIN", v, sizeof v);
+    int gain = v[0] ? atoi(v) : 100;
+    g_gameGain = (gain < 0 ? 0 : gain > 400 ? 400 : gain) / 100.0;
+    wl_log("servoboard: %s, the game's gain %.0f%% (its options FFB_FULL, FFB_GAIN)", g_full ? "full strength (81 and 83 left at 127)" : "81's cap and 83's gain as the game sets them",
+           g_gameGain * 100);
+}
+
 // The board's output for a level on 127: a fraction of its strength
 static double board_out(double level)
 {
-    double x = level * g_gain / 127.0;
-    x = x > g_cap ? g_cap : x < -g_cap ? -g_cap : x;
+    int gain = g_full ? 127 : g_gain, cap = g_full ? 127 : g_cap;
+    double x = level * gain / 127.0;
+    x = x > cap ? cap : x < -cap ? -cap : x;
     return x / 127.0;
+}
+
+// A torque asked, for the log: its strongest so far, at each step of 4
+static void note_torque(int t)
+{
+    int a = t < 0 ? -t : t;
+    if (a >= g_strongest + 4)
+    {
+        g_strongest = a;
+        wl_log("servoboard: strongest torque so far %d of 127 (%.0f%% of the wheel with FFB_GAIN %.0f%%, before [ForceFeedback] and FFB_Strength)", a,
+               board_out(a) * g_gameGain * 100, g_gameGain * 100);
+    }
 }
 
 // The page's torque now, around 0; the page ended: -1 in g_page
@@ -225,17 +268,56 @@ static int page_torque(void)
     return g_pageInvert ? -t : t;
 }
 
+// THE ARCADE's board (wl_servoboard_838_15069): 85 and 86 its own
+static int g_15069;
+static double g_gain15069[4] = {1, 1, 1, 1}; // constant, rumble, damper, spring
+static int g_rumbleStrength, g_rumblePeriod, g_damperLevel;
+
+void wl_servoboard_838_15069(double constant, double rumble, double damper, double spring)
+{
+    g_15069 = 1;
+    g_gain15069[0] = constant;
+    g_gain15069[1] = rumble;
+    g_gain15069[2] = damper;
+    g_gain15069[3] = spring;
+    wl_log("servoboard: 838-15069 (THE ARCADE): 85 a rumble, 86 a damper; gains constant %.0f%%, rumble %.0f%%, damper %.0f%%, centring %.0f%%",
+           constant * 100, rumble * 100, damper * 100, spring * 100);
+}
+
+// The rumble (period 0..40: 10 to 170 ms, a road's buzz to a kerb's shake) and the damper (0..40),
+// with its share of pull to the centre, to the wheel; none while 80 has the effects off
+static void play_15069(void) // under g_fxLock
+{
+    int on = g_enabled != 0;
+    double rumble = on ? g_rumbleStrength / 127.0 * g_gain15069[1] : 0;
+    double damper = on ? g_damperLevel / 40.0 * g_gain15069[2] : 0;
+    double spring = on ? g_damperLevel / 40.0 * g_gain15069[3] : 0;
+    spring = spring > 1 ? 1 : spring;
+    rumble = rumble > 1 ? 1 : rumble;
+    if (on)
+        note_torque(g_torque);
+    wl_ffb_set_parts(on ? g_torque / 127.0 * g_gain15069[0] : 0, 0, 0, 0);
+    wl_ffb_set_conditions(spring, 0, spring, damper > 1 ? 1 : damper);
+    wl_ffb_set_vibration(rumble, 10 + g_rumblePeriod * 4);
+}
+
 static void play(void) // under g_fxLock
 {
+    if (g_15069)
+    {
+        play_15069();
+        return;
+    }
     double torque = 0, sine = 0, spring = 0, saturation = 0, damper = 0;
     if (g_enabled)
     {
         int t = g_torque + page_torque();
         t = t > 127 ? 127 : t < -127 ? -127 : t;
+        note_torque(t);
         if (!(g_shortMode && GetTickCount64() - g_lastFrame > SHORT_MODE_MS))
-            torque = board_out(t);
+            torque = board_out(t) * g_gameGain;
         if (g_sineFrequency && g_sineAmplitude)
-            sine = board_out(g_sineAmplitude);
+            sine = board_out(g_sineAmplitude) * g_gameGain;
         if (g_springOn && g_springStiffness)
         {
             spring = board_out(g_springStiffness);
@@ -254,7 +336,7 @@ static DWORD WINAPI effects_thread(LPVOID unused)
     {
         Sleep(4);
         EnterCriticalSection(&g_fxLock);
-        if (g_shortMode || g_page >= 0)
+        if ((g_shortMode || g_page >= 0) && !g_15069)
             play();
         LeaveCriticalSection(&g_fxLock);
     }
@@ -263,6 +345,7 @@ static DWORD WINAPI effects_thread(LPVOID unused)
 static void effects(const unsigned char *f, int value)
 {
     EnterCriticalSection(&g_fxLock);
+    read_options();
     g_lastFrame = GetTickCount64();
     int v1 = f[1] & 0x7F, v2 = f[2] & 0x7F;
     switch (f[0])
@@ -283,10 +366,13 @@ static void effects(const unsigned char *f, int value)
     case 0x85:
         g_sineFrequency = v1;
         g_sineAmplitude = v2;
+        g_rumbleStrength = v1; // 838-15069: strength, period
+        g_rumblePeriod = v2;
         break;
     case 0x86:
         g_damperSpeed = v1 ? v1 : 1;
         g_damperParam = v2;
+        g_damperLevel = v2; // 838-15069: 0..40
         break;
     case 0x87:
         g_springCentre = value;
@@ -316,6 +402,7 @@ static void effects(const unsigned char *f, int value)
         break;
     case 0xFF: // the board cold again
         g_torque = g_sineFrequency = g_sineAmplitude = g_shortMode = 0;
+        g_rumbleStrength = g_rumblePeriod = g_damperLevel = 0;
         g_gain = g_cap = COLD_LEVEL;
         g_enabled = 1;
         g_damperSpeed = 1;

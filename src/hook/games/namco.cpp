@@ -28,12 +28,16 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <unknwn.h>
+#include <intrin.h>
+#undef small // rpcndr.h's
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
 #include "camera.h"
+#include "nfcreader.h"
 #include "ffb.h"
 #include "game.h"
 #include "hooks.h"
@@ -61,6 +65,7 @@ enum
     IN_UP,
     IN_DOWN,
     IN_ENTER,
+    IN_CARD,
     IN_COUNT
 };
 
@@ -77,7 +82,9 @@ static WlInput g_inputs[IN_COUNT] = {
     {"MenuUp", "SelectUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"MenuDown", "SelectDown", WL_INPUT_SWITCH, 0, 1, 0},
     {"Enter", "SelectEnter", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
+static WlInput *g_cardInput = &g_inputs[IN_CARD]; // the Banapass card's key (bng_wait_touch); Wangan 6: its own
 
 static void fill_wheel(unsigned short axes[WL_VDINPUT_AXES], unsigned char *buttons)
 {
@@ -276,6 +283,7 @@ enum
     W_UP,
     W_DOWN,
     W_ENTER,
+    W_CARD, // Wangan 6's Banapass card (bngrw.dll), Insert by default
     W_PROBE,
     W_COUNT = W_PROBE + 16
 };
@@ -300,6 +308,7 @@ static WlInput g_wmmt5Inputs[W_COUNT] = {
     {"MenuUp", "SelectUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"MenuDown", "SelectDown", WL_INPUT_SWITCH, 0, 1, 0},
     {"Enter", "SelectEnter", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
     {"Bit0", "Probe0", WL_INPUT_SWITCH, 0, 1, 0},
     {"Bit1", "Probe1", WL_INPUT_SWITCH, 0, 1, 0},
     {"Bit2", "Probe2", WL_INPUT_SWITCH, 0, 1, 0},
@@ -375,10 +384,12 @@ static void hold_gear_apply(const char *value)
 }
 
 static void wangan_link_settings(void);
+static void wangan_online_settings(void);
 
 static void wmmt5_settings(void)
 {
     hold_gear_apply(wl_game_option_bool("HOLD_GEAR") ? "true" : "false");
+    wangan_online_settings(); // before the link: its server's address allowed
     wangan_link_settings();
 }
 
@@ -535,7 +546,9 @@ static WlVirtualDevice g_str3 = {"COM1", NULL, str3_read, str3_write, com1_modem
 // speaking NXP's PN532 frames (Sony's RC-S956, Banapass's readers): 00 00 FF, the length (TFI,
 // command, data) and its complement, D4 then the command and its data, their sum's complement, 00.
 // Each command is acknowledged (00 00 FF 00 FF 00), then answered D5 and the command + 1. No card
-// is on it: a poll (4A) finds no target.
+// is on it: a poll (4A) finds no target, unless CARD_READER chose a real reader (nfcreader.h): the
+// card on it is then the target, a MIFARE (106 kbps type A: its UID, its sector 0's blocks read back)
+// or a FeliCa (212/424 kbps: its IDm and PMm).
 static unsigned char g_nfcIn[300], g_nfcOut[1024];
 static int g_nfcInLength, g_nfcOutLength;
 static CRITICAL_SECTION g_nfcLock;
@@ -578,7 +591,35 @@ static void nfc_command(const unsigned char *d, int n) // D4, the command, its d
     case 0x02: // firmware version
         nfc_answer(cmd, firmware, 4);
         break;
-    case 0x4A: // poll for targets: none
+    case 0x4A: // poll for targets: the real reader's card, else none
+    {
+        WlNfcCard c;
+        int brty = n >= 4 ? d[3] : 0;
+        if (wl_nfc_card(&c))
+        {
+            if (brty == 0x00 && c.type == WL_NFC_MIFARE)
+            {
+                unsigned char t[16] = {1, 1, 0x00, 0x04, 0x08, 4};
+                memcpy(t + 6, c.uid + (c.uidLength >= 7 ? 3 : 0), 4);
+                nfc_answer(cmd, t, 10);
+                break;
+            }
+            if ((brty == 0x01 || brty == 0x02) && c.type == WL_NFC_FELICA)
+            {
+                static const unsigned char aic[8] = {0x00, 0xF1, 0x00, 0x00, 0x00, 0x01, 0x43, 0x00};
+                unsigned char t[24] = {1, 1, 0x12, 0x01};
+                memcpy(t + 4, c.idm, 8);
+                int known = 0;
+                for (int i = 0; i < 8; i++)
+                    known |= c.pmm[i];
+                memcpy(t + 12, known ? c.pmm : aic, 8);
+                nfc_answer(cmd, t, 20);
+                break;
+            }
+        }
+        nfc_answer(cmd, zero, 1);
+        break;
+    }
     case 0x52: // release
     case 0x16: // power down
         nfc_answer(cmd, zero, 1);
@@ -589,7 +630,32 @@ static void nfc_command(const unsigned char *d, int n) // D4, the command, its d
     case 0x08: // registers written: a status
         nfc_answer(cmd, zero, 1);
         break;
-    case 0x40: // data exchange, communicate through: no target (error 01)
+    case 0x40: // data exchange with the real reader's MIFARE: its authentications taken, its blocks read
+    {
+        WlNfcCard c;
+        if (n >= 4 && wl_nfc_card(&c) && c.type == WL_NFC_MIFARE)
+        {
+            int op = d[3];
+            if (op == 0x60 || op == 0x61)
+            {
+                static const unsigned char ok = 0x00;
+                nfc_answer(cmd, &ok, 1);
+                break;
+            }
+            if (op == 0x30 && n >= 5)
+            {
+                unsigned char a[17] = {0x00};
+                int block = d[4];
+                if (c.blocksRead && block < 3)
+                    memcpy(a + 1, c.blocks[block], 16);
+                else if (block == 2)
+                    memcpy(a + 1 + 6, c.access, 10);
+                nfc_answer(cmd, a, 17);
+                break;
+            }
+        }
+    }
+    // fall through: no target (error 01)
     case 0x42:
     {
         static const unsigned char error = 0x01;
@@ -681,6 +747,10 @@ static struct
 } g_bngDone[BNG_QUEUE];
 static int g_bngHead, g_bngCount;
 static SRWLOCK g_bngLock = SRWLOCK_INIT;
+// Requests whose callback has not been called yet: BngRwIsCmdExec 1 until then. Wangan 6 waits
+// on it after BngRwReqWaitTouch, then reads the card its callback copied (+0x64b2a7): answered 0
+// at once, it read the card's buffer still empty (load_user without access code nor chip)
+static volatile LONG g_bngPending;
 static CONDITION_VARIABLE g_bngWake = CONDITION_VARIABLE_INIT;
 
 static DWORD WINAPI bng_thread(LPVOID)
@@ -697,6 +767,7 @@ static DWORD WINAPI bng_thread(LPVOID)
         g_bngCount--;
         ReleaseSRWLockExclusive(&g_bngLock);
         callback(number, 0, context);
+        InterlockedDecrement(&g_bngPending);
     }
 }
 
@@ -727,6 +798,7 @@ static void bng_done(UINT number, BngCallback callback, void *context)
             g_bngDone[i].number = (int)number;
             g_bngDone[i].context = context;
             queued = 1;
+            InterlockedIncrement(&g_bngPending);
         }
         ReleaseSRWLockExclusive(&g_bngLock);
         WakeConditionVariable(&g_bngWake);
@@ -755,12 +827,88 @@ static int WINAPI bng_attach(UINT number, char *port, int a, int b, BngCallback 
 
 static int WINAPI bng_is_cmd_exec(UINT number)
 {
+    return g_bngPending > 0 ? 1 : 0;
+}
+
+// A Banapass card held to the reader: Insert / P1_Card ([Game.mkdx] BANAPASS_ACCESS_CODE and
+// BANAPASS_CHIP_ID). The game asks again and again (BngRwReqWaitTouch, -1: no card); a press of the
+// key answers once: 1, and the library's callback(number, 0, card, context) from its thread with the
+// card's 168 bytes. Their layout and the template's constant bytes are OpenParrot's OpenBanapass
+// (banapass.cpp, GPL v3): the chip ID as hex text at 0x2c, the access code as 20 digits at 0x50
+typedef void(__cdecl *BngTouchCallback)(int number, int result, void *card, void *context);
+
+static const unsigned char g_bngCardTemplate[168] = { // OpenParrot OpenBanapass (GPL v3)
+    0x01, 0x01, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x92, 0x2E, 0x58, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0x5C, 0x97, 0x44, 0xF0, 0x88, 0x04, 0x00, 0x43, 0x26, 0x2C, 0x33, 0x00, 0x04,
+    0x06, 0x10, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+    0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x00, 0x00, 0x00, 0x00, 0x30, 0x30,
+    0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+    0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x4E, 0x42, 0x47, 0x49, 0x43, 0x36, 0x00, 0x00, 0xFA, 0xE9, 0x69, 0x00, 0xF6, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static unsigned char g_bngCard[169];
+
+struct BngTouch
+{
+    BngTouchCallback callback;
+    int number;
+    void *context;
+};
+
+static DWORD WINAPI bng_touch_thread(LPVOID p)
+{
+    BngTouch t = *(BngTouch *)p;
+    delete (BngTouch *)p;
+    t.callback(t.number, 0, g_bngCard, t.context);
+    InterlockedDecrement(&g_bngPending);
     return 0;
 }
 
 static int WINAPI bng_wait_touch(UINT number, int a, UINT b, void *callback, void *context)
 {
-    return -1; // no card
+    static int held;
+    char access[64] = "", chip[64] = "";
+    if (wl_nfc_mode() != WL_NFC_EMULATED)
+    {
+        // A real card put on the PC's reader (CARD_READER, nfcreader.h): touched once each time it is
+        // put on; its access code (a Banapass's or an Aime's block 2, else made of its ID) and its ID
+        static unsigned last;
+        WlNfcCard c;
+        if (!wl_nfc_card(&c) || c.serial == last || !callback)
+            return -1;
+        last = c.serial;
+        wl_nfc_access_digits(&c, access);
+        wl_nfc_chip_hex(&c, chip);
+    }
+    else
+    {
+        // The game's own card input: Mario Kart's table, or Wangan 6's (it was Mario Kart's for both:
+        // Wangan 6's card never touched)
+        int now = g_cardInput && wl_input_get(g_cardInput) != 0;
+        int press = now && !held;
+        held = now;
+        if (!press || !callback)
+            return -1; // no card
+        wl_game_option("BANAPASS_ACCESS_CODE", access, sizeof access);
+        wl_game_option("BANAPASS_CHIP_ID", chip, sizeof chip);
+    }
+    if (strlen(access) != 20 || strspn(access, "0123456789") != 20)
+        snprintf(access, sizeof access, "%s", ""); // OpenBanapass's
+    if (strlen(chip) != 32 || strspn(chip, "0123456789abcdefABCDEF") != 32)
+        snprintf(chip, sizeof chip, "%s", "");
+    memcpy(g_bngCard, g_bngCardTemplate, sizeof g_bngCardTemplate);
+    memcpy(g_bngCard + 0x2C, chip, 33);
+    memcpy(g_bngCard + 0x50, access, 21);
+    wl_log("namco: Banapass card touched (access code %s, chip %s)", access, chip);
+    BngTouch *t = new BngTouch{(BngTouchCallback)callback, (int)number, context};
+    InterlockedIncrement(&g_bngPending);
+    HANDLE h = CreateThread(NULL, 0, bng_touch_thread, t, 0, NULL);
+    if (h)
+        CloseHandle(h);
+    else
+        bng_touch_thread(t);
+    return 1;
 }
 
 static int WINAPI bng_cancel(UINT number)
@@ -977,6 +1125,7 @@ static DWORD WINAPI cabinet_route(void *row)
 
 #define LINK_MAX 4
 static int g_linkCount;                // the cabinets of the link, 0: alone
+static int g_mkdxPcbHeld;              // 1.18 linked: its PCB-ID kept at CABINET (mkdx_pcb_hold)
 static ULONG g_linkAddress[LINK_MAX]; // their real addresses, cabinet 1's first, network order
 
 struct WlEchoReply // ICMP_ECHO_REPLY
@@ -995,7 +1144,10 @@ static DWORD WINAPI cabinet_IcmpSendEcho(HANDLE icmp, ULONG to, void *data, WORD
 {
     static int logged;
     int cabinet = (to & CABINET_MASK) == CABINET_NET ? (int)(to >> 24) - 10 : 0;
-    int known = to == CABINET_ROUTER || cabinet == g_cabinet || (cabinet >= 1 && cabinet <= g_linkCount);
+    // Outside the cabinets' network (v1.18's ALL.Net check traceroutes 10.69.69.254, 10 hops of 4 s
+    // timed out: 45 s of its boot check): answered at once from the address asked, the route's end
+    int outside = (to & CABINET_MASK) != CABINET_NET;
+    int known = outside || to == CABINET_ROUTER || cabinet == g_cabinet || (cabinet >= 1 && cabinet <= g_linkCount);
     if (!known || !reply || replySize < sizeof(WlEchoReply) + size) // the game gives no more
     {
         if (logged++ < 10)
@@ -1125,6 +1277,15 @@ static int WSAAPI link_sendto(SOCKET s, const char *buf, int n, int flags, const
     }
     else
         return olink_sendto(s, buf, n, flags, a, len);
+    // 1.18's announcement ("MK3" 0x12 0x10, mode, group, PCB-ID - 1): its PCB-ID the link's number
+    // from the first one, before mkdx_pcb_keeper's first look at the new object
+    char announce[8];
+    if (g_mkdxPcbHeld && n == 8 && !memcmp(buf, "MK3\x12\x10", 5) && (unsigned char)buf[7] != (unsigned char)(g_cabinet - 1))
+    {
+        memcpy(announce, buf, 8);
+        announce[7] = (char)(g_cabinet - 1);
+        buf = announce;
+    }
     wl_busy_enter();
     // Sent from the cabinet's real address (a socket not bound yet is bound to it): a link on one
     // PC tells its games apart by it
@@ -1142,6 +1303,8 @@ static int WSAAPI link_sendto(SOCKET s, const char *buf, int n, int flags, const
     for (int i = first; i <= last; i++)
     {
         to.sin_addr.s_addr = g_linkAddress[i];
+        if (!to.sin_addr.s_addr)
+            continue; // LINK = AUTO: that cabinet not started
         int sent = olink_sendto(s, buf, n, flags, (const sockaddr *)&to, sizeof to);
         if (sent < 0 && first == last)
             r = sent, err = WSAGetLastError();
@@ -1248,8 +1411,60 @@ static void mkdx_settings_read(unsigned char *d, DWORD size, unsigned long long 
     d[166] = (unsigned char)~crc, d[167] = (unsigned char)(~crc >> 8);
 }
 
+// 1.18's PCB-ID kept at the link's number: cloned cabinets have the same testmode_*.bin, so the same
+// PCB-ID, and E24-03. The link's object (made at +0x316c97, its pointer at +0xac373c) holds the
+// PCB-ID - 1 at +0xc (the inner object's +8, set by its constructor +0x318c40 from edx), the byte its
+// announcements carry (+0x319372) and the one it compares the others' with
+static unsigned char *g_mkdxExe; // 1.18's base, 0 for the other versions
+
+static DWORD WINAPI mkdx_pcb_keeper(void *)
+{
+    volatile ULONG_PTR *object = (volatile ULONG_PTR *)(g_mkdxExe + 0xac373c);
+    unsigned want = (unsigned)(g_cabinet - 1);
+    for (int said = 0;; Sleep(20))
+    {
+        ULONG_PTR p = *object;
+        if (!p)
+            continue;
+        volatile unsigned *id = (volatile unsigned *)(p + 0xc);
+        if (*id != want)
+        {
+            if (said++ < 9)
+                wl_log("namco: link: the PCB-ID was %u: %u (the link's number)", *id + 1, want + 1);
+            *id = want;
+        }
+    }
+}
+
+static void mkdx_pcb_hold(void)
+{
+    // call +0x318880 (the link's object made), then mov [+0xac373c], eax
+    unsigned char *at = g_mkdxExe + 0x316c97;
+    unsigned global = (unsigned)(ULONG_PTR)(g_mkdxExe + 0xac373c);
+    if (at[0] != 0xE8 || at + 5 + *(int *)(at + 1) != g_mkdxExe + 0x318880 || at[9] != 0xA3 || *(unsigned *)(at + 10) != global)
+    {
+        wl_log("namco: link: unexpected code where the link's object is made: the PCB-ID stays the test menu's");
+        return;
+    }
+    g_mkdxPcbHeld = 1;
+    CloseHandle(CreateThread(NULL, 0, mkdx_pcb_keeper, NULL, 0, NULL));
+    wl_log("namco: link: PCB-ID kept at %d (the link's number)", g_cabinet);
+}
+
+// LINK = AUTO: a cabinet started later is added to the addresses while the game runs
+static DWORD WINAPI mkdx_auto_follow(void *)
+{
+    for (;; Sleep(500))
+        for (int k = 1; k <= g_linkCount; k++)
+        {
+            ULONG ip = wl_link_ip(k);
+            if (ip && ip != g_linkAddress[k - 1])
+                InterlockedExchange((volatile LONG *)&g_linkAddress[k - 1], (LONG)ip);
+        }
+}
+
 // The link's settings: LINK's addresses, CABINET the cabinet's number (0: the first of LINK's
-// addresses that is this PC's)
+// addresses that is this PC's); LINK = AUTO: found on the network, the first started cabinet 1
 static void mkdx_settings(void)
 {
     // The players' photos (Media Foundation): the PC's camera, or an emulated one
@@ -1258,6 +1473,28 @@ static void mkdx_settings(void)
     char list[256];
     wl_game_option("LINK", list, sizeof list);
     g_cabinet = wl_game_option_int("CABINET");
+    char *word = list + strspn(list, " \t");
+    word[strcspn(word, " \t\r\n;")] = 0;
+    if (!_stricmp(word, "AUTO"))
+    {
+        // The cabinets found on the network (link.cpp), their addresses followed while the game runs
+        list[0] = 0;
+        int count = wl_link_auto_only();
+        if (count > LINK_MAX)
+            count = LINK_MAX;
+        if (count)
+        {
+            g_cabinet = wl_link_cabinet();
+            for (int k = 1; k <= count; k++)
+                g_linkAddress[k - 1] = wl_link_ip(k);
+            g_linkCount = count;
+            CloseHandle(CreateThread(NULL, 0, mkdx_auto_follow, NULL, 0, NULL));
+        }
+        else
+            g_cabinet = 1;
+    }
+    else if (!_stricmp(word, "OFF") || !_stricmp(word, "SOLO"))
+        list[0] = 0;
     for (char *p = strtok(list, ",; "); p && g_linkCount < LINK_MAX; p = strtok(NULL, ",; "))
     {
         unsigned b[4];
@@ -1303,10 +1540,931 @@ static void mkdx_settings(void)
         ULONG ip = g_linkAddress[g_cabinet - 1];
         wl_log("namco: link: cabinet %d of %d (192.168.112.%d), its real address %lu.%lu.%lu.%lu", g_cabinet, g_linkCount, 10 + g_cabinet,
                ip & 0xFF, ip >> 8 & 0xFF, ip >> 16 & 0xFF, ip >> 24);
+#ifndef _WIN64
+        if (g_mkdxExe)
+            mkdx_pcb_hold();
+#endif
     }
     else
         wl_log("namco: cabinet %d (192.168.112.%d), alone", g_cabinet, 10 + g_cabinet);
 }
+
+// ------------------------------------------------------------------------------
+// AMAuthd (AMCUS\AMAuthd.exe): the cabinet's ALL.Net authentication daemon. The game asks it through
+// COM (class {4603BB03-058D-43D9-B96F-639BE908C1ED}, interface IAuth, a local server: AMAuthd
+// registers its class object when it starts). Played by windowsloader as its own program, with the
+// game's [Game.mkdx] settings. It looks up the shop's routers to tell the line's type
+// (tenporouter.loc, nbgi.loc, bbrouter.loc: broadband; dslrouter.loc, mobirouter.loc), counts the
+// hops to naominet.jp (GetRTTAndHopCount, which hung for minutes where the PC's DNS answers every
+// *.loc with an unreachable address), then posts ALL.Net's PowerOn to naominet.jp:80.
+// ------------------------------------------------------------------------------
+
+static char g_authServer[64]; // AUTH_SERVER, read on first use (the settings come after the program's module)
+
+static const char *auth_server(void)
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    struct L
+    {
+        static BOOL CALLBACK load(PINIT_ONCE, PVOID, PVOID *)
+        {
+            wl_game_option("AUTH_SERVER", g_authServer, sizeof g_authServer);
+            wl_log("amauthd: AUTH_SERVER = \"%s\"%s", g_authServer, g_authServer[0] ? "" : " (none: names left to the PC's DNS)");
+            return TRUE;
+        }
+    };
+    InitOnceExecuteOnce(&once, L::load, NULL, NULL);
+    return g_authServer;
+}
+
+#define AMAUTH_LOOPBACK_STANDIN "192.168.92.1"
+
+// AMAuthd's connections to naominet.jp's stand-in address (above) made to the server on this PC
+static ULONG amauth_ipv4(const char *text)
+{
+    IN_ADDR a;
+    return inet_pton(AF_INET, text, &a) == 1 ? a.s_addr : INADDR_NONE;
+}
+
+static int(WSAAPI *oamauth_connect)(SOCKET, const sockaddr *, int);
+static int WSAAPI amauth_connect(SOCKET s, const sockaddr *to, int len)
+{
+    if (to && len >= (int)sizeof(sockaddr_in) && to->sa_family == AF_INET &&
+        ((const sockaddr_in *)to)->sin_addr.s_addr == amauth_ipv4(AMAUTH_LOOPBACK_STANDIN))
+    {
+        sockaddr_in a = *(const sockaddr_in *)to;
+        a.sin_addr.s_addr = amauth_ipv4(auth_server());
+        static LONG logged;
+        if (InterlockedIncrement(&logged) <= 3)
+            wl_log("amauthd: connect to naominet.jp (port %u) made to %s", ntohs(a.sin_port), auth_server());
+        return oamauth_connect(s, (const sockaddr *)&a, sizeof a);
+    }
+    return oamauth_connect(s, to, len);
+}
+
+static int(WSAAPI *oamauth_getaddrinfo)(PCSTR, PCSTR, const ADDRINFOA *, PADDRINFOA *);
+static int WSAAPI amauth_getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA *hints, PADDRINFOA *result)
+{
+    const char *server = auth_server();
+    const char *to = NULL;
+    if (node && server[0])
+    {
+        if (!_stricmp(node, "naominet.jp") || !_stricmp(node, "tenporouter.loc") || !_stricmp(node, "bbrouter.loc") ||
+            !_stricmp(node, "nbgi.loc"))
+            to = server; // the routers too: found (broadband) and answering (below)
+        // AMAuthd x64 (Wangan 6) refuses a router on the loopback ("invalid address"): with the server
+        // on this PC, the routers are the cabinet's gateway (their pings answered all the same)
+        // naominet.jp there a stand-in address of the cabinet's network, its connections sent to the server
+        if (to && !strncmp(server, "127.", 4))
+            to = _stricmp(node, "naominet.jp") ? "192.168.92.254" : AMAUTH_LOOPBACK_STANDIN;
+        else if (!_stricmp(node, "dslrouter.loc") || !_stricmp(node, "mobirouter.loc"))
+        {
+            wl_log("amauthd: getaddrinfo \"%s\" -> not found (a broadband line)", node);
+            if (result)
+                *result = NULL;
+            return WSAHOST_NOT_FOUND;
+        }
+    }
+    int r = oamauth_getaddrinfo(to ? to : node, service, hints, result);
+    wl_log("amauthd: getaddrinfo \"%s\"%s%s -> %d", node ? node : "", to ? " as " : "", to ? to : "", r);
+    // The ALL.Net server, on the local network: reachable (windowsloader keeps games off it)
+    if (!r && result && node && !_stricmp(node, "naominet.jp"))
+        for (const ADDRINFOA *ai = *result; ai; ai = ai->ai_next)
+            if (ai->ai_family == AF_INET && ai->ai_addr)
+                wl_system_allow_address(((const struct sockaddr_in *)ai->ai_addr)->sin_addr.s_addr, "AMAuthd's naominet.jp");
+    return r;
+}
+
+// The game looks the shop's router up itself too (its ALL.Net check, step 3: a traceroute to
+// tenporouter.loc). A PC whose hosts file names it (10.69.69.254) passed; elsewhere the name was not
+// found, the check ended (last_lib_error 103) and the game stayed offline with an empty title server.
+// Its getaddrinfo is AMAuthd's above; its gethostbyname (ws2_32 #52) the same routers to AUTH_SERVER
+static struct hostent *(WSAAPI *ogame_gethostbyname)(const char *);
+static struct hostent *WSAAPI game_gethostbyname(const char *name)
+{
+    const char *server = auth_server();
+    if (name && server[0] && (!_stricmp(name, "tenporouter.loc") || !_stricmp(name, "bbrouter.loc") || !_stricmp(name, "nbgi.loc")))
+    {
+        wl_log("namco: gethostbyname \"%s\" as %s", name, server);
+        return ogame_gethostbyname(server);
+    }
+    return ogame_gethostbyname(name);
+}
+
+// One hop, 1 ms, to any address: the shop's router and naominet.jp behind it
+static BOOL WINAPI amauth_GetRTTAndHopCount(ULONG to, ULONG *hops, ULONG maxHops, ULONG *rtt)
+{
+    if (hops)
+        *hops = 1;
+    if (rtt)
+        *rtt = 1;
+    static int logged;
+    if (logged++ < 4)
+        wl_log("amauthd: GetRTTAndHopCount %lu.%lu.%lu.%lu (max %lu) -> 1 hop, 1 ms", to & 0xFF, to >> 8 & 0xFF, to >> 16 & 0xFF, to >> 24,
+               maxHops);
+    return TRUE;
+}
+
+// Its pings (the router's check) answered at once, from the address asked
+static DWORD WINAPI amauth_IcmpSendEcho(HANDLE icmp, ULONG to, void *data, WORD size, void *options, void *reply, DWORD replySize,
+                                        DWORD timeout)
+{
+    if (!reply || replySize < sizeof(WlEchoReply) + size)
+        return 0;
+    WlEchoReply *r = (WlEchoReply *)reply;
+    memset(r, 0, sizeof *r);
+    r->address = to;
+    r->status = 0; // IP_SUCCESS
+    r->roundTrip = 1;
+    r->dataSize = size;
+    r->data = r + 1;
+    if (data && size)
+        memcpy(r + 1, data, size);
+    static int logged;
+    if (logged++ < 4)
+        wl_log("amauthd: ping %lu.%lu.%lu.%lu answered", to & 0xFF, to >> 8 & 0xFF, to >> 16 & 0xFF, to >> 24);
+    return 1;
+}
+
+// Wangan Midnight 6's AMAuthd (x64) pings its routers (tenporouter.loc, bbrouter.loc) itself: a raw
+// ICMP socket, echo requests with sendto (its TTL raised one hop at a time), select and recvfrom for
+// the answer. Its ICMP socket is a UDP socket that sends nothing (no administrator's rights needed),
+// each echo request answered at once by its reply from the address pinged (IPv4 header + ICMP)
+#define AMAUTH_ICMP_SOCKETS 8
+static struct
+{
+    SOCKET s;
+    int have;
+    sockaddr_in from;
+    unsigned char reply[20 + 1500];
+    int size;
+} g_amauthIcmp[AMAUTH_ICMP_SOCKETS];
+static CRITICAL_SECTION g_amauthIcmpLock;
+
+static int amauth_icmp_find(SOCKET s)
+{
+    for (int i = 0; i < AMAUTH_ICMP_SOCKETS; i++)
+        if (g_amauthIcmp[i].s == s && s != INVALID_SOCKET && s != 0)
+            return i;
+    return -1;
+}
+
+static unsigned short amauth_sum(const unsigned char *p, int n)
+{
+    unsigned long sum = 0;
+    for (int i = 0; i + 1 < n; i += 2)
+        sum += (unsigned long)(p[i] << 8 | p[i + 1]);
+    if (n & 1)
+        sum += (unsigned long)(p[n - 1] << 8);
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    return (unsigned short)~sum;
+}
+
+static SOCKET(WSAAPI *oamauth_socket)(int, int, int);
+static SOCKET WSAAPI amauth_socket(int af, int type, int protocol)
+{
+    static LONG seen;
+    if (InterlockedIncrement(&seen) <= 8)
+        wl_log("amauthd: socket(%d, %d, %d)", af, type, protocol);
+    if (af != AF_INET || type != SOCK_RAW || protocol != IPPROTO_ICMP)
+        return oamauth_socket(af, type, protocol);
+    SOCKET s = oamauth_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET)
+        return s;
+    EnterCriticalSection(&g_amauthIcmpLock);
+    int i;
+    for (i = 0; i < AMAUTH_ICMP_SOCKETS && g_amauthIcmp[i].s; i++)
+        ;
+    if (i < AMAUTH_ICMP_SOCKETS)
+    {
+        memset(&g_amauthIcmp[i], 0, sizeof g_amauthIcmp[i]);
+        g_amauthIcmp[i].s = s;
+    }
+    LeaveCriticalSection(&g_amauthIcmpLock);
+    static LONG logged;
+    if (InterlockedIncrement(&logged) <= 2)
+        wl_log("amauthd: its raw ICMP socket played by windowsloader (the routers' pings answered)");
+    return s;
+}
+
+static int(WSAAPI *oamauth_closesocket)(SOCKET);
+static int WSAAPI amauth_closesocket(SOCKET s)
+{
+    EnterCriticalSection(&g_amauthIcmpLock);
+    int i = amauth_icmp_find(s);
+    if (i >= 0)
+        g_amauthIcmp[i].s = 0;
+    LeaveCriticalSection(&g_amauthIcmpLock);
+    return oamauth_closesocket(s);
+}
+
+static int(WSAAPI *oamauth_sendto)(SOCKET, const char *, int, int, const sockaddr *, int);
+static int WSAAPI amauth_sendto(SOCKET s, const char *buf, int len, int flags, const sockaddr *to, int tolen)
+{
+    EnterCriticalSection(&g_amauthIcmpLock);
+    int i = amauth_icmp_find(s);
+    if (i < 0)
+    {
+        LeaveCriticalSection(&g_amauthIcmpLock);
+        return oamauth_sendto(s, buf, len, flags, to, tolen);
+    }
+    if (buf && len >= 8 && len <= 1500 && (unsigned char)buf[0] == 8 && to && tolen >= (int)sizeof(sockaddr_in) && to->sa_family == AF_INET)
+    {
+        const sockaddr_in *dst = (const sockaddr_in *)to;
+        unsigned char *r = g_amauthIcmp[i].reply;
+        int total = 20 + len;
+        memset(r, 0, 20);
+        r[0] = 0x45;
+        r[2] = (unsigned char)(total >> 8);
+        r[3] = (unsigned char)total;
+        r[8] = 64; // TTL
+        r[9] = IPPROTO_ICMP;
+        memcpy(r + 12, &dst->sin_addr, 4);
+        r[16] = 127;
+        r[19] = 1;
+        unsigned short h = amauth_sum(r, 20);
+        r[10] = (unsigned char)(h >> 8);
+        r[11] = (unsigned char)h;
+        memcpy(r + 20, buf, len);
+        r[20] = 0; // echo reply
+        r[22] = r[23] = 0;
+        unsigned short c = amauth_sum(r + 20, len);
+        r[22] = (unsigned char)(c >> 8);
+        r[23] = (unsigned char)c;
+        g_amauthIcmp[i].size = total;
+        g_amauthIcmp[i].from = *dst;
+        g_amauthIcmp[i].have = 1;
+        static LONG logged;
+        if (InterlockedIncrement(&logged) <= 3)
+        {
+            const unsigned char *a = (const unsigned char *)&dst->sin_addr;
+            wl_log("amauthd: ping %u.%u.%u.%u answered", a[0], a[1], a[2], a[3]);
+        }
+    }
+    LeaveCriticalSection(&g_amauthIcmpLock);
+    return len;
+}
+
+static int(WSAAPI *oamauth_recvfrom)(SOCKET, char *, int, int, sockaddr *, int *);
+static int WSAAPI amauth_recvfrom(SOCKET s, char *buf, int len, int flags, sockaddr *from, int *fromlen)
+{
+    EnterCriticalSection(&g_amauthIcmpLock);
+    int i = amauth_icmp_find(s);
+    if (i < 0)
+    {
+        LeaveCriticalSection(&g_amauthIcmpLock);
+        return oamauth_recvfrom(s, buf, len, flags, from, fromlen);
+    }
+    if (!g_amauthIcmp[i].have)
+    {
+        LeaveCriticalSection(&g_amauthIcmpLock);
+        wl_log("amauthd: recvfrom with nothing waiting");
+        WSASetLastError(WSAEWOULDBLOCK);
+        return SOCKET_ERROR;
+    }
+    int n = g_amauthIcmp[i].size < len ? g_amauthIcmp[i].size : len;
+    static LONG dbg;
+    if (InterlockedIncrement(&dbg) <= 6)
+        wl_log("amauthd: recvfrom %d bytes (of %d) flags %d", n, len, flags);
+    if (buf && n > 0)
+        memcpy(buf, g_amauthIcmp[i].reply, n);
+    if (from && fromlen && *fromlen >= (int)sizeof(sockaddr_in))
+    {
+        memcpy(from, &g_amauthIcmp[i].from, sizeof(sockaddr_in));
+        *fromlen = sizeof(sockaddr_in);
+    }
+    if (!(flags & MSG_PEEK))
+        g_amauthIcmp[i].have = 0;
+    LeaveCriticalSection(&g_amauthIcmpLock);
+    return n;
+}
+
+// select: an ICMP socket with its reply waiting is readable at once; one without is left out (never
+// readable), the others asked of Windows
+static int(WSAAPI *oamauth_select)(int, fd_set *, fd_set *, fd_set *, const timeval *);
+static int WSAAPI amauth_select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, const timeval *timeout)
+{
+    if (!rd)
+        return oamauth_select(nfds, rd, wr, ex, timeout);
+    int ready = 0, ours = 0;
+    fd_set mine;
+    FD_ZERO(&mine);
+    EnterCriticalSection(&g_amauthIcmpLock);
+    for (u_int k = 0; k < rd->fd_count; k++)
+    {
+        int i = amauth_icmp_find(rd->fd_array[k]);
+        if (i < 0)
+            continue;
+        ours++;
+        if (g_amauthIcmp[i].have)
+        {
+            FD_SET(rd->fd_array[k], &mine);
+            ready++;
+        }
+    }
+    LeaveCriticalSection(&g_amauthIcmpLock);
+    if (!ours)
+        return oamauth_select(nfds, rd, wr, ex, timeout);
+    static LONG dbg;
+    if (InterlockedIncrement(&dbg) <= 6)
+        wl_log("amauthd: select on its ICMP socket: %d ready, timeout %ld ms", ready, timeout ? (long)(timeout->tv_sec * 1000 + timeout->tv_usec / 1000) : -1L);
+    if (ready)
+    {
+        *rd = mine;
+        if (wr)
+            FD_ZERO(wr);
+        if (ex)
+            FD_ZERO(ex);
+        return ready;
+    }
+    // None ready: the ICMP sockets taken out, the rest waited for (or the timeout slept)
+    fd_set rest;
+    FD_ZERO(&rest);
+    for (u_int k = 0; k < rd->fd_count; k++)
+        if (amauth_icmp_find(rd->fd_array[k]) < 0)
+            FD_SET(rd->fd_array[k], &rest);
+    *rd = rest;
+    if (!rest.fd_count && (!wr || !wr->fd_count) && (!ex || !ex->fd_count))
+    {
+        if (timeout)
+            Sleep((DWORD)(timeout->tv_sec * 1000 + timeout->tv_usec / 1000));
+        else
+            Sleep(INFINITE);
+        return 0;
+    }
+    return oamauth_select(nfds, rd, wr, ex, timeout);
+}
+
+// AMAuthd's own log (amdcfg-logfile=-: fprintf to its console) copied to windowsloader's
+static int(__cdecl *oamauth_vfprintf)(FILE *, const char *, va_list);
+static int __cdecl amauth_fprintf(FILE *f, const char *fmt, ...)
+{
+    char line[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnprintf(line, sizeof line - 1, fmt, ap);
+    line[sizeof line - 1] = 0;
+    va_end(ap);
+    size_t n = strlen(line);
+    while (n && (line[n - 1] == 10 || line[n - 1] == 13))
+        line[--n] = 0;
+    if (n)
+        wl_log("amauthd| %s", line);
+    if (!oamauth_vfprintf)
+        return (int)n;
+    va_start(ap, fmt);
+    int r = oamauth_vfprintf(f, fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+// WS2_32's functions imported by name or by number (AMAuthd x64: by number)
+static int amauth_patch_ws2(HMODULE exe, const char *name, int ordinal, void *fn, void **original)
+{
+    return wl_patch_iat(exe, "WS2_32.dll", name, fn, original) || wl_patch_iat(exe, "WS2_32.dll", (const char *)(ULONG_PTR)ordinal, fn, original);
+}
+
+// Its Mucha daemon (MuchaBin\muchacd.exe, listening on 8765: board auth and update check against
+// cacfg-auth_server_url) is started as it is: without it the game waits on its update check
+static int amauthd_process(const char *app, const char *cmd)
+{
+    return strstr(cmd, "muchacd.exe") || strstr(app, "muchacd.exe") ? 2 : 0;
+}
+
+// The ALL.Net server's time: AMAuthd sets the PC's clock to it (SetSystemTime). The PC keeps its own
+static BOOL WINAPI amauth_SetSystemTime(const SYSTEMTIME *t)
+{
+    if (t)
+        wl_log("amauthd: SetSystemTime %04u-%02u-%02u %02u:%02u:%02u UTC: the PC's clock left as it is", t->wYear, t->wMonth, t->wDay, t->wHour,
+               t->wMinute, t->wSecond);
+    return TRUE;
+}
+
+// ------------------------------------------------------------------------------
+// The game's side of IAuth (v1.18): its CoCreateInstance of AMAuthd's class gives the game a proxy
+// that forwards each method to AMAuthd's object and logs what it answers. The interface (from
+// iauthdll.dll's MIDL tables): 32 methods, IUnknown's 3 then 29, each taking nothing or one pointer
+// to a fixed-size structure (+0x24: 200 bytes, the daemon's state, the game's 40 places asking it)
+// ------------------------------------------------------------------------------
+
+static const GUID g_clsidAuth = {0x4603BB03, 0x058D, 0x43D9, {0xB9, 0x6F, 0x63, 0x9B, 0xE9, 0x08, 0xC1, 0xED}};
+
+struct AuthProxy
+{
+    void **vtbl;
+    IUnknown *inner;
+    volatile LONG ref;
+};
+
+static void **g_authVtbl;
+static CRITICAL_SECTION g_authLock;
+
+static HRESULT forward0(AuthProxy *p, int n)
+{
+    typedef HRESULT(__stdcall * F)(void *);
+    return ((F)(*(void ***)p->inner)[n])(p->inner);
+}
+
+static HRESULT forward1(AuthProxy *p, int n, void *a)
+{
+    typedef HRESULT(__stdcall * F)(void *, void *);
+    return ((F)(*(void ***)p->inner)[n])(p->inner, a);
+}
+
+static void auth_logged(int n, HRESULT hr, const void *out)
+{
+    static LONG calls[32];
+    static unsigned char last200[200];
+    if (n == 9 && out && SUCCEEDED(hr))
+    {
+        EnterCriticalSection(&g_authLock);
+        if (memcmp(last200, out, 200))
+        {
+            const unsigned char *b = (const unsigned char *)out;
+            wl_log("namco: IAuth state (+0x24): +0x00 %d +0x04 %d +0x18 %d +0x1c %d +0xa0 %d +0xa8 %d +0xb0 %I64d +0xb8 %d +0xbc %d +0xc0 %d +0xc4 %d",
+                   *(int *)b, *(int *)(b + 4), *(int *)(b + 0x18), *(int *)(b + 0x1c), *(int *)(b + 0xa0), *(int *)(b + 0xa8),
+                   *(__int64 *)(b + 0xb0), *(int *)(b + 0xb8), *(int *)(b + 0xbc), *(int *)(b + 0xc0), *(int *)(b + 0xc4));
+            wl_log_hex("namco: IAuth state +0x00", b, 0x40);
+            memcpy(last200, out, 200);
+        }
+        LeaveCriticalSection(&g_authLock);
+        return;
+    }
+    if (InterlockedIncrement(&calls[n]) <= 3)
+        wl_log("namco: IAuth method %d (+0x%x) -> 0x%08lx", n, n * 4, (unsigned long)hr);
+}
+
+// Each (method, caller in the game) logged once with its count so far: which code polls AMAuthd
+static void auth_caller(int n, void *ret, HRESULT hr)
+{
+    static struct
+    {
+        int n;
+        void *ret;
+    } seen[64];
+    static LONG count;
+    EnterCriticalSection(&g_authLock);
+    int i, k = (int)count;
+    for (i = 0; i < k; i++)
+        if (seen[i].n == n && seen[i].ret == ret)
+            break;
+    if (i == k && k < 64)
+    {
+        seen[k].n = n;
+        seen[k].ret = ret;
+        count = k + 1;
+        unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+        wl_log("namco: IAuth method %d first asked from MK_AGP3_FINAL.exe+0x%lx -> 0x%08lx", n, (unsigned long)((unsigned char *)ret - exe),
+               (unsigned long)hr);
+    }
+    LeaveCriticalSection(&g_authLock);
+}
+
+template <int N> static HRESULT __stdcall auth_m0(AuthProxy *p)
+{
+    HRESULT hr = forward0(p, N);
+    auth_caller(N, _ReturnAddress(), hr);
+    auth_logged(N, hr, NULL);
+    return hr;
+}
+
+// Mucha's board authentication (+0x48, 3808 bytes), which AMAuthd answers 0x80070005 until its daemon
+// has authenticated (it never asks, with ALL.Net as the cabinet's authentication): answered as Mucha's
+// response would fill it (AMAuthd's copy of its fields, +0x40e060): the five URLs, the country and
+// the place, the shop's name and nickname, its areas. The values ArcServer's boardauth.do gives
+static void mucha_info(unsigned char *b)
+{
+    memset(b, 0, 0xEE0);
+    char host[96];
+    snprintf(host, sizeof host, "%s", "srv.idac.legitech.ovh");
+    static const struct
+    {
+        int at, size;
+        const char *fmt;
+    } f[] = {{0x000, 256, "https://%s/charge/"}, {0x100, 256, "https://%s/file/"}, {0x200, 256, "https://%s/url1/"},
+             {0x300, 256, "https://%s/url2/"},   {0x400, 256, "https://%s/url3/"}, {0x500, 16, "JPN"},
+             {0x510, 16, "JPN0128C"},            {0x520, 256, "ArcServer"},        {0x620, 128, "ArcServer"},
+             {0x6A0, 64, "008"},                 {0x6E0, 64, "009"},               {0x720, 64, "010"},
+             {0x760, 64, "011"},                 {0xBA0, 64, "1"},                 {0xC80, 128, "ArcServer"},
+             {0xD00, 128, "ArcServer"}};
+    for (int i = 0; i < (int)(sizeof f / sizeof f[0]); i++)
+        snprintf((char *)b + f[i].at, f[i].size, f[i].fmt, host);
+}
+
+template <int N> static HRESULT __stdcall auth_m1(AuthProxy *p, void *a)
+{
+    HRESULT hr = forward1(p, N, a);
+    auth_caller(N, _ReturnAddress(), hr);
+    // AMAuthd's state (+0x24, 200 bytes): its Mucha part (+0x20 the board authentication's state, 2
+    // done; +0x24 > 0) stays 1 and 0, its daemon never authenticating: the boot check's UPDATE CHECK
+    // (exe+0x203f58, its test exe+0x12f0) then waited its 7200 frames (2 minutes) and showed NG.
+    // Shown done, as the Mucha information windowsloader answers (method 18)
+    if (N == 9 && SUCCEEDED(hr) && a)
+    {
+        int *mucha = (int *)((unsigned char *)a + 0x20);
+        if (mucha[0] != 2)
+        {
+            static LONG logged;
+            if (!InterlockedExchange(&logged, 1))
+                wl_log("namco: AMAuthd's Mucha state %d/%d shown as authenticated (the boot check's UPDATE CHECK passes)", mucha[0], mucha[1]);
+            mucha[0] = 2;
+            if (mucha[1] <= 0)
+                mucha[1] = 1;
+        }
+    }
+    if (N == 18 && FAILED(hr) && a)
+    {
+        static LONG logged;
+        if (!InterlockedExchange(&logged, 1))
+            wl_log("namco: IAuth Mucha info (+0x48) -> 0x%08lx from AMAuthd: answered by windowsloader (the updates taken as checked)", (unsigned long)hr);
+        mucha_info((unsigned char *)a);
+        return S_OK;
+    }
+    auth_logged(N, hr, a);
+    return hr;
+}
+
+static HRESULT __stdcall auth_qi(AuthProxy *p, REFIID iid, void **out)
+{
+    HRESULT hr = p->inner->QueryInterface(iid, out);
+    if (SUCCEEDED(hr) && out && *out == (void *)p->inner)
+    {
+        p->inner->Release();
+        InterlockedIncrement(&p->ref);
+        *out = p;
+    }
+    return hr;
+}
+
+static ULONG __stdcall auth_addref(AuthProxy *p)
+{
+    return (ULONG)InterlockedIncrement(&p->ref);
+}
+
+static ULONG __stdcall auth_release(AuthProxy *p)
+{
+    LONG r = InterlockedDecrement(&p->ref);
+    if (!r)
+    {
+        p->inner->Release();
+        delete p;
+    }
+    return (ULONG)r;
+}
+
+static void wangan_server_uri(const char *uri);
+
+#ifdef _WIN64
+// x64 (Wangan Midnight 6's AMAuthd, its IAuth not Mario Kart's: other methods, other arguments): each
+// method forwarded with the four registers' arguments as they came (the x64 convention: the callee
+// pops nothing, the arguments a method does not take are not looked at), its answer logged only
+template <int N> static HRESULT auth_mx(AuthProxy *p, void *a, void *b, void *c)
+{
+    typedef HRESULT (*F)(void *, void *, void *, void *);
+    HRESULT hr = ((F)(*(void ***)p->inner)[N])(p->inner, a, b, c);
+    static LONG calls;
+    if (InterlockedIncrement(&calls) <= 3)
+        wl_log("namco: IAuth method %d (+0x%x) -> 0x%08lx", N, N * 8, (unsigned long)hr);
+    // Method 9: ALL.Net's uri (the game server)
+    if (N == 9 && SUCCEEDED(hr) && a && (unsigned long long)a > 0x10000)
+    {
+        char uri[256];
+        memcpy(uri, a, sizeof uri - 1);
+        uri[sizeof uri - 1] = 0;
+        wangan_server_uri(uri);
+    }
+    // The answers' first bytes, the first three times they change (what the game waits on)
+    if (SUCCEEDED(hr) && a && (unsigned long long)a > 0x10000)
+    {
+        static unsigned char last[0x100];
+        static int have;
+        EnterCriticalSection(&g_authLock);
+        if (have < 3 && memcmp(last, a, sizeof last))
+        {
+            memcpy(last, a, sizeof last);
+            have++;
+            char what[48];
+            snprintf(what, sizeof what, "namco: IAuth method %d's answer", N);
+            wl_log_hex(what, last, sizeof last);
+        }
+        LeaveCriticalSection(&g_authLock);
+    }
+    return hr;
+}
+
+template <int... N> struct AuthSeq
+{
+};
+template <int K, int... N> struct AuthMake : AuthMake<K - 1, K - 1, N...>
+{
+};
+template <int... N> struct AuthMake<3, N...>
+{
+    typedef AuthSeq<N...> type;
+};
+
+template <int... N> static void auth_fill(void **v, AuthSeq<N...>)
+{
+    void *m[] = {(void *)auth_mx<N>...};
+    for (size_t i = 0; i < sizeof m / sizeof m[0]; i++)
+        v[3 + i] = m[i];
+}
+#endif
+
+static void auth_build_vtbl(void)
+{
+#ifdef _WIN64
+    // 64 places: more than the interface has (the game calls only its own methods)
+    static void *w[64];
+    w[0] = (void *)auth_qi;
+    w[1] = (void *)auth_addref;
+    w[2] = (void *)auth_release;
+    auth_fill(w, AuthMake<64>::type());
+    g_authVtbl = w;
+#else
+    // The methods taking a pointer (MIDL stack 12): 9 10 11 14 18 19, and 3 5 23 (a long)
+    static void *v[32] = {(void *)auth_qi, (void *)auth_addref, (void *)auth_release, (void *)auth_m1<3>, (void *)auth_m0<4>,
+                          (void *)auth_m1<5>, (void *)auth_m0<6>, (void *)auth_m0<7>, (void *)auth_m0<8>, (void *)auth_m1<9>,
+                          (void *)auth_m1<10>, (void *)auth_m1<11>, (void *)auth_m0<12>, (void *)auth_m0<13>, (void *)auth_m1<14>,
+                          (void *)auth_m0<15>, (void *)auth_m0<16>, (void *)auth_m0<17>, (void *)auth_m1<18>, (void *)auth_m1<19>,
+                          (void *)auth_m0<20>, (void *)auth_m0<21>, (void *)auth_m0<22>, (void *)auth_m1<23>, (void *)auth_m0<24>,
+                          (void *)auth_m0<25>, (void *)auth_m0<26>, (void *)auth_m0<27>, (void *)auth_m0<28>, (void *)auth_m0<29>,
+                          (void *)auth_m0<30>, (void *)auth_m0<31>};
+    g_authVtbl = v;
+#endif
+}
+
+static const GUID g_iidAuth = {0x045A5150, 0xD2B3, 0x4590, {0xA3, 0x8B, 0xC1, 0x15, 0x86, 0x78, 0xE1, 0xAC}};
+
+// IAuth's proxy (AMCUS\iauthdll.dll, its CLSID the interface's IID) registered in the game itself: the
+// game no longer depends on HKCU's Interface key being seen (from Explorer, its CoCreateInstance came
+// back E_NOINTERFACE while the same launch from a shell worked)
+static void auth_register_proxy(const wchar_t *relative)
+{
+    // Once per thread: a class object registered from a single-threaded apartment is seen only there
+    // (Wangan 6 asks again from another thread: 0x8007007e, the registry's proxy not found)
+    static __declspec(thread) int done;
+    if (done)
+        return;
+    done = 1;
+    CLSID ps;
+    HRESULT have = CoGetPSClsid(g_iidAuth, &ps);
+    wl_log("namco: IAuth's proxy in the registry: 0x%08lx", (unsigned long)have);
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+    wchar_t *slash = wcsrchr(path, L'\\');
+    if (!n || n >= MAX_PATH || !slash || (size_t)(slash - path) + wcslen(relative) + 2 >= MAX_PATH)
+        return;
+    wcscpy(slash + 1, relative);
+    HMODULE dll = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!dll)
+    {
+        wl_log("namco: IAuth's proxy %ls not loaded (error %lu)", path, GetLastError());
+        return;
+    }
+    typedef HRESULT(STDAPICALLTYPE * GetClassObject)(REFCLSID, REFIID, LPVOID *);
+    GetClassObject get = (GetClassObject)(void *)GetProcAddress(dll, "DllGetClassObject");
+    IUnknown *factory = NULL;
+    HRESULT hr = get ? get(g_iidAuth, IID_IUnknown, (void **)&factory) : E_NOINTERFACE;
+    DWORD cookie = 0;
+    if (SUCCEEDED(hr))
+        hr = CoRegisterClassObject(g_iidAuth, factory, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &cookie);
+    if (SUCCEEDED(hr))
+        hr = CoRegisterPSClsid(g_iidAuth, g_iidAuth);
+    wl_log("namco: IAuth's proxy registered in this process from %ls -> 0x%08lx", path, (unsigned long)hr);
+}
+
+// AMAuthd's side: launched from Explorer, its object answered IUnknown but not IAuth (its stub not
+// found), the game then offline. The stub registered the same way before AMAuthd serves its class.
+static HRESULT(WINAPI *oamauth_CoRegisterClassObject)(REFCLSID, LPUNKNOWN, DWORD, DWORD, LPDWORD);
+static HRESULT WINAPI amauth_CoRegisterClassObject(REFCLSID cls, LPUNKNOWN unk, DWORD ctx, DWORD flags, LPDWORD cookie)
+{
+    if (IsEqualCLSID(cls, g_clsidAuth))
+        auth_register_proxy(L"iauthdll.dll");
+    return oamauth_CoRegisterClassObject(cls, unk, ctx, flags, cookie);
+}
+
+// Wangan Midnight 6: AMAuthd asked only when the game is online (AUTH_SERVER); offline, the class
+// is left unregistered as before (the game's own "auth: can't get instance", no 30 s wait)
+static int (*g_authWanted)(void);
+static const char *auth_server(void);
+
+static HRESULT(WINAPI *omkdx_CoCreateInstance)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
+static HRESULT WINAPI mkdx_CoCreateInstance(REFCLSID cls, LPUNKNOWN outer, DWORD ctx, REFIID iid, LPVOID *out)
+{
+    if (IsEqualCLSID(cls, g_clsidAuth) && g_authWanted && !g_authWanted())
+        return omkdx_CoCreateInstance(cls, outer, ctx, iid, out);
+    if (IsEqualCLSID(cls, g_clsidAuth))
+        auth_register_proxy(L"AMCUS\\iauthdll.dll");
+    HRESULT hr = omkdx_CoCreateInstance(cls, outer, ctx, iid, out);
+    if (IsEqualCLSID(cls, g_clsidAuth))
+    {
+        // The game asks once, at boot: AMAuthd, started a few seconds before, may not serve its class
+        // yet (E_NOINTERFACE seen, the game then offline for good). Asked again for up to 30 seconds.
+        for (int i = 0; FAILED(hr) && i < 60; i++)
+        {
+            if (i == 0)
+                wl_log("namco: AMAuthd's IAuth -> 0x%08lx, asked again until AMAuthd answers (30 s at most)", (unsigned long)hr);
+            Sleep(500);
+            hr = omkdx_CoCreateInstance(cls, outer, ctx, iid, out);
+        }
+        wl_log("namco: AMAuthd's IAuth -> 0x%08lx%s", (unsigned long)hr, SUCCEEDED(hr) ? ": the game online, its calls logged" : " (offline)");
+        if (SUCCEEDED(hr) && out && *out)
+        {
+            // Online: its title server (ALL.Net's uri, WinHTTP) may be reached (Wangan: OpenSSL on
+            // its own sockets, the server's address allowed with the settings)
+            if (!g_authWanted)
+                wl_system_allow_winhttp("Mario Kart DX online through AMAuthd");
+            AuthProxy *p = new AuthProxy;
+            p->vtbl = g_authVtbl;
+            p->inner = (IUnknown *)*out;
+            p->ref = 1;
+            *out = p;
+        }
+    }
+    return hr;
+}
+
+#ifndef _WIN64 // the two hooks below are 32-bit (Mario Kart's exe)
+// v1.18's own log (its debug traces, "----- PlayerAMIDInfo -----" and the rest): every line goes through
+// one writer (exe+0x468d60: cdecl level, text, length; esi its channel), copied to windowsloader's log
+static void *omkdx_log_write;
+static void __cdecl mkdx_log_line(int level, const char *text, int len)
+{
+    if (!text || len <= 0)
+        return;
+    while (len > 0 && (text[len - 1] == '\n' || text[len - 1] == '\r'))
+        len--;
+    if (len > 0)
+        wl_log("mkdx log %d: %.*s", level, len, text);
+}
+static __declspec(naked) void mkdx_log_write(void)
+{
+    __asm {
+        pushad
+        push dword ptr [esp + 32 + 12]
+        push dword ptr [esp + 36 + 8]
+        push dword ptr [esp + 40 + 4]
+        call mkdx_log_line
+        add esp, 12
+        popad
+        jmp dword ptr [omkdx_log_write]
+    }
+}
+
+// v1.18's ALL.Net check (exe+0x461ee0, this in esi): its state, as each caller sees it, logged when it changes
+static void *omkdx_netcheck;
+static void __cdecl mkdx_netcheck_seen(int state, void *ret)
+{
+    static struct
+    {
+        void *ret;
+        int state;
+    } last[8];
+    for (int i = 0; i < 8; i++)
+        if (last[i].ret == ret || !last[i].ret)
+        {
+            if (!last[i].ret || last[i].state != state)
+            {
+                last[i].ret = ret;
+                last[i].state = state;
+                wl_log("namco: ALL.Net check state %d (asked from MK_AGP3_FINAL.exe+0x%lx)", state,
+                       (unsigned long)((unsigned char *)ret - (unsigned char *)GetModuleHandleW(NULL)));
+            }
+            return;
+        }
+}
+static __declspec(naked) void mkdx_netcheck(void)
+{
+    __asm {
+        push ebp
+        mov ebp, esp
+        call dword ptr [omkdx_netcheck]
+        push eax
+        push dword ptr [ebp + 4]
+        push eax
+        call mkdx_netcheck_seen
+        add esp, 8
+        pop eax
+        pop ebp
+        ret
+    }
+}
+#endif
+
+// Wangan 6: the game compares the key's cabinet ID with AMAuthd's serial (WritableConfig.ini
+// serialID: "auth: start(): pcb_serial mismatch", the game server never asked). AMAuthd reads a copy
+// of the file (in the temporary folder) whose serialID is the key's; the game's file is left as it is
+static const char *wangan_cabinet_id(const char *name);
+static char g_amauthWritable[MAX_PATH];
+
+static FILE *(__cdecl *oamauth_Fiopen)(const char *, int, int);
+static FILE *__cdecl amauth_Fiopen(const char *file, int mode, int prot)
+{
+    size_t n = file ? strlen(file) : 0;
+    if (g_amauthWritable[0] && n >= 18 && !_stricmp(file + n - 18, "WritableConfig.ini") && !(mode & 2 /* out */))
+        return oamauth_Fiopen(g_amauthWritable, mode, prot);
+    return oamauth_Fiopen(file, mode, prot);
+}
+
+static void amauth_writable_copy(const char *serial)
+{
+    char text[8192];
+    FILE *in = fopen("WritableConfig.ini", "rb");
+    size_t size = in ? fread(text, 1, sizeof text - 1, in) : 0;
+    if (in)
+        fclose(in);
+    text[size] = 0;
+    char out[8192 + 128];
+    size_t o = 0;
+    int done = 0;
+    for (const char *line = text; *line;)
+    {
+        const char *end = strchr(line, '\n');
+        size_t len = end ? (size_t)(end - line + 1) : strlen(line);
+        if (!_strnicmp(line, "serialID=", 9))
+        {
+            o += (size_t)snprintf(out + o, sizeof out - o, "serialID=%s\r\n", serial);
+            done = 1;
+        }
+        else if (o + len < sizeof out - 64)
+        {
+            memcpy(out + o, line, len);
+            o += len;
+        }
+        line += len;
+    }
+    if (!done)
+        o += (size_t)snprintf(out + o, sizeof out - o, "[RuntimeConfig]\r\nserialID=%s\r\n", serial);
+    char dir[MAX_PATH];
+    DWORD d = GetTempPathA(MAX_PATH, dir);
+    if (!d || d + 40 >= MAX_PATH)
+        return;
+    snprintf(g_amauthWritable, sizeof g_amauthWritable, "%swindowsloader-WritableConfig.ini", dir);
+    FILE *f = fopen(g_amauthWritable, "wb");
+    if (!f)
+    {
+        g_amauthWritable[0] = 0;
+        return;
+    }
+    fwrite(out, 1, o, f);
+    fclose(f);
+    wl_log("amauthd: WritableConfig.ini read from %s, serialID the key's: %s", g_amauthWritable, serial);
+}
+
+static int amauthd_start(const wchar_t *dir, const char **name, const char **title)
+{
+    // The game's settings: one AUTH_SERVER for both. Its game by the program beside AMCUS: Wangan
+    // Midnight 6's (wmn6r.exe) or Mario Kart DX's
+    wchar_t game[MAX_PATH];
+    swprintf(game, MAX_PATH, L"%s..\\wmn6r.exe", dir);
+    int wmmt6 = GetFileAttributesW(game) != INVALID_FILE_ATTRIBUTES;
+    *name = wmmt6 ? "wmmt6" : "mkdx";
+    *title = wmmt6 ? "AMAuthd (Wangan Midnight Maximum Tune 6's ALL.Net authentication)"
+                   : "AMAuthd (Mario Kart Arcade GP DX's ALL.Net authentication)";
+    wl_log("game: %s", *title);
+    wl_game_use_options("amauthd");
+    HMODULE exe = GetModuleHandleW(NULL);
+    void *was;
+    if (!wl_patch_iat(exe, "WS2_32.dll", "getaddrinfo", (void *)amauth_getaddrinfo, (void **)&oamauth_getaddrinfo))
+        wl_log("amauthd: getaddrinfo not in the import table: naominet.jp left to the PC's DNS");
+    if (!wl_patch_iat(exe, "IPHLPAPI.DLL", "GetRTTAndHopCount", (void *)amauth_GetRTTAndHopCount, &was))
+        wl_log("amauthd: GetRTTAndHopCount not in the import table");
+    wl_patch_iat(exe, "IPHLPAPI.DLL", "IcmpSendEcho", (void *)amauth_IcmpSendEcho, &was);
+    wl_patch_iat(exe, "KERNEL32.dll", "SetSystemTime", (void *)amauth_SetSystemTime, &was);
+    if (HMODULE crt = GetModuleHandleA("MSVCR100.dll"))
+    {
+        oamauth_vfprintf = (int(__cdecl *)(FILE *, const char *, va_list))(void *)GetProcAddress(crt, "vfprintf");
+        wl_patch_iat(exe, "MSVCR100.dll", "fprintf", (void *)amauth_fprintf, &was);
+    }
+    // x64 (Wangan 6): its routers pinged on a raw ICMP socket
+    InitializeCriticalSection(&g_amauthIcmpLock);
+    int icmp = amauth_patch_ws2(exe, "socket", 23, (void *)amauth_socket, (void **)&oamauth_socket);
+    wl_log("amauthd: socket in the import table: %s", icmp ? "yes" : "no");
+    if (icmp)
+    {
+        amauth_patch_ws2(exe, "sendto", 20, (void *)amauth_sendto, (void **)&oamauth_sendto);
+        amauth_patch_ws2(exe, "recvfrom", 17, (void *)amauth_recvfrom, (void **)&oamauth_recvfrom);
+        amauth_patch_ws2(exe, "select", 18, (void *)amauth_select, (void **)&oamauth_select);
+        amauth_patch_ws2(exe, "closesocket", 3, (void *)amauth_closesocket, (void **)&oamauth_closesocket);
+        amauth_patch_ws2(exe, "connect", 4, (void *)amauth_connect, (void **)&oamauth_connect);
+    }
+    if (!wl_patch_iat(exe, "ole32.dll", "CoRegisterClassObject", (void *)amauth_CoRegisterClassObject, (void **)&oamauth_CoRegisterClassObject))
+        wl_log("amauthd: CoRegisterClassObject not in the import table");
+    if (wmmt6)
+    {
+        amauth_writable_copy(wangan_cabinet_id("wmmt6"));
+        if (!g_amauthWritable[0] ||
+            !wl_patch_iat(exe, "MSVCP100.dll", "?_Fiopen@std@@YAPEAU_iobuf@@PEBDHH@Z", (void *)amauth_Fiopen, (void **)&oamauth_Fiopen))
+            wl_log("amauthd: WritableConfig.ini read as it is (its serialID may not be the key's)");
+    }
+    wl_system_set_process_handler(amauthd_process);
+    return 1;
+}
+
+// v1.05 and v1.06: the same, and their test menu's camera and wheel's force turned on
+// v1.05 and v1.06: the same, and their test menu's camera and wheel's force turned on
 
 // ------------------------------------------------------------------------------
 // System ES3X: Wangan Midnight Maximum Tune 5 (wmn5r.exe, x64, Direct3D 11, 2014) and 5 DX+ (the
@@ -1491,7 +2649,7 @@ static const unsigned char g_terminal6[139] = {
 // ones, OpenParrot's 278311042069. The CRC made again over the packet but its last four bytes
 static struct
 {
-    unsigned char bytes[139];
+    unsigned char bytes[160]; // the longest (139) and a revision of up to 5 bytes in place of 1
     int size;
 } g_terminalPackets[6];
 
@@ -1507,7 +2665,30 @@ static unsigned terminal_crc(const unsigned char *data, int size)
     return c;
 }
 
-static void terminal_packets(const char *serial)
+// Wangan 6 online: the terminal's BatchSetting (field 8) carries its software_revision (field 19),
+// which the game compares with its own (exe+0x1e18114, given by AMAuthd's update check: E2401
+// REVISION MISMATCH otherwise). The recorded packets have 0; the game's own value written in them
+static volatile int *g_terminalRevisionAt;
+// Online, its HeartBeat (field 5) says the terminal reaches the game server (server_comm, field 3:
+// 1): 0, the cabinet waits on GAME SERVER CONNECT CHECK after the server's answers
+static volatile int g_terminalServerComm;
+static char g_terminalSerial[13];
+
+static int terminal_varint(unsigned char *out, unsigned v)
+{
+    int n = 0;
+    do
+    {
+        out[n] = (unsigned char)(v & 0x7F);
+        v >>= 7;
+        if (v)
+            out[n] |= 0x80;
+        n++;
+    } while (v);
+    return n;
+}
+
+static void terminal_packets(const char *serial, int revision = 0)
 {
     static const struct
     {
@@ -1517,12 +2698,47 @@ static void terminal_packets(const char *serial)
         {g_terminal1, sizeof g_terminal1}, {g_terminal2, sizeof g_terminal2}, {g_terminal3, sizeof g_terminal3},
         {g_terminal4, sizeof g_terminal4}, {g_terminal5, sizeof g_terminal5}, {g_terminal6, sizeof g_terminal6},
     };
+    if (serial != g_terminalSerial)
+        snprintf(g_terminalSerial, sizeof g_terminalSerial, "%s", serial);
     for (int i = 0; i < 6; i++)
     {
         unsigned char *b = g_terminalPackets[i].bytes;
         int size = packets[i].size;
         memcpy(b, packets[i].bytes, size);
-        memcpy(b + 36, serial, 12);
+        // BatchSetting (0x42, its length after it) and its software_revision (0x98 0x01, one byte 0)
+        for (int k = 4; revision && k + 1 < size; k++)
+            if (b[k] == 0x42 && b[k + 1] < 0x80)
+            {
+                int end = k + 2 + b[k + 1], at = -1;
+                for (int j = k + 2; j + 2 < end; j++)
+                    if (b[j] == 0x98 && b[j + 1] == 0x01 && b[j + 2] == 0x00)
+                    {
+                        at = j + 2;
+                        break;
+                    }
+                unsigned char v[5];
+                int n = terminal_varint(v, (unsigned)revision);
+                if (at < 0 || size + n - 1 > (int)sizeof g_terminalPackets[i].bytes || b[k + 1] + n - 1 >= 0x80)
+                    break;
+                memmove(b + at + n, packets[i].bytes + at + 1, size - at - 1);
+                memcpy(b + at, v, n);
+                size += n - 1;
+                b[k + 1] = (unsigned char)(b[k + 1] + n - 1);
+                b[2] = (unsigned char)(size - 4);
+                b[3] = (unsigned char)((size - 4) >> 8);
+                break;
+            }
+        memcpy(b + 36, g_terminalSerial, 12);
+        if (b[30] == 0x2A && b[48] == 0x18) // HeartBeat's server_comm (0x18, one byte)
+            b[49] = g_terminalServerComm ? 1 : 0;
+        // Online, its GameFeatureVersion (field 10: 100, 2014, 5 recorded on a 5) made the server's
+        // (register_system_info: 9, 2022, 7), the same length
+        for (int k = 4; g_terminalServerComm && k + 12 < size; k++)
+            if (!memcmp(b + k, "RdÞ", 9))
+            {
+                memcpy(b + k + 2, "	æ", 7);
+                break;
+            }
         unsigned crc = terminal_crc(b, size - 4);
         b[size - 4] = (unsigned char)(crc >> 24);
         b[size - 3] = (unsigned char)(crc >> 16);
@@ -1567,8 +2783,17 @@ static DWORD WINAPI terminal_thread(LPVOID)
     to.sin_addr.s_addr = g_wanganHome;
     wl_log("namco: the arcade's terminal (free play) sends its packets to %u.%u.%u.%u:50765", h[0], h[1], h[2], h[3]);
     int errors = 0;
+    int revision = 0, comm = 0;
     for (unsigned n = 0;; n++)
     {
+        if (n % 120 == 0 && ((g_terminalRevisionAt && *g_terminalRevisionAt != revision) || g_terminalServerComm != comm))
+        {
+            if (g_terminalRevisionAt)
+                revision = *g_terminalRevisionAt;
+            comm = g_terminalServerComm;
+            terminal_packets(g_terminalSerial, revision);
+            wl_log("namco: the terminal's software revision made the game's: %d, server_comm %d", revision, comm);
+        }
         int i = n % 6;
         const char *packet = (const char *)g_terminalPackets[i].bytes;
         if (sendto(s, packet, g_terminalPackets[i].size, 0, (const sockaddr *)&to, sizeof to) != g_terminalPackets[i].size && errors++ < 5)
@@ -1703,6 +2928,11 @@ static int from_terminal(sockaddr_in *from, int terminal, SOCKET s, const char *
 {
     if (from->sin_family != AF_INET || from->sin_addr.s_addr == TERMINAL_ADDRESS) // the terminal's, shown already
         return 0;
+    // LINK = AUTO's announcements (link.cpp, "WLLINK1 ...") share the port 50765: broadcast, they
+    // reach the game's socket too (Windows gives a broadcast to each socket on the port), not a
+    // cabinet's packet
+    if (data && n >= 8 && !memcmp(data, "WLLINK1 ", 8))
+        return 1;
     // This PC's own: the terminal's socket (linked: on the PC's address of LINK, port 50766; two
     // cabinets on one PC may be 127.0.0.1 and 127.0.0.2)
     int home = g_wanganLinked ? from->sin_addr.s_addr == g_wanganHome && from->sin_port == htons(SINK_PORT)
@@ -1787,6 +3017,8 @@ static void wangan_to_cabinets(SOCKET s, LPWSABUF buffers, DWORD count, const so
     // hearing them, it was alone, "Refuse VS", no challenge
     for (int k = 1; k <= wl_link_count(); k++)
     {
+        if (!wl_link_ip(k))
+            continue; // LINK = AUTO: a number no running cabinet has (else sent to 192.168.92.(10 + k) on the real network)
         sockaddr_in to = *group;
         to.sin_addr.s_addr = wl_link_to_real(htonl(0xC0A85C0Au + k));
         wl_busy_enter();
@@ -2063,6 +3295,83 @@ static int exists(const wchar_t *dir, const wchar_t *name)
 
 // The names the game looks up (its servers, its routers), each logged once
 static int(WSAAPI *ogetaddrinfo)(PCSTR, PCSTR, const ADDRINFOA *, PADDRINFOA *);
+// The game's connections (boost.asio: ConnectEx, from WSAIoctl) logged with their outcome: the game
+// server's address and port, and the error when the connection does not start
+// The game server: the uri AMAuthd gives the game (IAuth, https://host:port), its address found once
+static sockaddr_in g_wanganServer;
+
+static void wangan_server_uri(const char *uri)
+{
+    if (g_wanganServer.sin_port || strncmp(uri, "https://", 8))
+        return;
+    char host[128];
+    const char *h = uri + 8;
+    size_t n = strcspn(h, ":/");
+    if (!n || n >= sizeof host)
+        return;
+    memcpy(host, h, n);
+    host[n] = 0;
+    int port = h[n] == ':' ? atoi(h + n + 1) : 443;
+    ADDRINFOA hints = {}, *res = NULL;
+    hints.ai_family = AF_INET;
+    if (getaddrinfo(host, NULL, &hints, &res) || !res)
+    {
+        wl_log("namco: the game server %s not found: the terminal's relay left as it is", host);
+        return;
+    }
+    sockaddr_in a = *(const sockaddr_in *)res->ai_addr;
+    freeaddrinfo(res);
+    a.sin_port = htons((u_short)port);
+    g_wanganServer = a;
+    g_terminalServerComm = 1;
+    const unsigned char *b = (const unsigned char *)&a.sin_addr;
+    wl_log("namco: the game server %s (%u.%u.%u.%u:%d): the terminal's relay (192.168.92.20:50765) made to it", uri, b[0], b[1], b[2], b[3], port);
+}
+
+typedef BOOL(PASCAL *WlConnectEx)(SOCKET, const sockaddr *, int, PVOID, DWORD, LPDWORD, LPOVERLAPPED);
+static WlConnectEx g_connectEx;
+static BOOL PASCAL wangan_ConnectEx(SOCKET s, const sockaddr *to, int len, PVOID data, DWORD size, LPDWORD sent, LPOVERLAPPED ov)
+{
+    // The arcade's terminal relays the cabinet's connections to the game server (sys::net::Proxy: TCP
+    // to 192.168.92.20:50765, TLS from end to end): without a terminal, made to the server itself
+    sockaddr_in redirect;
+    if (to && to->sa_family == AF_INET && ((const sockaddr_in *)to)->sin_port == htons(50765) &&
+        ((const sockaddr_in *)to)->sin_addr.s_addr == htonl(0xC0A85C14) && g_wanganServer.sin_port)
+    {
+        redirect = g_wanganServer;
+        to = (const sockaddr *)&redirect;
+        len = sizeof redirect;
+    }
+    BOOL ok = g_connectEx(s, to, len, data, size, sent, ov);
+    int err = ok ? 0 : WSAGetLastError();
+    static LONG logged;
+    if (to && to->sa_family == AF_INET && InterlockedIncrement(&logged) <= 20)
+    {
+        const sockaddr_in *a = (const sockaddr_in *)to;
+        const unsigned char *b = (const unsigned char *)&a->sin_addr;
+        wl_log("namco: ConnectEx %u.%u.%u.%u:%u -> %s %d", b[0], b[1], b[2], b[3], ntohs(a->sin_port), ok ? "ok" : "error", err);
+    }
+    if (!ok)
+        WSASetLastError(err);
+    return ok;
+}
+
+static int(WSAAPI *owangan_WSAIoctl)(SOCKET, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
+static int WSAAPI wangan_WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD inSize, LPVOID out, DWORD outSize, LPDWORD returned, LPWSAOVERLAPPED ov,
+                                  LPWSAOVERLAPPED_COMPLETION_ROUTINE done)
+{
+    int r = owangan_WSAIoctl(s, code, in, inSize, out, outSize, returned, ov, done);
+    static const GUID connectEx = {0x25a207b9, 0xddf3, 0x4660, {0x8e, 0xe9, 0x76, 0xe5, 0x8c, 0x74, 0x06, 0x3e}};
+    if (!r && code == 0xC8000006 /* SIO_GET_EXTENSION_FUNCTION_POINTER */ && in && inSize >= sizeof(GUID) && !memcmp(in, &connectEx, sizeof(GUID)) &&
+        out && outSize >= sizeof(void *) && *(void **)out)
+    {
+        if (*(void **)out != (void *)wangan_ConnectEx)
+            g_connectEx = *(WlConnectEx *)out;
+        *(void **)out = (void *)wangan_ConnectEx;
+    }
+    return r;
+}
+
 static int WSAAPI wangan_getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA *hints, PADDRINFOA *result)
 {
     int r = ogetaddrinfo(node, service, hints, result);
@@ -2077,6 +3386,62 @@ static int WSAAPI wangan_getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA 
         wl_log("namco: getaddrinfo \"%s\" \"%s\" -> %d", node ? node : "", service ? service : "", r);
     }
     return r;
+}
+
+// Wangan Midnight 6 offline: its checks of the network's authentication and game server passed, as
+// OpenParrot does. Online (AUTH_SERVER) they are undone with the settings: AMAuthd and the server
+// (ArcServer) answer them
+static const struct
+{
+    DWORD at;
+    unsigned char was[3], made[3];
+    int size;
+    const char *what;
+} g_wm6Offline[] = {
+    // CERTIFICATE CHECK (its ALL.Net, Mucha, absent): the state the terminal's complete step compares
+    // with 2 (+0x718) is set 2 instead of 0 when the auth's state is none of its three (jmp over
+    // that mov made nops, +0x690876)
+    {0x690876, {0xEB, 0x22}, {0x90, 0x90}, 2, "the certificate check taken as passed"},
+    // Then GAME SERVER CONNECT CHECK (state +0x798): it waits for the game server's answer (message
+    // 0xe, 3 or 4) from the ALL.Net auth, which E0516 "ALL.Net AUTH ERROR" never sends, or for its
+    // object at +0x790 to be done: the step goes on (jne made jmp, +0x6a0df3)
+    {0x6A0DF3, {0x75, 0x0D}, {0xEB, 0x0D}, 2, "the game server's check left"},
+    // E0552 "OFFLINE UPTIME ERROR": 36 h (0x1fa40 s) since the last authentication, which never
+    // comes: the limit taken as not reached (jl made jmp, +0x6916bd), as for Mario Kart DX's
+    {0x6916BD, {0x7C, 0x41}, {0xEB, 0x41}, 2, "the offline uptime's limit not reached"},
+    // Its warning an hour before (35 h, +0x68f6a0): "Please connect this unit to the network. The
+    // Game will shutdown shortly." over the whole game; never due (setge al made xor al, al)
+    {0x68F6D0, {0x0F, 0x9D, 0xC0}, {0x32, 0xC0, 0x90}, 3, "the offline uptime's warning not shown"},
+};
+static int g_wanganOnlineGame; // Wangan 6 (the others have no online part yet)
+
+static int wangan_online(void)
+{
+    return g_wanganOnlineGame && auth_server()[0] != 0;
+}
+
+static void wangan_online_settings(void)
+{
+    if (!wangan_online())
+        return;
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    for (int i = 0; i < (int)(sizeof g_wm6Offline / sizeof g_wm6Offline[0]); i++)
+    {
+        // Online too, GAME SERVER CONNECT CHECK's object (+0x790) is never done after the server's
+        // register_system_info and place_list answered (what it waits for not found yet): left
+        if (g_wm6Offline[i].at == 0x6A0DF3)
+            continue;
+        char what[160];
+        snprintf(what, sizeof what, "online: undone, %s", g_wm6Offline[i].what);
+        wl_patch_code(exe + g_wm6Offline[i].at, g_wm6Offline[i].made, g_wm6Offline[i].was, g_wm6Offline[i].size, what);
+    }
+    // Its game server, ALL.Net's uri (OpenSSL on the game's own sockets): reachable
+    IN_ADDR a;
+    if (inet_pton(AF_INET, auth_server(), &a) == 1)
+        wl_system_allow_address(a.s_addr, "Wangan Midnight 6's server (AUTH_SERVER)");
+    else
+        wl_log("namco: AUTH_SERVER \"%s\" is not an address: give the server's IP", auth_server());
+    wl_log("game: Wangan Midnight 6 online, ALL.Net and its game server at %s (AMAuthd to be started from AMCUS)", auth_server());
 }
 
 // The Wangan Midnight Maximum Tune versions: what differs between them. Their boards, the key's
@@ -2108,6 +3473,14 @@ static const Wangan g_wangans[] = {
     {"wmmt6", "Wangan Midnight Maximum Tune 6", "hasp_windows_x64_28756.dll", "280813990002", "280811990002", 0x69E928, {0x41, 0xB4, 0x01},
      0x6A0C86, {0xE9, 0x4E, 0x0B, 0x00, 0x00}, {0xE9, 0xD1, 0x00, 0x00, 0x00}, 0xAFB5A0},
 };
+
+static const char *wangan_cabinet_id(const char *name)
+{
+    for (size_t i = 0; i < sizeof g_wangans / sizeof g_wangans[0]; i++)
+        if (!strcmp(g_wangans[i].name, name))
+            return g_wangans[i].cabinetId;
+    return "";
+}
 
 // The dongle's ID of v1.05 and v1.06.35, as JVSEmuMK.dll gives it: its function (the device in eax,
 // no argument on the stack) returns the device's text at +0x36 or NULL, read as the ID by its callers
@@ -2150,6 +3523,8 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
     base = base ? base + 1 : exePath;
     wchar_t dir[MAX_PATH];
     wcsncpy_s(dir, MAX_PATH, exePath, base - exePath);
+    if (!_wcsicmp(base, L"AMAuthd.exe"))
+        return amauthd_start(dir, name, title);
     int wmmt5 = !_wcsicmp(base, L"wmn5r.exe"), wmmt6 = !_wcsicmp(base, L"wmn6r.exe");
     if (!wmmt5 && !wmmt6 && _wcsicmp(base, L"MK_AGP3_FINAL.exe"))
         return 0;
@@ -2181,7 +3556,7 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         wl_inputs_set_table(g_wmmt5Inputs, g_wmmt5Probe ? W_COUNT : W_PROBE);
         g_steering = &g_wmmt5Inputs[W_STEERING];
         wl_jvs_register(&g_jvsWmmt5);
-        wl_game_use_options("wmmt5");
+        wl_game_use_options(wmmt6 ? "wmmt6" : "wmmt5"); // 6: its Banapass card and reader too
         wl_game_option_hooks("HOLD_GEAR", hold_gear_apply, NULL);
         wl_game_on_settings(wmmt5_settings);
         InitializeCriticalSection(&g_motorLock);
@@ -2189,7 +3564,10 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         wl_vdev_label("COM1", WL_N("Carte du moteur du volant"));
         wangan_dongle(w->keyLibrary, w->cabinetId);
         if (wmmt6)
+        {
+            g_cardInput = &g_wmmt5Inputs[W_CARD];
             bngrw_patch();
+        }
         // E0505 "network: interface not found": the game looks for its card in the cabinets'
         // network, 192.168.92.0/24 (its addresses table, +0x18a7260: .254, .11, .20, .253)
         static const unsigned char mac[6] = {0x00, 0x18, 0xD8, 0x00, 0x00, 0x0B};
@@ -2206,6 +3584,8 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         // The arcade's terminal (above): its packets on port 50765, shown from its address. Without
         // it, E0505 "Network disconnection error" (+0x5814cc: the link's state 4, 35 s after boot)
         terminal_packets(w->terminalSerial); // its thread started with the settings (wangan_link_settings)
+        if (!strcmp(w->name, "wmmt6"))
+            g_terminalRevisionAt = (volatile int *)(exe + 0x1E18114);
         if (!wl_patch_iat((HMODULE)exe, "WS2_32.dll", "WSARecvFrom", (void *)terminal_WSARecvFrom, (void **)&oWSARecvFrom) ||
             !wl_patch_iat((HMODULE)exe, "KERNEL32.dll", "GetQueuedCompletionStatus", (void *)terminal_GetQueuedCompletionStatus,
                           (void **)&oGetQueuedCompletionStatus))
@@ -2213,6 +3593,7 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         if (!wl_patch_iat((HMODULE)exe, "WS2_32.dll", "WSASendTo", (void *)cabinet_WSASendTo, (void **)&oWSASendTo))
             wl_log("namco: WSASendTo not in the import table: the game's packets may reach the network");
         wl_patch_iat((HMODULE)exe, "WS2_32.dll", "getaddrinfo", (void *)wangan_getaddrinfo, (void **)&ogetaddrinfo);
+        wl_patch_iat((HMODULE)exe, "WS2_32.dll", "WSAIoctl", (void *)wangan_WSAIoctl, (void **)&owangan_WSAIoctl);
         if (!wl_patch_iat((HMODULE)exe, "WS2_32.dll", MAKEINTRESOURCEA(21), (void *)wangan_setsockopt, (void **)&osetsockopt) && // by its number
             !wl_patch_iat((HMODULE)exe, "WS2_32.dll", "setsockopt", (void *)wangan_setsockopt, (void **)&osetsockopt))
             wl_log("namco: setsockopt not in the import table: a refused join of its group stops the game");
@@ -2225,24 +3606,18 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         // state is none of its three (jmp over that mov made nops, +0x690876, as OpenParrot does)
         if (wmmt6)
         {
-            static const unsigned char jump[2] = {0xEB, 0x22}, nops[2] = {0x90, 0x90};
-            wl_patch_code(exe + 0x690876, jump, nops, 2, "the certificate check taken as passed");
-            static const unsigned char je[2] = {0x74, 0x5C};
+            static const unsigned char je[2] = {0x74, 0x5C}, nops[2] = {0x90, 0x90};
             wl_patch_code(exe + 0xA131B3, je, nops, 2, "OpenParrot's cabinet nop (+0xa131b3)");
-            // Then GAME SERVER CONNECT CHECK (state +0x798): it waits for the game server's answer
-            // (message 0xe, 3 or 4) from the ALL.Net auth, which E0516 "ALL.Net AUTH ERROR" never
-            // sends, or for its object at +0x790 to be done: the step goes on (jne made jmp, +0x6a0df3)
-            static const unsigned char jne[2] = {0x75, 0x0D}, jmp[2] = {0xEB, 0x0D};
-            wl_patch_code(exe + 0x6A0DF3, jne, jmp, 2, "the game server's check left");
-            // E0552 "OFFLINE UPTIME ERROR": 36 h (0x1fa40 s) since the last authentication, which
-            // never comes: the limit taken as not reached (jl made jmp, +0x6916bd), as for Mario
-            // Kart DX's
-            static const unsigned char jl[2] = {0x7C, 0x41}, jmpUptime[2] = {0xEB, 0x41};
-            wl_patch_code(exe + 0x6916BD, jl, jmpUptime, 2, "the offline uptime's limit not reached");
-            // Its warning an hour before (35 h, +0x68f6a0): "Please connect this unit to the network.
-            // The Game will shutdown shortly." over the whole game; never due (setge al made xor al, al)
-            static const unsigned char setge[3] = {0x0F, 0x9D, 0xC0}, never[3] = {0x32, 0xC0, 0x90};
-            wl_patch_code(exe + 0x68F6D0, setge, never, 3, "the offline uptime's warning not shown");
+            for (int i = 0; i < (int)(sizeof g_wm6Offline / sizeof g_wm6Offline[0]); i++)
+                wl_patch_code(exe + g_wm6Offline[i].at, g_wm6Offline[i].was, g_wm6Offline[i].made, g_wm6Offline[i].size, g_wm6Offline[i].what);
+            // Online ([Game.wmmt6] AUTH_SERVER): AMAuthd's IAuth, as Mario Kart DX's (AMAuthd started
+            // beside it from AMCUS, under windowsloader), and those changes undone with the settings
+            g_wanganOnlineGame = 1;
+            g_authWanted = wangan_online;
+            InitializeCriticalSection(&g_authLock);
+            auth_build_vtbl();
+            if (!wl_patch_iat((HMODULE)exe, "ole32.dll", "CoCreateInstance", (void *)mkdx_CoCreateInstance, (void **)&omkdx_CoCreateInstance))
+                wl_log("namco: CoCreateInstance not in the import table: Wangan 6 stays offline");
         }
         return 1;
     }
@@ -2279,8 +3654,23 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
     static const unsigned char je[2] = {0x0F, 0x84}, jmp[2] = {0x90, 0xE9};
     if (v118)
     {
+        g_mkdxExe = exe;
         wl_patch_code(exe + 0x7E80D, je, jmp, 2, "ShareK's client not started (its COM class is not registered)");
         bngrw_patch();
+        InitializeCriticalSection(&g_authLock);
+        auth_build_vtbl();
+        wl_patch_iat((HMODULE)exe, "ole32.dll", "CoCreateInstance", (void *)mkdx_CoCreateInstance, (void **)&omkdx_CoCreateInstance);
+#ifndef _WIN64
+        wl_hook_code(exe + 0x468D60, (void *)mkdx_log_write, &omkdx_log_write, "the game's log (copied to windowsloader's)");
+        wl_hook_code(exe + 0x61EE0, (void *)mkdx_netcheck, &omkdx_netcheck, "the ALL.Net check's state (logged)");
+#endif
+        // Online, the boot check's UPDATE CHECK stayed on CHECKING: its sub-steps wait on AMAuthd's
+        // updater, whose Mucha downloads never come, timed out after 2 minutes and started again.
+        // Offline, its first step leaves the update check at once: the auth object's test
+        // (+0x15c0, true without the object) answers true at that one place (call +0x15c0 made
+        // mov al, 1; add esp, 4: the function cleans its argument), as without the object
+        static const unsigned char call15c0[5] = {0xE8, 0x3C, 0xB9, 0xF9, 0xFF}, skip[5] = {0xB0, 0x01, 0x83, 0xC4, 0x04};
+        wl_patch_code(exe + 0x65C7F, call15c0, skip, 5, "the update check left (no updates on this server)");
     }
     // The boot check's link step looks for the other cabinets by broadcast on UDP 20199: alone, the
     // cabinet hears itself (nothing leaves the PC); linked, its packets go to the other cabinets
@@ -2312,6 +3702,12 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
     wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "DeleteIpForwardEntry", (void *)cabinet_route, &was);
     wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "SetIpForwardEntry", (void *)cabinet_route, &was);
     wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "IcmpSendEcho", (void *)cabinet_IcmpSendEcho, &was);
+    if (v118) // its ALL.Net check's traceroute to 10.69.69.254 (45 s of time-outs): one hop, at once
+        wl_patch_iat((HMODULE)exe, "IPHLPAPI.DLL", "GetRTTAndHopCount", (void *)amauth_GetRTTAndHopCount, &was);
+    // Its own lookups of the shop's router (tenporouter.loc...), as AMAuthd's: found without a hosts file
+    if (!wl_patch_iat((HMODULE)exe, "WS2_32.dll", "getaddrinfo", (void *)amauth_getaddrinfo, (void **)&oamauth_getaddrinfo))
+        wl_log("namco: getaddrinfo not in the import table: the shop's router left to the PC's DNS");
+    patch_ws2((HMODULE)exe, 52, "gethostbyname", (void *)game_gethostbyname, (void **)&ogame_gethostbyname);
     if (v118)
     {
         wl_hook_code(exe + 0x4B17B0, (void *)cabinet_key, &was, "the cabinet's security key (MK_AGP3_FINAL.exe+0x4b17b0)");

@@ -578,7 +578,15 @@ static HRESULT STDMETHODCALLTYPE hSetFullscreenState(IDXGISwapChain *sc, BOOL fu
 {
     if (full && g_wl.windowed)
     {
-        wl_log("DXGI SetFullscreenState(TRUE) refused (windowed mode)");
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 8)
+            wl_log("DXGI SetFullscreenState(TRUE) refused (windowed mode)");
+        HWND wnd = wl_display_hwnd();
+        if (wnd && IsIconic(wnd))
+        {
+            ShowWindowAsync(wnd, SW_RESTORE);
+            wl_display_set(wl_display_aspect(), wl_display_mode());
+        }
         return S_OK;
     }
     return oSetFullscreenState(sc, full, out);

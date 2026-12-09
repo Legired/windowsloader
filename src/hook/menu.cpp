@@ -413,6 +413,9 @@ static void feed_mouse(void)
 // "Ajouter" (one more input of the device, "Lier" replacing them) and "Défaut" (the device's inputs
 // of the action as a new controls.ini has them; linuxloader resets the whole device only), and what
 // the game gets. Written to controls.ini at each change, the bindings reloaded at once.
+// A race cabinet is one player, so player 2 is not listed. Once the game's input table is loaded,
+// a row is listed only when that game reads it, under the game's own name (Mario Kart's Item and
+// Mario, not the shared Action and Nitro keys).
 // ------------------------------------------------------------------------------
 
 // The name of an action without its player (P1_Steer: Steer, player 1)
@@ -456,6 +459,11 @@ static const struct
     {"ShiftNitro", WL_N("Nitro (levier)")},
     {"Action", WL_N("Action")},
     {"EntryKey", WL_N("Clé d'entrée NESYS (mettre / retirer)")},
+    {"Card", WL_N("Carte Aime (poser)")},
+    {"Blue", WL_N("Bleu")},
+    {"Green", WL_N("Vert")},
+    {"Red", WL_N("Rouge")},
+    {"Yellow", WL_N("Jaune")},
     {"SelectUp", WL_N("Choix : haut")},
     {"SelectDown", WL_N("Choix : bas")},
     {"SelectLeft", WL_N("Choix : gauche")},
@@ -487,12 +495,153 @@ static const struct
     {"Wiper", WL_N("Essuie-glace")},
 };
 
-static const char *action_label(const char *name)
+static const char *known_label(const char *name)
 {
     for (int i = 0; i < (int)(sizeof g_actionLabels / sizeof g_actionLabels[0]); i++)
         if (!_stricmp(name, g_actionLabels[i].name))
             return wl_tr(g_actionLabels[i].label);
-    return name;
+    return NULL;
+}
+
+static const char *action_label(const char *name)
+{
+    const char *label = known_label(name);
+    return label ? label : name;
+}
+
+// The game's own word, when it is not the controls.ini key (Mario Kart's Item is the Action key,
+// its Mario button the Nitro key). A name absent here keeps the key's usual label (ShiftUp stays
+// "Vitesse +"). A keyboard helper (Steer_Left) keeps its own label too.
+static const struct
+{
+    const char *name;
+    const char *label;
+} g_gameLabels[] = {
+    {"Item", WL_N("Item")},
+    {"Mario", WL_N("Mario")},
+    {"Interruption", WL_N("Interruption")},
+    {"PaddleLeft", WL_N("Palette gauche")},
+    {"PaddleRight", WL_N("Palette droite")},
+    {"Course1", WL_N("Circuit 1")},
+    {"Course2", WL_N("Circuit 2")},
+    {"Course3", WL_N("Circuit 3")},
+    {"Course4", WL_N("Circuit 4")},
+    {"Horn", WL_N("Klaxon")},
+    {"Firework", WL_N("Feu d'artifice")},
+    {"LeverUp", WL_N("Levier haut")},
+    {"LeverDown", WL_N("Levier bas")},
+    {"LeverLeft", WL_N("Levier gauche")},
+    {"LeverRight", WL_N("Levier droite")},
+    {"Lever", WL_N("Levier")},
+    {"Boost", WL_N("Boost")},
+    {"Snowballs", WL_N("Boules de neige")},
+    {"Bill", WL_N("Bill")},
+    {"Tunes", WL_N("Musique")},
+    {"Music", WL_N("Musique")},
+    {"Button2", WL_N("Bouton 2")},
+    {"Button3", WL_N("Bouton 3")},
+    {"Handlebar", WL_N("Guidon")},
+    {"Jump", WL_N("Saut")},
+    {"Flip", WL_N("Flip")},
+    {"Chatter", WL_N("Chatter")},
+    {"Fire", WL_N("Tir")},
+    {"Crank", WL_N("Crank")},
+    {"Camera", WL_N("Caméra")},
+    {"Gear", WL_N("Vitesse")},
+    {"Cheat1", WL_N("Cheat 1")},
+    {"Cheat2", WL_N("Cheat 2")},
+    {"Cheat3", WL_N("Cheat 3")},
+    {"Cheat4", WL_N("Cheat 4")},
+    {"View1", WL_N("Vue 1")},
+    {"View2", WL_N("Vue 2")},
+    {"2D3D", WL_N("2D / 3D")},
+    {"Drift", WL_N("Drift")},
+};
+
+static const char *game_label(const char *name)
+{
+    for (int i = 0; i < (int)(sizeof g_gameLabels / sizeof g_gameLabels[0]); i++)
+        if (!_stricmp(name, g_gameLabels[i].name))
+            return wl_tr(g_gameLabels[i].label);
+    return NULL;
+}
+
+// Steer_Left and Gas_Digital are the keyboard helpers of Steer and Gas. kind 0 is the action
+// itself, 1 a wheel's left or right key, 2 a pedal's digital key.
+static void action_stem(const char *key, char *base, size_t size, int *kind)
+{
+    int player;
+    const char *name = generic_name(key, &player);
+    size_t n = strlen(name);
+    *kind = 0;
+    if (n > 5 && !_stricmp(name + n - 5, "_Left"))
+        *kind = 1, n -= 5;
+    else if (n > 6 && !_stricmp(name + n - 6, "_Right"))
+        *kind = 1, n -= 6;
+    else if (n > 8 && !_stricmp(name + n - 8, "_Digital"))
+        *kind = 2, n -= 8;
+    if (n >= size)
+        n = size - 1;
+    memcpy(base, name, n);
+    base[n] = 0;
+}
+
+// The game's input bound to this controls.ini key, or NULL. A helper matches its axis or pedal.
+// Probe0..15 are the Wangan debug bits: never offered here.
+static const WlInput *input_for_key(const char *key)
+{
+    if (wl_inputs_count() <= 0)
+        return NULL;
+    int player, kind;
+    char base[64];
+    action_stem(key, base, sizeof base, &kind);
+    generic_name(key, &player);
+    if (!_strnicmp(base, "Probe", 5))
+        return NULL;
+    for (int i = 0; i < wl_inputs_count(); i++)
+    {
+        const WlInput *in = wl_input_at(i);
+        if (!in->action || !_strnicmp(in->action, "Probe", 5))
+            continue;
+        int ip;
+        const char *gen = generic_name(in->action, &ip);
+        if (player != ip || _stricmp(gen, base))
+            continue;
+        return in;
+    }
+    return NULL;
+}
+
+// One player per cabinet: player 2 and above stay out. With a game loaded, a row stays only when
+// that game reads it (or it is the quit binding). Before the table is loaded, the other rows stay.
+static int row_kept(const char *key)
+{
+    int player;
+    generic_name(key, &player);
+    if (player >= 2)
+        return 0;
+    if (!_stricmp(key, "ExitGame"))
+        return 1;
+    if (wl_inputs_count() <= 0)
+        return 1;
+    return input_for_key(key) != NULL;
+}
+
+static const char *row_label(const char *key)
+{
+    int player, kind;
+    char base[64];
+    action_stem(key, base, sizeof base, &kind);
+    if (kind)
+        return action_label(generic_name(key, &player));
+    const WlInput *in = input_for_key(key);
+    if (in && in->name && _stricmp(in->name, base))
+    {
+        const char *own = game_label(in->name);
+        if (own)
+            return own;
+    }
+    return action_label(base);
 }
 
 static int is_pedal(const char *name)
@@ -799,7 +948,7 @@ static void binding_row(int section, int i, const char *name)
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(action_label(name));
+    ImGui::TextUnformatted(row_label(row->key));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", row->key);
 
@@ -904,47 +1053,34 @@ static void binding_row(int section, int i, const char *name)
     ImGui::PopID();
 }
 
-// One section's rows on the device's page, under a title bar per player: the rows for all players
-// first, then player 1's, player 2's...
+// One section's rows on the device's page. A race cabinet is one player, so player 2 is left out
+// and player 1 shares the section's title. Only the actions this game reads are listed.
 static void draw_bindings(int section)
 {
     static const char *labels[2] = {WL_N("Tous les jeux"), WL_N("Conduite")};
     int tableOpen = 0;
-    for (int player = 0; player <= 4; player++)
+    for (int i = 0; i < g_rowCounts[section]; i++)
     {
-        int shown = 0;
-        for (int i = 0; i < g_rowCounts[section]; i++)
+        if (!row_kept(g_rows[section][i].key))
+            continue;
+        int player;
+        const char *name = generic_name(g_rows[section][i].key, &player);
+        if (!tableOpen)
         {
-            int p;
-            const char *name = generic_name(g_rows[section][i].key, &p);
-            if (p != player)
-                continue;
-            if (!shown)
-            {
-                if (tableOpen)
-                    ImGui::EndTable();
-                char title[96], playerText[32];
-                snprintf(playerText, sizeof playerText, wl_tr("Joueur %d"), player);
-                if (player)
-                    snprintf(title, sizeof title, "%s - %s", wl_tr(labels[section]), playerText);
-                else
-                    snprintf(title, sizeof title, "%s", wl_tr(labels[section]));
-                header(title);
-                char id[32];
-                snprintf(id, sizeof id, "##rows%d_%d", section, player);
-                tableOpen = ImGui::BeginTable(id, 4, ImGuiTableFlags_SizingStretchProp);
-                if (tableOpen)
-                {
-                    ImGui::TableSetupColumn("##action", ImGuiTableColumnFlags_WidthStretch, 0.34f);
-                    ImGui::TableSetupColumn("##binding", ImGuiTableColumnFlags_WidthStretch, 0.30f);
-                    ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.22f);
-                    ImGui::TableSetupColumn("##buttons", ImGuiTableColumnFlags_WidthFixed);
-                }
-                shown = 1;
-            }
+            header(wl_tr(labels[section]));
+            char id[32];
+            snprintf(id, sizeof id, "##rows%d", section);
+            tableOpen = ImGui::BeginTable(id, 4, ImGuiTableFlags_SizingStretchProp);
             if (tableOpen)
-                binding_row(section, i, name);
+            {
+                ImGui::TableSetupColumn("##action", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+                ImGui::TableSetupColumn("##binding", ImGuiTableColumnFlags_WidthStretch, 0.30f);
+                ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.22f);
+                ImGui::TableSetupColumn("##buttons", ImGuiTableColumnFlags_WidthFixed);
+            }
         }
+        if (tableOpen)
+            binding_row(section, i, name);
     }
     if (tableOpen)
         ImGui::EndTable();
@@ -1041,7 +1177,7 @@ static void mapping_page(void)
         }
         else
         {
-            ImGui::Text(wl_tr("Appuyez sur une commande de %s pour : %s"), g_mapping.device.name, action_label(name));
+            ImGui::Text(wl_tr("Appuyez sur une commande de %s pour : %s"), g_mapping.device.name, row_label(g_capture.key));
             if (is_analog(name) && !is_pedal(name))
                 ImGui::TextUnformatted(wl_tr("Tournez vers la gauche."));
             ImGui::TextDisabled("%s", wl_tr("Échap : annuler"));
@@ -1065,12 +1201,41 @@ static void draw_options(void)
         WlControlRow *row = &g_configRows[i];
         if (!_strnicmp(row->key, "FFB_", 4))
             continue;
+        int player = 0;
+        generic_name(row->key, &player);
+        if (player >= 2)
+            continue;
         size_t len = strlen(row->key);
         int deadZone = len > 9 && !_stricmp(row->key + len - 9, "_DeadZone");
         int toggle = len > 7 && !_stricmp(row->key + len - 7, "_Toggle");
         char label[160], bare[64];
         snprintf(bare, sizeof bare, "%.*s", (int)(deadZone ? len - 9 : len), row->key);
-        snprintf(label, sizeof label, "%s##%s", deadZone ? action_label(bare) : row->key, row->key);
+        const char *shown = row->key;
+        if (deadZone)
+        {
+            int barePlayer = 0;
+            const char *gen = generic_name(bare, &barePlayer);
+            if (barePlayer >= 2)
+                continue;
+            if (wl_inputs_count() > 0)
+            {
+                const WlInput *in = NULL;
+                for (int k = 0; k < wl_inputs_count() && !in; k++)
+                {
+                    const WlInput *candidate = wl_input_at(k);
+                    int ip;
+                    if (candidate->action && _stricmp(generic_name(candidate->action, &ip), gen) == 0)
+                        in = candidate;
+                }
+                if (!in)
+                    continue;
+                const char *own = in->name && _stricmp(in->name, gen) ? game_label(in->name) : NULL;
+                shown = own ? own : action_label(gen);
+            }
+            else
+                shown = action_label(gen);
+        }
+        snprintf(label, sizeof label, "%s##%s", shown, row->key);
         int changed = 0;
         if (deadZone)
         {
@@ -1205,13 +1370,16 @@ static void page_controls(void)
         for (int i = 0; i < wl_inputs_count(); i++)
         {
             WlInput *in = wl_input_at(i);
-            if (!in->action)
+            if (!in->action || !_strnicmp(in->action, "Probe", 5))
                 continue;
             int player;
+            generic_name(in->action, &player);
+            if (player >= 2)
+                continue;
             ImGui::PushID(i);
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(action_label(generic_name(in->action, &player)));
+            ImGui::TextUnformatted(row_label(in->action));
             ImGui::TableSetColumnIndex(1);
             draw_value(in);
             ImGui::PopID();

@@ -67,6 +67,7 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -79,6 +80,7 @@
 #include "outputs.h"
 #include "link.h"
 #include "log.h"
+#include "rtprofiles.h"
 #include "vdev.h"
 #include "vscreen.h"
 #include "wlshared.h"
@@ -171,6 +173,10 @@ static const unsigned char KEYPAD_NONE = 0x0F;
 // The keypad's key (1-9, *, 0, #: 0..11) from the PC's numeric keypad, 0xF none
 static unsigned char keypad_key(void)
 {
+    // the Aime card's PIN (rtprofiles.cpp) first
+    char typed = wl_rtprofiles_key();
+    if (typed)
+        return (unsigned char)(typed == '*' ? 9 : typed == '#' ? 11 : typed == '0' ? 10 : typed - '1');
     static const int keys[12][2] = {{VK_NUMPAD1, 0}, {VK_NUMPAD2, 0}, {VK_NUMPAD3, 0}, {VK_NUMPAD4, 0}, {VK_NUMPAD5, 0}, {VK_NUMPAD6, 0},
                                     {VK_NUMPAD7, 0}, {VK_NUMPAD8, 0}, {VK_NUMPAD9, 0}, {VK_DECIMAL, VK_MULTIPLY}, {VK_NUMPAD0, 0},
                                     {VK_ADD, VK_RETURN}};
@@ -251,6 +257,7 @@ enum
     RT_VOLDOWN,
     RT_BUTTON2, // the panel's buttons 2 and 3 (Drift's switch test "2", "3"; its menus' navigation)
     RT_BUTTON3,
+    RT_CARD, // the Aime card (rtprofiles.cpp)
     RT_COUNT
 };
 
@@ -271,6 +278,7 @@ static WlInput g_inputs[RT_COUNT] = {
     {"VolumeDown", "VolumeDown", WL_INPUT_SWITCH, 0, 1, 0},
     {"Button2", "View2", WL_INPUT_SWITCH, 0, 1, 0},
     {"Button3", "View3", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 // Nicktoons, a kart: no handbrake, no gears, no tunes
@@ -285,6 +293,7 @@ static WlInput g_kartInputs[] = {
     {"View", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeUp", "VolumeUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeDown", "VolumeDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 enum
@@ -1150,6 +1159,7 @@ enum
     SC_GEARDOWN,
     SC_VOLUP,
     SC_VOLDOWN,
+    SC_CARD,
     SC_COUNT
 };
 
@@ -1170,6 +1180,7 @@ static WlInput g_scInputs[SC_COUNT] = {
     {"GearDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeUp", "VolumeUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeDown", "VolumeDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static const Site SC_SET_CONTROL = {0x4a9510, {0x8b, 0x44, 0x24, 0x04, 0xa9, 0x00, 0x00, 0x01, 0x00}, 9};
@@ -1640,6 +1651,7 @@ enum
     DD_CRANK,
     DD_VOLUP,
     DD_VOLDOWN,
+    DD_CARD,
     DD_GEARUP,   // the shift lever: the crank pulled back, in the service menu its down (pulled back) and up
     DD_GEARDOWN,
     DD_COUNT
@@ -1657,6 +1669,7 @@ static WlInput g_ddInputs[DD_COUNT] = {
     {"Crank", "Nitro", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeUp", "VolumeUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"VolumeDown", "VolumeDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
     {"ShiftUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"ShiftDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
 };
@@ -1719,6 +1732,10 @@ static SHORT WINAPI dd_get_async_key_state(int vk)
         // the cabinet's keypad is the PC's numeric keypad, as the other Raw Thrills games': its
         // table (0x7bb334: 1-9, *, 0, #) reads # as the keypad's / (VK_DIVIDE), also given by + and
         // Enter as for the others; every other key reads up
+        // the Aime card's PIN (rtprofiles.cpp): its key down
+        char typed = wl_rtprofiles_key();
+        if (typed && vk == (typed == '#' ? VK_DIVIDE : typed == '*' ? VK_MULTIPLY : VK_NUMPAD0 + typed - '0'))
+            return (SHORT)0x8000;
         if (vk == VK_DIVIDE)
             return (SHORT)(oGetAsyncKeyState(VK_DIVIDE) | oGetAsyncKeyState(VK_ADD) | oGetAsyncKeyState(VK_RETURN));
         if ((vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) || vk == VK_RETURN)
@@ -1755,6 +1772,29 @@ static DWORD WINAPI dd_thread(void *)
         force(track >= 8 && track <= 14 ? f : -f);
         Sleep(4);
     }
+}
+
+// The game's screen (+0x4bf2b0 names it): 5 Track Select, 6 Truck Select, 7 Gearbox, 8 PIN Entry, 9 Name
+// Entry (a new profile), 13 In Race. On the three choices a key of the keypad opens the PIN's entry,
+// that key kept: the card's PIN typed there as in its entry (rtprofiles.cpp, 2)
+static const unsigned DD_SCREEN = 0x970190;
+
+static int dd_pin_mode(void)
+{
+    __try
+    {
+        int screen = *(volatile int *)at(DD_SCREEN);
+        return screen >= 5 && screen <= 8 ? 2 : 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0;
+    }
+}
+
+static int dd_card_held(void)
+{
+    return held(g_ddInputs, DD_CARD);
 }
 
 static int install_dirtydrivin(void)
@@ -1819,7 +1859,7 @@ static WlInput g_carsInputs[RIO_COUNT] = {
     {"Chatter", "Overtake", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
-static WlInput g_batmanInputs[RIO_COUNT - 1] = {
+static WlInput g_batmanInputs[RIO_COUNT] = {
     {"Steering", "P1_Steer", WL_INPUT_AXIS, 0, 4095, 2048},
     {"Accelerator", "P1_Gas", WL_INPUT_ANALOG, 0, 4095, 0},
     {"Brake", "P1_Brake", WL_INPUT_ANALOG, 0, 4095, 0},
@@ -1832,6 +1872,7 @@ static WlInput g_batmanInputs[RIO_COUNT - 1] = {
     {"Fire", "Action", WL_INPUT_SWITCH, 0, 1, 0},
     {"View", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
     {"Handbrake", "Handbrake", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0}, // not on the board: the Aime card (rtprofiles.cpp)
 };
 
 static WlInput *g_rio;
@@ -1929,7 +1970,7 @@ static int __cdecl husb_read(void *, int, char *bytes, int size, int)
 {
     Sleep(4); // the board reports continuously
     int down[0x13] = {0};
-    for (int i = 0; i < RIO_COUNT - g_rioBatman; i++)
+    for (int i = 0; i < RIO_COUNT; i++)
         if (g_rioSwitch[i] >= 0 && wl_input_get(&g_rio[i]))
             down[g_rioSwitch[i]] = 1;
     if (wl_input_get(&g_rio[RIO_BRAKE]) > 4095 / 3)
@@ -1960,8 +2001,12 @@ static int __cdecl husb_read(void *, int, char *bytes, int size, int)
         // Batman reads two keypad nibbles after them (0xF released): its key's own digit 0-9, 10 *,
         // 11 # (seen in its switch test), not keypad_key()'s order (1-9, *, 0, #)
         static const unsigned char digit[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 11};
-        unsigned char k = keypad_key();
-        p[17] = (unsigned char)(((k == KEYPAD_NONE ? 0x0f : digit[k]) << 4) | 0x0f);
+        unsigned char k = keypad_key(), d = k == KEYPAD_NONE ? 0x0f : digit[k];
+        // the PIN an Aime card types for the player
+        char typed = wl_rtprofiles_key();
+        if (typed)
+            d = typed == '*' ? 10 : typed == '#' ? 11 : (unsigned char)(typed - '0');
+        p[17] = (unsigned char)((d << 4) | 0x0f);
     }
     int n = size < 0 ? 0 : size > 64 ? 64 : size;
     memcpy(bytes, packet, n);
@@ -2123,6 +2168,31 @@ static float no_force(void)
     return 0.0f;
 }
 
+// Where a PIN can be typed: its wrapper's state 1 (+0x1c9c180) with its mode (+0x1c9c4e4) "Stage"
+// (the mission's choice: "use keypad to sign in", a key opens the PIN) or "Pin" (its entry; "Name"
+// follows for a new profile), as the wrapper's own drawing of the PIN tells it (+0x13f0da0)
+static const unsigned BATMAN_UI_STATE = 0x1c9c180, BATMAN_UI_MODE = 0x1c9c4e4;
+
+static int batman_pin_mode(void)
+{
+    __try
+    {
+        const char *mode = (const char *)at(BATMAN_UI_MODE);
+        if (*(volatile int *)at(BATMAN_UI_STATE) != 1)
+            return 0;
+        return !strcmp(mode, "Pin") ? 2 : !strcmp(mode, "Stage") ? 1 : 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0;
+    }
+}
+
+static int batman_card_held(void)
+{
+    return held(g_batmanInputs, RIO_B4);
+}
+
 static int install_batman(void)
 {
     const Site *sites[] = {&BATMAN_CHECK, &BATMAN_CHECK_CALL};
@@ -2134,7 +2204,7 @@ static int install_batman(void)
     int ffb = site_ok(&BATMAN_FORCE_READ);
     if (!ffb)
         wl_log("rawthrills: %s: unexpected code reading its wheel force: no force", g_title);
-    rio_install(g_batmanInputs, RIO_COUNT - 1, 1, ffb ? batman_force : no_force);
+    rio_install(g_batmanInputs, RIO_COUNT, 1, ffb ? batman_force : no_force);
     return 1;
 }
 
@@ -2173,6 +2243,8 @@ static const RtKnown g_known[] = {
     {"fnfsc", "The Fast and the Furious SuperCars", 0xB01B9D7D, 0x400000, FAM_SUPERCARS, NULL},
     {"fnfsb2", "The Fast and the Furious Super Bikes 2", 0x66E8AD40, 0x400000, FAM_SUPERBIKES2, NULL},
     {"dirtydrivin", "Dirty Drivin'", 0xA933D4E5, 0x400000, FAM_DIRTYDRIVIN, NULL},
+    // the TeknoParrot collection's copy (2025): the same program, every fix's bytes where this one has them
+    {"dirtydrivin", "Dirty Drivin'", 0x2163043D, 0x400000, FAM_DIRTYDRIVIN, NULL},
     {"cars", "Cars", 0xE0444E25, 0x400000, FAM_CARS, NULL},
     {"batman", "Batman", 0x0F66E24E, 0x12d0000, FAM_BATMAN, NULL},
     {"snocross", "Winter X Games SnoCross", 0x873E033B, 0x400000, FAM_SNOCROSS, NULL},
@@ -2322,9 +2394,126 @@ static void rt_prefs_read(unsigned char *data, DWORD size, unsigned long long of
     }
 }
 
+// Dirty Drivin's machine ID (LocalSettings.txt's Network.MachineId: 0 its network off, 1..8 the
+// player, two cabinets with the same one "ID conflict"): its settings' table (CLocalSettingsNetwork,
+// m_nMachineId's entry at +0x7bddd0: type 1, its name, its default) gives the default the file's
+// commented line leaves; a line of the file that sets it is read with ours, the file left as it is.
+// Linked (LINK = AUTO: the number found on the network), CABINET; alone, 0
+static const unsigned DD_MACHINE_ENTRY = 0x7bddd0, DD_MACHINE_NAME = 0x7395b4;
+static int g_ddMachine;
+
+static void dd_local_settings_read(unsigned char *data, DWORD size, unsigned long long)
+{
+    static const char key[] = "Network.MachineId=";
+    const DWORD n = (DWORD)sizeof key - 1;
+    for (DWORD i = 0; i + n < size; i++)
+    {
+        if ((i && data[i - 1] != '\n') || memcmp(data + i, key, n))
+            continue;
+        DWORD d = i + n, e = d;
+        while (e < size && data[e] >= '0' && data[e] <= '9')
+            e++;
+        if (e == d)
+            continue;
+        int was = atoi((const char *)data + d);
+        // the same width: leading zeros
+        int v = g_ddMachine;
+        for (DWORD k = e; k > d; k--, v /= 10)
+            data[k - 1] = (unsigned char)('0' + v % 10);
+        if (was != g_ddMachine)
+            wl_log("rawthrills: %s: LocalSettings.txt's Network.MachineId read %d, not %d", g_title, g_ddMachine, was);
+    }
+}
+
+static void dd_machine_id(int linked)
+{
+    g_ddMachine = linked ? wl_link_cabinet() : 0;
+    unsigned *entry = (unsigned *)at(DD_MACHINE_ENTRY);
+    if (entry[0] == 1 && entry[1] == DD_MACHINE_NAME)
+    {
+        unsigned v = (unsigned)g_ddMachine;
+        put(DD_MACHINE_ENTRY + 8, &v, 4, "Network.MachineId's default");
+    }
+    else
+        wl_log("rawthrills: %s: its settings' table not where it was expected: Network.MachineId left as the file gives it", g_title);
+    wl_files_read_filter("LocalSettings.txt", dd_local_settings_read);
+    wl_log("rawthrills: %s: Network.MachineId %d (%s)", g_title, g_ddMachine,
+           linked ? "the link: its network on, this cabinet's number" : "alone: its network off");
+}
+
+// The games keeping every player in one file (+0x484d90 Drift's write_info: the PIN's record, else a
+// free one, else the oldest; read again at each look up): <magic> <records used>, then the records,
+// the PIN's text at their start (up to 10 digits), the name at +11, the age at +0x13
+typedef struct
+{
+    const char *game;     // ArcServer's name
+    const wchar_t *file;  // in the game's folder
+    unsigned size, count; // the records
+    // The game's screen (its setter: mov eax, [esp+4]; mov [screen], eax; ret): the choices (stage,
+    // transmission, car, upgrade; "use keypad to enter PIN", a key opening the PIN's entry) first..last,
+    // the PIN's entry pin; 0 the attract, 0xB 0xC a race
+    unsigned screen, first, last, pin;
+} RtRecords;
+
+static const RtRecords *rt_records(void)
+{
+    static const RtRecords fnf = {"fnf", L"money_players.pdt", 240, 3000, 0x5ab0ac, 3, 7, 8},
+                           drift = {"fnfdrift", L"mp.pdt", 295, 3000, 0x59a3d0, 3, 6, 7},
+                           supercars = {"fnfsc", L"mp.pdt", 269, 1024, 0x76f1b4, 3, 6, 7};
+    if (g_jamma == &g_fnf)
+        return &fnf;
+    if (g_jamma == &g_drift)
+        return &drift;
+    if (g_family == FAM_SUPERCARS)
+        return &supercars;
+    return NULL;
+}
+
+// Whether the game takes the PIN now (rtprofiles.cpp): on the choices (stage, car; "use keypad to enter
+// PIN") a key opens the PIN's entry (+0x4272d0 Drift's: the digits emptied, 2 s before it reads the
+// keypad), at most once in 4 s; the PIN typed in the entry; elsewhere (the attract, the name's entry, a
+// race) the card waits on the reader
+static int rt_pin_mode(void)
+{
+    const RtRecords *records = rt_records();
+    unsigned screen = *(volatile unsigned *)at(records->screen);
+    if (screen == records->pin)
+        return 2;
+    static DWORD opened;
+    DWORD now = GetTickCount();
+    if (screen >= records->first && screen <= records->last && (!opened || now - opened > 4000))
+    {
+        opened = now;
+        return 1;
+    }
+    return 0;
+}
+
+static int rt_card_held(void)
+{
+    WlInput *in = wl_input_find("Card");
+    return in && wl_input_get(in) != 0;
+}
+
 static void rt_settings(void)
 {
     int linked = wl_link_settings(GetModuleHandleW(NULL));
+    if (g_family == FAM_DIRTYDRIVIN)
+        dd_machine_id(linked);
+    if (g_family == FAM_BATMAN)
+        wl_rtprofiles_start("batman", batman_pin_mode, batman_card_held);
+    if (g_family == FAM_DIRTYDRIVIN)
+    {
+        // RuntimeData\Profiles\<PIN>.txt and its .bak (+0x406780)
+        wl_rtprofiles_files(L".txt", L".bak", NULL);
+        wl_rtprofiles_start("dirtydrivin", dd_pin_mode, dd_card_held);
+    }
+    const RtRecords *records = rt_records();
+    if (records)
+    {
+        wl_rtprofiles_records(records->file, 8, records->size, records->count, 0x13);
+        wl_rtprofiles_start(records->game, rt_pin_mode, rt_card_held);
+    }
     if (g_family == FAM_CARS)
         wl_files_read_filter("save_settings.txt", cars_settings_read);
     if (!linked)
@@ -2499,7 +2688,11 @@ int wl_game_rawthrills(const wchar_t *exePath, const char **name, const char **t
     }
     if (!ok)
         wl_log("game: %s: its board not emulated (see above)", *title);
-    if (k->family != FAM_DIRTYDRIVIN)
+    if (k->family == FAM_BATMAN)
+        wl_game_use_options("batman"); // the link, the Aime card, ArcServer
+    else if (rt_records())
+        wl_game_use_options("rtcard"); // the link, the Aime card, ArcServer
+    else if (k->family != FAM_DIRTYDRIVIN)
         wl_game_use_options("link8");
     wl_game_on_settings(rt_settings);
     // a change of its settings (the link, the machine ID) taken at a reboot of the cabinet: the game started again

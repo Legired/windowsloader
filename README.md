@@ -336,8 +336,9 @@ line on each; `CABINET = 0` finds each cabinet's number from its PC's address in
 UDP packets (ports 20199 and 20100) go between the listed PCs only, which the Windows firewall
 must let in (`MK_AGP3_FINAL.exe`). As on the real cabinets, each one's PCB-ID must differ (1 to 4,
 test menu, ゲーム設定 → 基板ID, 1.10: Game options → Board ID; Enter, selector, Enter): E24-03
-« 基板ID重複エラー » otherwise.
-Without `LINK` the cabinet plays alone.
+« 基板ID重複エラー » otherwise. In 1.18 linked, windowsloader keeps it at the cabinet's number (cloned
+cabinets share one test menu backup); 1.10 still takes its test menu's.
+Without `LINK` the cabinet plays alone. `LINK = AUTO`: the cabinets find each other (below), its PCB-ID the number found.
 Daytona Championship USA and its New Season Edition (`[Game.daytona3]`, `[Game.daytona3nse]`) link
 the same way: `LINK` lists the cabinets' PCs (up to 8, cabinet 1 first, the main one), the same line
 on each, and `CABINET` is found from it (or set). The game sees its cabinets at 192.168.1.N (N the
@@ -347,15 +348,26 @@ cabinet's number) on the network it knows, whatever the PCs' real addresses; its
 the file is left as it is. The link sends the players' pictures to the other cabinets and does not
 hold without a camera: the game's `CAMERA` option (below) gives it the PC's or an emulated one.
 Without `LINK` the cabinet plays alone (cabinet 1 of 1).
+`LINK = AUTO` (every game whose link is described here, Mario Kart DX too; the first cabinet started is the main one) writes no address: each cabinet started so says on its network (UDP
+broadcast on port 50765, from the PC's card with a gateway, VPNs and virtual cards left out;
+`LINK_NET = 192.168.1` picks the card) that it runs the game, listens 2.5 s (`LINK_WAIT`, ms) and
+takes the smallest free number (1 to 4); cabinets started together take the free numbers in the order
+of their addresses. Any cabinets, in any number and order: 1 and 4 started are cabinets 1 and 2, one
+started later gets the next free number and the others add it while they run. `LINK = OFF` (or
+empty): alone. IDSeatLauncher's `sr3.ini` asks SOLO or LAN before the game starts. The Windows
+firewall must let UDP 50765 in, with the game's own ports. Dirty Drivin' (`[Game.dirtydrivin]`, 1 to 8)
+takes that number as its `Network.MachineId` (its default, and a line of `LocalSettings.txt` that sets
+it read with it, the file left as it is); alone (`LINK = OFF`) 0, its network off.
 Ford Racing Full Blown (`[Game.fordracing]`), GTI Club: Supermini Festa! (`[Game.gticlub3]`), DiRT
 Showdown (`[Game.showdown]`), Sega Rally 3 (`[Game.segarally3]`, cabinets 1 to 4, its
-`[Network] CabinetID` of ShellData.ini read from `LINK`; Winsock 1's functions taken too), GRID
+`[Network] CabinetID`, read in `Rally\config.ini`, from `LINK`; Winsock 1's functions taken too; or
+`LINK = AUTO`, below), GRID
 (`[Game.grid]`, cabinets 1 to 6, 1 hosts; its discovery server's territory and track pack, none, made the searches' 0), Wasteland Racers 2071 (`[Game.wasteland]`, the lowest
 address hosts, its race in DirectPlay) , Sonic & Sega All-Stars Racing (`[Game.ssasr]`: the game
-gives itself 192.168.88.<its test menu's CABINET ID>, translated to `LINK`'s PCs, so that CABINET
-ID must be the cabinet's place in `LINK`, set in gametest.exe's GAME ASSIGNMENTS), Sega Racing Classic (`[Game.src]`: `PALETTE_FIX`, true by default, its shader reading its colour RAM in the middle of a texel, without the red specks of NVIDIA boards; its 192.168.75.k
-are `LINK`'s PCs; its test menu's GAME ASSIGNMENTS: cabinet 1 MAIN, TOTAL NODES the count, cabinet
-k SUB with CAR NUMBER k, set twice on a blank save), K.O. Drive
+gives itself 192.168.88.<the cabinet's number in the link>, translated to `LINK`'s PCs, whatever
+its test menu's CABINET ID), Sega Racing Classic (`[Game.src]`: `PALETTE_FIX`, true by default, its shader reading its colour RAM in the middle of a texel, without the red specks of NVIDIA boards; its 192.168.75.k
+are `LINK`'s PCs; its GAME ASSIGNMENTS taken from the link, whatever its test menu's: cabinet 1 MAIN,
+TOTAL NODES the cabinets linked when its link starts, cabinet k SUB with CAR NUMBER k), K.O. Drive
 (`[Game.kodrive]`, 2 to 6 cabinets: its 192.168.99.k of group A are `LINK`'s PCs, its LINK ID,
 TOTAL MACHINE and GROUP ID taken from `LINK`, nothing to set in its test menu; cabinet 1 leads the
 race; UDP 11882), Storm Rider (`[Game.stormrider]`, up to 4 bikes: a broadcast
@@ -383,8 +395,9 @@ cabinets) link through Windows' DirectPlay: cabinet 1 of
 or Chase H.Q. 2's LINKHOST and HOSTADDR, taken from `LINK`); Windows' DirectPlay feature must be on and
 the firewall let the game in.
 Ford Racing's `CabinetPostion` and Showdown's
-`[Network] CabinetID` are read from `LINK` and `CABINET`; GTI Club's CABINET ID is its test
-menu's (NETWORK OPTIONS), different on each cabinet. The log traces the link (each bind, connect
+`[Network] CabinetID` are read from `LINK` and `CABINET`; GTI Club's CABINET ID (its test
+menu's NETWORK OPTIONS) is kept at the link's number while linked, whatever its backup holds
+(cloned cabinets have the same). The log traces the link (each bind, connect
 and accept, the first packets with each PC on each port, the traffic every 10 s). The four race
 two linked cabinets; in Sega Rally 3, once a cabinet picks Quick Race, the other
 presses Start within its countdown (about 15 s) to join.

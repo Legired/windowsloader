@@ -132,6 +132,8 @@ static volatile LONG g_vsync;      // [Display] VSYNC (WlVsync)
 static const char *const g_vsyncNames[WL_VSYNC_COUNT] = {"GAME", "ON", "OFF"};
 static volatile LONG g_showFrame;  // [Display] SHOW_FRAME: the frame's number in the window's title
 static volatile LONG g_keepActive = 1; // [Display] KEEP_ACTIVE: the game never told it lost the activation
+static int g_hideCursor = 1;           // [Display] HIDE_CURSOR: no mouse pointer over a full screen picture
+static int g_keepFront;                // [Display] KEEP_FRONT: the window put back in front for the whole game
 
 static const char *g_aspectNames[WL_ASPECT_COUNT] = {"ORIGINAL", "4:3", "16:9", "4:3_LETTERBOX", "4:3_STRETCH", "16:9_STRETCH", "4:3_CROP", "16:9_CROP"};
 static const char *g_modeNames[WL_MODE_COUNT] = {"WINDOW", "WINDOW_STRETCH", "FULLSCREEN", "FULLSCREEN_STRETCH", "BORDERLESS", "BORDERLESS_STRETCH"};
@@ -199,6 +201,14 @@ static const char *g_defaults =
     "# window was clicked. false: the game told, as Windows does. Default: true\r\n"
     "KEEP_ACTIVE = true\r\n"
     "\r\n"
+    "# true: the mouse pointer is hidden over the game's picture in the full screen and borderless modes\r\n"
+    "# (shown while the settings menu is open, and in a window). false: always shown. Default: true\r\n"
+    "HIDE_CURSOR = true\r\n"
+    "\r\n"
+    "# true (a cabinet): the game's window is put back in front, for the whole game, whenever another\r\n"
+    "# window (a console, the frontend, a message, a return to Windows) keeps it behind for 3 seconds.\r\n"
+    "# false: only while the game starts (its first 10 seconds), as a PC's game. Default: false\r\n"
+    "KEEP_FRONT = false\r\n"
     "# The screen the game is shown on: AUTO, the one its window opens on (the main one, mostly); 1, 2...:\r\n"
     "# Windows' display n (\\\\.\\DISPLAYn, its number in Windows' display settings). Default: AUTO\r\n"
     "MONITOR = AUTO\r\n"
@@ -383,6 +393,8 @@ void wl_display_load(void)
     g_gdiSetting = !_stricmp(v, "GDI");
     g_showFrame = wl_settings_get_bool("Display", "SHOW_FRAME", 0);
     g_keepActive = wl_settings_get_bool("Display", "KEEP_ACTIVE", 1);
+    g_hideCursor = wl_settings_get_bool("Display", "HIDE_CURSOR", 1);
+    g_keepFront = wl_settings_get_bool("Display", "KEEP_FRONT", 0);
     g_windowVsync = wl_settings_get_bool("Display", "WINDOW_VSYNC", 1);
     if (!g_windowVsync)
         wl_log("display: WINDOW_VSYNC false: a game in a window presents without waiting for the screen");
@@ -410,7 +422,8 @@ void wl_display_load(void)
            g_aspectNames[g_aspect], g_cropPosition, g_cropBarrel ? "true" : "false", g_barrelCenter, g_barrelRadius, g_modeNames[g_mode], res,
            g_gdiSetting ? "copied by GDI (PRESENT = GDI)" : "presented by the game (PRESENT = DIRECT)",
            g_showFrame ? ", the frame's number in the title (SHOW_FRAME)" : "");
-    wl_log("display: KEEP_ACTIVE %s", g_keepActive ? "true (the game never told its window lost the activation)" : "false");
+    wl_log("display: KEEP_ACTIVE %s, HIDE_CURSOR %s, KEEP_FRONT %s", g_keepActive ? "true (the game never told its window lost the activation)" : "false",
+           g_hideCursor ? "true" : "false", g_keepFront ? "true (the window put back in front for the whole game)" : "false");
 }
 
 int wl_display_save(const wchar_t *file)
@@ -661,6 +674,16 @@ static void layout(void)
 {
     GetClientRect(g_wnd, &g_client);
     int w = g_client.right, h = g_client.bottom;
+    // UE4's SetFullscreenState, refused in windowed mode, shrinks the window to 0x0 (then
+    // Windows parks it at -32000,-32000). Do not place the picture there: restore the mode.
+    if (w <= 0 || h <= 0)
+    {
+        RECT wr;
+        GetWindowRect(g_wnd, &wr);
+        if (IsIconic(g_wnd) || wr.left <= -16000 || wr.top <= -16000)
+            InterlockedExchange(&g_apply, 1);
+        return;
+    }
     int stretch = g_mode == WL_MODE_WINDOW_STRETCH || g_mode == WL_MODE_FULLSCREEN_STRETCH || g_mode == WL_MODE_BORDERLESS_STRETCH;
     RECT frame = stretch ? g_client : fit(w, h, frame_aspect());
     RECT pic = frame, shown = frame;
@@ -782,11 +805,20 @@ static void apply_mode(void)
 {
     if (!g_wnd)
         return;
+    int iconic = IsIconic(g_wnd);
+    if (iconic || !IsWindowVisible(g_wnd))
+        ShowWindowAsync(g_wnd, SW_RESTORE);
     int mode = g_mode;
     screen_resolution(mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH);
     MONITORINFO mi = {sizeof mi};
     GetMonitorInfoW(chosen_monitor(), &mi);
-    DWORD ex = (DWORD)GetWindowLongW(g_wnd, GWL_EXSTYLE) & ~(WS_EX_TOPMOST | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME);
+    DWORD ex = (DWORD)GetWindowLongW(g_wnd, GWL_EXSTYLE) & ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME);
+    int cover = mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH || mode == WL_MODE_BORDERLESS ||
+                mode == WL_MODE_BORDERLESS_STRETCH;
+    if (cover)
+        ex |= WS_EX_TOPMOST;
+    else
+        ex &= ~WS_EX_TOPMOST;
     int x, y, w, h;
     DWORD style;
     int full = mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH || mode == WL_MODE_BORDERLESS || mode == WL_MODE_BORDERLESS_STRETCH;
@@ -863,10 +895,27 @@ static void apply_mode(void)
 
     SetRect(&g_keptRect, x, y, x + w, y + h);
     InterlockedExchange(&g_keepWindow, full);
+    RECT wr;
+    GetWindowRect(g_wnd, &wr);
+    DWORD curStyle = (DWORD)GetWindowLongW(g_wnd, GWL_STYLE);
+    int already = !iconic && IsWindowVisible(g_wnd) && curStyle == style && wr.left == x && wr.top == y && wr.right == x + w &&
+                  wr.bottom == y + h;
+    if (already)
+    {
+        g_appliedMode = mode;
+        layout();
+        return;
+    }
+
     wl_busy_enter();
     SetWindowLongW(g_wnd, GWL_STYLE, (LONG)style);
     SetWindowLongW(g_wnd, GWL_EXSTYLE, (LONG)ex);
-    SetWindowPos(g_wnd, HWND_NOTOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    // SWP_NOACTIVATE + HWND_NOTOPMOST on an already visible window sends it behind the caller
+    // (UE4 retries exclusive fullscreen, the picture jumps in front then back). Resize in place.
+    UINT flags = SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE;
+    if (iconic || !IsWindowVisible(g_wnd))
+        flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+    SetWindowPos(g_wnd, cover ? HWND_TOPMOST : HWND_TOP, x, y, w, h, flags);
     wl_busy_leave();
     g_appliedMode = mode;
     layout();
@@ -905,6 +954,16 @@ static void paint_bars(void)
 // put back in front whenever it is not; after them, a window the player put behind stays there.
 // Not in agent mode: its inputs are not the keyboard's, and a test must not take the desktop.
 #define FOCUS_MS 10000
+static void front_window(char *out, size_t n);
+
+// HIDE_CURSOR: no pointer over the picture in the full screen and borderless modes, the menu closed
+static int cursor_hidden(void)
+{
+    int mode = g_appliedMode;
+    return g_hideCursor && !wl_menu_is_open() &&
+           (mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH || mode == WL_MODE_BORDERLESS || mode == WL_MODE_BORDERLESS_STRETCH);
+}
+
 static UINT g_focusMsg;
 static ULONGLONG g_focusUntil, g_focusNext;
 
@@ -946,6 +1005,8 @@ static void take_focus(HWND wnd)
         SwitchToThisWindow(wnd, TRUE);
         how = "switched to";
     }
+    if (focus_is_ours() && cursor_hidden())
+        SetCursor(NULL);
     if (focus_is_ours() && told < 3)
     {
         told++;
@@ -969,7 +1030,8 @@ static void focus_step(void)
     if (!g_focusUntil || !g_wnd)
         return;
     ULONGLONG now = GetTickCount64();
-    if (now >= g_focusUntil)
+    static ULONGLONG lostSince;
+    if (now >= g_focusUntil && !g_keepFront)
     {
         g_focusUntil = 0;
         if (!focus_is_ours())
@@ -977,7 +1039,28 @@ static void focus_step(void)
                    "until then");
         return;
     }
-    if (now < g_focusNext || focus_is_ours())
+    if (focus_is_ours())
+    {
+        lostSince = 0;
+        return;
+    }
+    // KEEP_FRONT, past the start: put back in front once another window has kept it 3 seconds
+    if (now >= g_focusUntil)
+    {
+        if (!lostSince)
+            lostSince = now;
+        if (now - lostSince < 3000)
+            return;
+        static int told;
+        if (told++ < 20)
+        {
+            char fg[160];
+            front_window(fg, sizeof fg);
+            wl_log("display: KEEP_FRONT: the game's window put back in front (%s had it)", fg);
+        }
+        lostSince = now;
+    }
+    if (now < g_focusNext)
         return;
     g_focusNext = now + 500;
     if (owns(g_wnd))
@@ -1158,6 +1241,23 @@ static void close_watch_start(const char *what)
 
 static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
+    // Alt+F4 quits. Any other close asked of the window (WM_CLOSE, the window menu's Close,
+    // something sent while the player went back to Windows) is noted and left out: it quit
+    // the game in the middle of a race.
+    if (msg == WM_SYSKEYDOWN && wp == VK_F4 && (lp & (1 << 29)))
+    {
+        wl_log("display: Alt+F4, quit");
+        TerminateProcess(GetCurrentProcess(), 0);
+        return 0;
+    }
+    if (msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE))
+    {
+        int altF4 = (GetAsyncKeyState(VK_MENU) & 0x8000) && (GetAsyncKeyState(VK_F4) & 0x8000);
+        wl_log("display: %s%s", msg == WM_CLOSE ? "WM_CLOSE" : "SC_CLOSE", altF4 ? " with Alt+F4 held, quit" : " left out (not Alt+F4)");
+        if (altF4)
+            TerminateProcess(GetCurrentProcess(), 0);
+        return 0;
+    }
     LRESULT result;
     log_window_event(h, msg, wp, lp);
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(lp & (1 << 30)))
@@ -1181,6 +1281,14 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         take_focus(h);
         return 0;
     }
+    // HIDE_CURSOR: over the picture, no pointer (Windows asks at each move); on the frame, Windows's
+    if (msg == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && cursor_hidden())
+    {
+        SetCursor(NULL);
+        return TRUE;
+    }
+    if (msg == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE && cursor_hidden())
+        SetCursor(NULL);
     if (wl_menu_wndproc(h, msg, wp, lp, &result))
         return result;
     if (msg == WM_SYSKEYDOWN && wp == VK_RETURN && (lp & (1 << 29)))
@@ -1214,6 +1322,27 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     {
         apply_mode();
         return 0;
+    }
+    // UE4 reacts to a refused DXGI exclusive fullscreen by minimizing / parking the window at
+    // -32000,-32000. The picture then stays occluded. Keep the window where apply_mode put it.
+    if (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_MINIMIZE)
+        return 0;
+    // Arcade titles treat Alt-Tab as a cabinet fault (SWDC goes to ErrorMode).
+    // Swallow deactivate so the game keeps thinking it is in front.
+    if (msg == WM_ACTIVATEAPP && wp == FALSE)
+        return 0;
+    if (msg == WM_KILLFOCUS)
+        return 0;
+    if (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE)
+        return 0;
+    if (msg == WM_WINDOWPOSCHANGING && lp && !wl_busy())
+    {
+        WINDOWPOS *pos = (WINDOWPOS *)lp;
+        pos->flags |= SWP_NOZORDER;
+        if (pos->flags & SWP_HIDEWINDOW)
+            pos->flags &= ~SWP_HIDEWINDOW;
+        if (!(pos->flags & SWP_NOMOVE) && (pos->x <= -16000 || pos->y <= -16000))
+            pos->flags |= SWP_NOMOVE | SWP_NOSIZE;
     }
     if (msg == WM_PAINT || msg == WM_SIZE || msg == WM_ERASEBKGND)
         InterlockedExchange(&g_repaint, 1);

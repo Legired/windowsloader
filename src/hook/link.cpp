@@ -65,6 +65,19 @@ int wl_link_cabinet(void)
     return g_cabinet;
 }
 
+ULONG wl_link_ip(int k)
+{
+    return k >= 1 && k <= g_count ? g_address[k - 1] : 0;
+}
+
+static int link_auto(void);
+
+int wl_link_auto_only(void)
+{
+    g_count = 0;
+    return link_auto() ? g_count : 0;
+}
+
 int wl_link_address(int k, char *buf, size_t size)
 {
     if (k < 1 || k > g_count)
@@ -74,11 +87,23 @@ int wl_link_address(int k, char *buf, size_t size)
 }
 
 static void link_patch(HMODULE exe);
+static int link_auto(void);
 
 int wl_link_settings(HMODULE exe)
 {
     char list[256];
     wl_game_option("LINK", list, sizeof list);
+    char *word = list + strspn(list, " \t");
+    word[strcspn(word, " \t\r\n;")] = 0;
+    if (!_stricmp(word, "OFF") || !_stricmp(word, "SOLO") || !_stricmp(word, "0"))
+        list[0] = 0; // alone, said so (the launcher's Solo)
+    else if (!_stricmp(word, "AUTO"))
+    {
+        g_count = 0;
+        if (link_auto())
+            link_patch(exe);
+        return g_count;
+    }
     int cabinet = wl_game_option_int("CABINET");
     g_count = 0;
     char *next = NULL;
@@ -132,6 +157,330 @@ int wl_link_settings(HMODULE exe)
 }
 
 // ------------------------------------------------------------------------------
+// LINK = AUTO: the cabinets running the game find each other
+// ------------------------------------------------------------------------------
+// No addresses to write and no number to give: each cabinet started with LINK = AUTO says on its
+// network (a broadcast on UDP AUTO_PORT, from the PC's card that has a gateway, VPNs left out)
+// "WLLINK1 <its game's section> <its own random tag> <its number, 0 while it chooses> <1 chosen>",
+// every 250 ms while it chooses (LINK_WAIT ms, 2500 by default), then every second for as long as
+// the game runs. Its number: the smallest of 1..max (the game's CABINET's maximum, Sega Rally 3: 4)
+// that no running cabinet has, the cabinets choosing at the same time taking the free numbers in
+// the order of their addresses (then tags). So 1 and 4 running are 1 and 2; one started later gets
+// the smallest free number, whatever the order. Cabinet k's PC is LINK's PC k, known as soon as it
+// says it (a cabinet started later is added to the others' while they run); a number nobody has has
+// no PC. The game's own cabinet number (Sega Rally 3's CabinetID) is that number.
+
+#define AUTO_PORT 50765
+#define AUTO_PEERS 16
+
+static struct
+{
+    ULONG ip;
+    unsigned tag;
+    int id, chosen;
+    DWORD seen;
+} g_peers[AUTO_PEERS];
+static int g_peerCount;
+static SOCKET g_autoSocket = INVALID_SOCKET;
+static unsigned g_autoTag;
+static int g_autoMax;
+static ULONG g_autoMine, g_autoMask;
+static char g_autoGame[64];
+
+// The card the cabinets share: an Ethernet or Wi-Fi card with an IPv4 address, a gateway's first,
+// a private address's next; VPNs and virtual cards left out. [Game.<name>] LINK_NET (192.168.1)
+// picks the card whose address starts so
+static ULONG ip_value(const char *text);
+
+static int auto_card(void)
+{
+    typedef DWORD(WINAPI * InfoFn)(PIP_ADAPTER_INFO, PULONG);
+    HMODULE iphlp = LoadLibraryW(L"iphlpapi.dll");
+    InfoFn info = iphlp ? (InfoFn)GetProcAddress(iphlp, "GetAdaptersInfo") : NULL;
+    char want[32];
+    wl_game_option("LINK_NET", want, sizeof want);
+    ULONG size = 0;
+    if (!info || info(NULL, &size) != ERROR_BUFFER_OVERFLOW)
+        return 0;
+    IP_ADAPTER_INFO *list = (IP_ADAPTER_INFO *)malloc(size);
+    int best = -1;
+    if (list && info(list, &size) == NO_ERROR)
+        for (IP_ADAPTER_INFO *a = list; a; a = a->Next)
+        {
+            static const char *virt[] = {"vpn", "teamviewer", "virtual", "hyper-v", "vmware", "virtualbox", "tap-", "tap ", "tailscale",
+                                         "zerotier", "radmin", "hamachi", "wireguard", "loopback", "bluetooth", "wintun", "npcap"};
+            char desc[sizeof a->Description];
+            strncpy_s(desc, a->Description, _TRUNCATE);
+            _strlwr_s(desc);
+            int skip = a->Type != MIB_IF_TYPE_ETHERNET && a->Type != IF_TYPE_IEEE80211;
+            for (size_t v = 0; v < sizeof virt / sizeof *virt && !skip; v++)
+                skip = strstr(desc, virt[v]) != NULL;
+            for (IP_ADDR_STRING *ip = &a->IpAddressList; ip && !skip; ip = ip->Next)
+            {
+                ULONG addr = ip_value(ip->IpAddress.String), mask = ip_value(ip->IpMask.String);
+                if (!addr || (addr & 0xFF) == 127 || (addr & 0xFFFF) == 0xFEA9 || !mask)
+                    continue;
+                int score = 1;
+                if (strcmp(a->GatewayList.IpAddress.String, "0.0.0.0") && a->GatewayList.IpAddress.String[0])
+                    score += 4;
+                if ((addr & 0xFF) == 10 || (addr & 0xFFFF) == 0xA8C0 || ((addr & 0xFF) == 172 && (addr >> 8 & 0xF0) == 16))
+                    score += 2;
+                if (want[0])
+                    score = !strncmp(ip->IpAddress.String, want, strlen(want)) ? score + 100 : 0;
+                wl_log("link: card \"%s\" %s/%s, gateway %s%s", a->Description, ip->IpAddress.String, ip->IpMask.String,
+                       a->GatewayList.IpAddress.String, score ? "" : " (not LINK_NET)");
+                if (score > best)
+                {
+                    best = score;
+                    g_autoMine = addr;
+                    g_autoMask = mask;
+                }
+            }
+        }
+    free(list);
+    return best > 0;
+}
+
+// "192.168.1.4" in network order; 0 not an address
+static ULONG ip_value(const char *text)
+{
+    unsigned b[4];
+    char end;
+    if (sscanf_s(text, "%u.%u.%u.%u%c", &b[0], &b[1], &b[2], &b[3], &end, 1) != 4 || b[0] > 255 || b[1] > 255 || b[2] > 255 || b[3] > 255)
+        return 0;
+    return b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24;
+}
+
+static void auto_say(int id, int chosen)
+{
+    char msg[128];
+    int n = snprintf(msg, sizeof msg, "WLLINK1 %s %u %d %d", g_autoGame, g_autoTag, id, chosen);
+    sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(AUTO_PORT);
+    to.sin_addr.s_addr = g_autoMine | ~g_autoMask;
+    sendto(g_autoSocket, msg, n, 0, (const sockaddr *)&to, sizeof to);
+}
+
+// What the others said within ms; the cabinet whose number changed returned (its index), -1 none
+static int auto_hear(int ms)
+{
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(g_autoSocket, &set);
+    timeval tv = {ms / 1000, ms % 1000 * 1000};
+    if (select(0, &set, NULL, NULL, &tv) <= 0)
+        return -1;
+    char msg[160], game[64];
+    sockaddr_in from = {};
+    int len = sizeof from;
+    int n = recvfrom(g_autoSocket, msg, sizeof msg - 1, 0, (sockaddr *)&from, &len);
+    if (n <= 0)
+        return -1;
+    msg[n] = 0;
+    unsigned tag;
+    int id, chosen;
+    if (sscanf_s(msg, "WLLINK1 %63s %u %d %d", game, (unsigned)sizeof game, &tag, &id, &chosen) != 4 || _stricmp(game, g_autoGame) ||
+        tag == g_autoTag || (from.sin_addr.s_addr & g_autoMask) != (g_autoMine & g_autoMask))
+        return -1;
+    int i = 0;
+    while (i < g_peerCount && g_peers[i].tag != tag)
+        i++;
+    if (i == g_peerCount)
+    {
+        if (g_peerCount == AUTO_PEERS)
+            return -1;
+        g_peerCount++;
+        g_peers[i].id = -1;
+    }
+    int changed = g_peers[i].id != id || g_peers[i].chosen != chosen || g_peers[i].ip != from.sin_addr.s_addr;
+    g_peers[i].ip = from.sin_addr.s_addr;
+    g_peers[i].tag = tag;
+    g_peers[i].id = id;
+    g_peers[i].chosen = chosen;
+    g_peers[i].seen = GetTickCount();
+    return changed ? i : -1;
+}
+
+static int auto_alive(int i)
+{
+    return GetTickCount() - g_peers[i].seen < 3500;
+}
+
+// The order of the cabinets choosing at the same time: their addresses, then their tags
+static int auto_before(ULONG ipA, unsigned tagA, ULONG ipB, unsigned tagB)
+{
+    return ntohl(ipA) != ntohl(ipB) ? ntohl(ipA) < ntohl(ipB) : tagA < tagB;
+}
+
+static int auto_choose(void)
+{
+    int taken[LINK_MAX + 1] = {}, rank = 0;
+    for (int i = 0; i < g_peerCount; i++)
+        if (auto_alive(i) && g_peers[i].chosen && g_peers[i].id >= 1 && g_peers[i].id <= g_autoMax)
+            taken[g_peers[i].id] = 1;
+        else if (auto_alive(i) && !g_peers[i].chosen && auto_before(g_peers[i].ip, g_peers[i].tag, g_autoMine, g_autoTag))
+            rank++;
+    for (int k = 1; k <= g_autoMax; k++)
+        if (!taken[k] && rank-- == 0)
+            return k;
+    return 0;
+}
+
+static DWORD WINAPI auto_thread(void *)
+{
+    wl_busy_enter(); // its sockets windowsloader's own (system.cpp's hooks let them by)
+    DWORD said = 0, answered = 0;
+    int clashes = 0;
+    for (;;)
+    {
+        DWORD now = GetTickCount();
+        if (now - said >= 1000)
+        {
+            auto_say(g_cabinet, 1);
+            said = now;
+        }
+        int i = auto_hear(250);
+        if (i < 0)
+            continue;
+        char t[20];
+        int k = g_peers[i].id;
+        if (!g_peers[i].chosen)
+        {
+            if (GetTickCount() - answered >= 200) // a cabinet choosing hears this one's number at once
+            {
+                auto_say(g_cabinet, 1);
+                answered = GetTickCount();
+            }
+        }
+        else if (k == g_cabinet && clashes++ < 5)
+            wl_log("link: %s says it is cabinet %d too (started at the same time?): restart one of them",
+                   wl_ip_text(g_peers[i].ip, t, sizeof t), k);
+        else if (k >= 1 && k <= g_count && g_address[k - 1] != g_peers[i].ip)
+        {
+            // Its PC's former number (restarted with another) forgotten, then its new one
+            for (int j = 0; j < g_count; j++)
+                if (j != g_cabinet - 1 && g_address[j] == g_peers[i].ip)
+                    InterlockedExchange((volatile LONG *)&g_address[j], 0);
+            InterlockedExchange((volatile LONG *)&g_address[k - 1], (LONG)g_peers[i].ip);
+            wl_log("link: cabinet %d is %s", k, wl_ip_text(g_peers[i].ip, t, sizeof t));
+        }
+    }
+}
+
+static int link_auto(void)
+{
+    g_autoMax = 0;
+    for (int i = 0; i < wl_game_option_count(); i++)
+        if (!_stricmp(wl_game_option_at(i)->key, "CABINET"))
+            g_autoMax = wl_game_option_at(i)->max;
+    if (g_autoMax < 2 || g_autoMax > LINK_MAX)
+        g_autoMax = LINK_MAX;
+    strncpy_s(g_autoGame, wl_game_option_section(), _TRUNCATE);
+    for (char *c = g_autoGame; *c; c++)
+        if (*c == ' ')
+            *c = '_';
+    int wait = wl_game_option_int("LINK_WAIT");
+    if (wait < 500 || wait > 30000)
+        wait = 2500;
+
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    wl_busy_enter();
+    char t[20];
+    if (!auto_card())
+    {
+        wl_log("link: LINK = AUTO but no network card for it: the cabinet stays alone");
+        wl_busy_leave();
+        return 0;
+    }
+    g_autoSocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    BOOL on = TRUE;
+    setsockopt(g_autoSocket, SOL_SOCKET, SO_BROADCAST, (const char *)&on, sizeof on);
+    setsockopt(g_autoSocket, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof on); // two games on one PC (a test)
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(AUTO_PORT);
+    if (g_autoSocket == INVALID_SOCKET || bind(g_autoSocket, (const sockaddr *)&a, sizeof a))
+    {
+        wl_log("link: LINK = AUTO: UDP port %d not opened (%d): the cabinet stays alone", AUTO_PORT, WSAGetLastError());
+        wl_busy_leave();
+        return 0;
+    }
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    g_autoTag = (unsigned)(c.LowPart ^ GetCurrentProcessId() << 16 ^ GetTickCount() * 2654435761u);
+    wl_log("link: LINK = AUTO on %s, UDP %d: the cabinets running %s found for %d ms (up to %d)", wl_ip_text(g_autoMine, t, sizeof t), AUTO_PORT,
+           g_autoGame, wait, g_autoMax);
+
+    // Choosing: heard for wait ms, then a number; kept when no cabinet before it in the order has
+    // said the same in the next 600 ms
+    DWORD start = GetTickCount(), said = 0;
+    int id = 0;
+    for (int round = 0; round < 4; round++)
+    {
+        while (GetTickCount() - start < (DWORD)wait)
+        {
+            if (GetTickCount() - said >= 250)
+            {
+                auto_say(0, 0);
+                said = GetTickCount();
+            }
+            auto_hear(50);
+        }
+        id = auto_choose();
+        if (!id)
+            break;
+        int clash = 0;
+        for (DWORD t0 = GetTickCount(); GetTickCount() - t0 < 600 && !clash;)
+        {
+            if (GetTickCount() - said >= 150)
+            {
+                auto_say(id, 1);
+                said = GetTickCount();
+            }
+            int i = auto_hear(50);
+            clash = i >= 0 && g_peers[i].chosen && g_peers[i].id == id &&
+                    auto_before(g_peers[i].ip, g_peers[i].tag, g_autoMine, g_autoTag);
+        }
+        if (!clash)
+            break;
+        wl_log("link: cabinet %d taken at the same time by another, chosen again", id);
+        id = 0;
+        start = GetTickCount() - (DWORD)wait + 300;
+    }
+    if (!id)
+    {
+        wl_log("link: LINK = AUTO: no free number among 1..%d: the cabinet stays alone", g_autoMax);
+        closesocket(g_autoSocket);
+        wl_busy_leave();
+        return 0;
+    }
+    g_count = g_autoMax;
+    g_cabinet = id;
+    memset(g_address, 0, sizeof g_address);
+    g_address[id - 1] = g_autoMine;
+    int others = 0;
+    for (int i = 0; i < g_peerCount; i++)
+        if (auto_alive(i) && g_peers[i].chosen && g_peers[i].id >= 1 && g_peers[i].id <= g_count && g_peers[i].id != id)
+        {
+            g_address[g_peers[i].id - 1] = g_peers[i].ip;
+            others++;
+        }
+    wl_busy_leave();
+    char line[300];
+    int at = snprintf(line, sizeof line, "link: AUTO: this cabinet is %d (%s)", id, wl_ip_text(g_autoMine, t, sizeof t));
+    for (int k = 1; k <= g_count; k++)
+        if (k != id && g_address[k - 1])
+            at += snprintf(line + at, sizeof line - at, ", cabinet %d %s", k, wl_ip_text(g_address[k - 1], t, sizeof t));
+    wl_log("%s%s", line, others ? "" : ", alone for now (the others added when they start)");
+    HANDLE th = CreateThread(NULL, 0, auto_thread, NULL, 0, NULL);
+    if (th)
+        CloseHandle(th);
+    return 1;
+}
+
+// ------------------------------------------------------------------------------
 // Addresses and the log
 // ------------------------------------------------------------------------------
 
@@ -140,11 +489,11 @@ static int is_inet(const sockaddr *a, int len)
     return a && len >= (int)sizeof(sockaddr_in) && a->sa_family == AF_INET;
 }
 
-// The PC of LINK an address is, 1.., 0 for none
+// The PC of LINK an address is, 1.., 0 for none (LINK = AUTO: a cabinet not running has no address)
 static int pc_of(ULONG ip)
 {
     for (int i = 0; i < g_count; i++)
-        if (g_address[i] == ip)
+        if (g_address[i] && g_address[i] == ip)
             return i + 1;
     return 0;
 }
@@ -196,7 +545,7 @@ static ULONG to_real(ULONG ip)
     if (ip >> 24 == 255)
         return INADDR_BROADCAST;
     int k = virtual_cabinet(ip);
-    return k ? g_address[k - 1] : ip;
+    return k && g_address[k - 1] ? g_address[k - 1] : ip;
 }
 
 // LINK's PC k as the game knows it
@@ -238,7 +587,8 @@ static void count(int pc, int sent, int bytes)
     char line[600];
     int at = snprintf(line, sizeof line, "link: traffic since the last count:");
     for (int i = 0; i < g_count && at < (int)sizeof line; i++)
-        at += snprintf(line + at, sizeof line - at, " cabinet %d: sent %ld (%ld bytes), received %ld (%ld bytes);", i + 1,
+        if (g_address[i]) // LINK = AUTO: a number nobody has left out
+            at += snprintf(line + at, sizeof line - at, " cabinet %d: sent %ld (%ld bytes), received %ld (%ld bytes);", i + 1,
                        InterlockedExchange(&g_sent[i], 0), InterlockedExchange(&g_sentBytes[i], 0), InterlockedExchange(&g_got[i], 0),
                        InterlockedExchange(&g_gotBytes[i], 0));
     wl_log("%s", line);
@@ -538,6 +888,8 @@ static int WSAAPI l_connect(SOCKET s, const sockaddr *a, int len)
     // by getsockname, which system.cpp answers (the cabinet's card's)
     if (!pc && !local(to->sin_addr.s_addr) && !to->sin_port && udp_socket(s) && wl_system_udp_probe(s, a, len))
         return 0;
+    if (!pc && !local(to->sin_addr.s_addr) && wl_system_address_allowed(to->sin_addr.s_addr)) // a server the user named
+        return o_connect(s, a, len);
     if (!pc && !local(to->sin_addr.s_addr))
     {
         refused("connect", to);
@@ -643,7 +995,7 @@ static int WSAAPI l_sendto(SOCKET s, const char *buf, int n, int flags, const so
             if (sent < 0)
                 err = WSAGetLastError();
             for (int i = 0; i < g_count; i++)
-                if ((g_address[i] & g_netMask) == (network & g_netMask))
+                if (g_address[i] && (g_address[i] & g_netMask) == (network & g_netMask))
                 {
                     to.sin_addr.s_addr = g_address[i];
                     count(i + 1, 1, sent);
@@ -652,7 +1004,7 @@ static int WSAAPI l_sendto(SOCKET s, const char *buf, int n, int flags, const so
         }
         for (int i = 0; i < g_count; i++)
         {
-            if (network && (g_address[i] & g_netMask) == (network & g_netMask))
+            if (!g_address[i] || (network && (g_address[i] & g_netMask) == (network & g_netMask)))
                 continue;
             to.sin_addr.s_addr = g_address[i];
             int sent = o_sendto(s, buf, n, flags, (const sockaddr *)&to, sizeof to);

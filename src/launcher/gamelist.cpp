@@ -134,7 +134,7 @@ const WlKnownGame g_wlKnownGames[] = {
     {"H2Overdrive", "h2overdrive", "", {L"sdaemon.exe"}, {0x30E58AB0}, {NULL}, 0, NULL, "Raw Thrills PC", "2009", WL_GAME_PLAYS,
      WL_N("Bateau. Carte JAMMA USB de Raw Thrills ; force et ressort du volant lus dans le jeu. Étalonnage de la manette des gaz au premier lancement (avant : accélérateur, arrière : frein). En course, BOOST (Nitro ou Start) au départ."),
      WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
-    {"Dirty Drivin'", "dirtydrivin", "1.14", {L"sdaemon.exe"}, {0xA933D4E5}, {NULL}, 0, L"-WinPC -Windowed -r 1360x768", "Raw Thrills PC", "2011", WL_GAME_PLAYS,
+    {"Dirty Drivin'", "dirtydrivin", "1.14", {L"sdaemon.exe"}, {0xA933D4E5, 0x2163043D}, {NULL}, 0, L"-WinPC -Windowed -r 1360x768", "Raw Thrills PC", "2011", WL_GAME_PLAYS,
      WL_N("Clavier de développement et monnayeur du jeu ; force du volant lue dans le jeu ; écran virtuel 1360x768, image sans multiéchantillonnage ; le d3d9.dll de son dossier (un autre chargeur) laissé de côté. Long chargement (2 à 3 min)."),
      WL_FEATURE_PARTLY, WL_FEATURE_YES, 1},
     {"Cars", "cars", "", {L"sdaemon.exe"}, {0xE0444E25}, {NULL}, 0, NULL, "Raw Thrills PC", "2012", WL_GAME_PLAYS,
@@ -166,6 +166,12 @@ const WlKnownGame g_wlKnownGames[] = {
      "(option CABINET) ; ALL.Net, Aime et le serveur de titre joués sur ce PC : partie invité (course, résultats, game "
      "over), retour de force par la carte du volant sur COM1. Reste le serveur de matching (GAME SERVER BAD, pas de "
      "course en réseau)."), WL_FEATURE_PARTLY, WL_FEATURE_NO},
+    {"Initial D THE ARCADE", "idac", "", {L"GameProject-Win64-Shipping.exe"}, {0}, {L"..\\..\\..\\..\\AMDaemon\\amdaemon.exe"}, 0,
+     L"launch=Cabinet ABSLOG=\"..\\..\\..\\..\\..\\Userdata\\GameProject.log\" -Master -UserDir=\"..\\..\\..\\Userdata\" -NotInstalled -UNATTENDED",
+     WL_N("Sega ALLS (64 bits)"), "2021", WL_GAME_PARTLY,
+     WL_N("Plateforme ALLS (amdaemon), carte d'E/S IO4, levier en H, lecteur Aime (COM3), carte moteur 838-15069 (COM1 : couple, "
+          "vibration, amortisseur), lampes (COM2) ; en ligne sur ArcServer ou ARTEMiS (TITLE_SERVER). À essayer."),
+     WL_FEATURE_YES, WL_FEATURE_NO},
     {"Wangan Midnight Maximum Tune 6", "wmmt6", "", {L"wmn6r.exe"}, {0xC4B9C773}, {NULL}, 0, NULL, WL_N("Namco System ES3X (64 bits)"), "2018", WL_GAME_PARTLY,
      WL_N("Clé HASP (identifiant 2808), carte JVS Namco, terminal de salle joué, lecteur Banapass sans carte, hors ligne (sans "
      "ALL.Net) : course en mode Story. Retour de force par la carte du volant sur COM1, une fois STEERING POWER mis à ON "

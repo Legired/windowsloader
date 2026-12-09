@@ -512,6 +512,18 @@ static void condition_effect(SDL_HapticEffect *e, Uint16 type, double coeff, dou
     e->condition.center[0] = (Sint16)(-centre * 32767);
 }
 
+// ffb.h's damper: a resistance to the wheel's movement, as hard on both sides
+static void damper_effect(SDL_HapticEffect *e, double strength)
+{
+    memset(e, 0, sizeof *e);
+    e->type = SDL_HAPTIC_DAMPER;
+    e->condition.direction.type = SDL_HAPTIC_CARTESIAN;
+    e->condition.direction.dir[0] = 1;
+    e->condition.length = SDL_HAPTIC_INFINITY;
+    e->condition.right_sat[0] = e->condition.left_sat[0] = (Uint16)(strength * 65535);
+    e->condition.right_coeff[0] = e->condition.left_coeff[0] = (Sint16)(strength * 32767);
+}
+
 // ffb.h's vibration: a sine along the wheel's axis
 static void sine_effect(SDL_HapticEffect *e, double strength, int periodMs)
 {
@@ -1045,10 +1057,10 @@ static const char *g_defaults =
     "Handbrake = KEY_Space, GC0_BUTTON_X\r\n"
     "\r\n"
     "# Gear up, sequential shifter. Default: KEY_A, GC0_BUTTON_RIGHTSHOULDER\r\n"
-    "GearUp = KEY_A, GC0_BUTTON_RIGHTSHOULDER\r\n"
+    "GearUp = KEY_A, GC0_BUTTON_RIGHTSHOULDER, JOY0_BUTTON_4, JOY1_BUTTON_0\r\n"
     "\r\n"
     "# Gear down, sequential shifter. Default: KEY_Z, GC0_BUTTON_LEFTSHOULDER\r\n"
-    "GearDown = KEY_Z, GC0_BUTTON_LEFTSHOULDER\r\n"
+    "GearDown = KEY_Z, GC0_BUTTON_LEFTSHOULDER, JOY0_BUTTON_5, JOY1_BUTTON_1\r\n"
     "\r\n"
     "# Hazard lights button (Taito games: Battle Gear 4...). Default: KEY_H\r\n"
     "Hazard = KEY_H\r\n"
@@ -1067,6 +1079,9 @@ static const char *g_defaults =
     "# All-Stars Racing, Wangan Midnight, the Raw Thrills games; the Taito games' lever, Let's Go\r\n"
     "# Safari's firework). Default: KEY_C\r\n"
     "Action = KEY_C\r\n"
+    "\r\n"
+    "# Card held on the reader (Aime: Sega ALLS games, SWDC...; Batman: the player's profile opened by its Aime card). Default: KEY_Insert\r\n"
+    "P1_Card = KEY_Insert\r\n"
     "\r\n"
     "# Pauses the game, as its own pause button (the Codemasters games: GRID, DiRT Showdown). Default: KEY_P\r\n"
     "Pause = KEY_P\r\n"

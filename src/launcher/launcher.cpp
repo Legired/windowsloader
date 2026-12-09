@@ -574,6 +574,7 @@ static const struct
     const wchar_t *exe;  // from there
     const wchar_t *args; // {temp}: the temporary folder
     DWORD waitMs;        // before the game starts
+    int inExeDir;        // 1: its working folder is its own (exe's folder), not the one up from the game
 } g_companions[] = {
     {L"Todoroki-Win64-Shipping.exe", 4, L"WindowsNoEditor\\AMDaemon\\amdaemon.exe",
      L"-c WindowsNoEditor\\AMDaemon\\config.json -c \"{temp}windowsloader-swdc-amdaemon.json\" -l WindowsNoEditor\\AMDaemon\\amdaemon.log",
@@ -594,6 +595,16 @@ static const struct
     {L"InitialD8_GLW_RE_SBZZ_dumped_.exe", 0, L"picodaemon.exe", L"", 1000},
     {L"InitialD8_GLW_RE_SBZZ_redumped_.exe", 0, L"picodaemon.exe", L"", 1000},
     {L"InitialD8_GLW_RE_SBZZ_redumped4k_.exe", 0, L"picodaemon.exe", L"", 1000},
+    // Initial D THE ARCADE (Sega ALLS, alls.cpp): DAC\AMDaemon\amdaemon.exe from its own folder, with
+    // the copy's settings as its start.bat lists them (amdaemon keeps those whose conditions, the
+    // region and the DIP switches alls.cpp gives, are met), then windowsloader's for a cabinet alone
+    {L"GameProject-Win64-Shipping.exe", 4, L"AMDaemon\\amdaemon.exe",
+     L"-c config_common.json config_ex.json config_jp.json config_laninstall_client_ex.json config_laninstall_client_jp.json "
+     L"config_laninstall_server_ex.json config_laninstall_server_jp.json config_aime_high_ex.json config_aime_high_jp.json "
+     L"config_aime_normal_ex.json config_aime_normal_jp.json config_seat_1_ex.json config_seat_1_jp.json config_seat_2_ex.json "
+     L"config_seat_2_jp.json config_seat_3_ex.json config_seat_3_jp.json config_seat_4_ex.json config_seat_4_jp.json "
+     L"config_seat_single_ex.json config_seat_single_jp.json config_hook.json -c \"{temp}windowsloader-idac-amdaemon.json\"",
+     5000, 1},
 };
 
 // Folders a game's DLLs are in on its cabinet, found there through the PATH or the system folder:
@@ -724,6 +735,9 @@ static const struct
     // buttons, the speed) and its LED board; or the mini cabinet, as TeknoParrot runs it
     {L"Todoroki-Win64-Shipping.exe", L"swdc", L"CABINET", L"CABINET", L"-launch=Cabinet"},
     {L"Todoroki-Win64-Shipping.exe", L"swdc", L"CABINET", L"MINI", L"-launch=MiniCabinet"},
+    // Initial D THE ARCADE: the game's texts, Japanese or English (its start.bat's two lines)
+    {L"GameProject-Win64-Shipping.exe", L"idac", L"CULTURE", L"JA", L"-culture=ja"},
+    {L"GameProject-Win64-Shipping.exe", L"idac", L"CULTURE", L"EN", L"-culture=en"},
 };
 
 // The option's value: --set's last (Game.KEY or Game.<name>.KEY), else that of <name>.ini beside
@@ -850,6 +864,11 @@ static int companion_of(const wchar_t *gamePath, const wchar_t *gameDir, int *ne
         swprintf(exe, MAX_PATH, L"%s\\%s", dir, g_companions[i].exe);
         if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES)
             continue;
+        if (g_companions[i].inExeDir) // its own folder as its working folder: its settings' paths are from there
+        {
+            wcsncpy_s(dir, MAX_PATH, exe, _TRUNCATE);
+            parent_dir(dir);
+        }
         *next = i + 1;
         cmd[0] = 0;
         append_arg(cmd, CMDLINE_MAX, exe);
@@ -1305,12 +1324,14 @@ int wmain(int argc, wchar_t **argv)
     if (debugStart)
         say("  debug:  the game started under the launcher as its debugger (%s)\n", debugArg ? "--debug" : "[Launcher] DEBUG");
 
-    // Closing the launcher (Ctrl+C, agent stop) takes the game and its children down with it
+    // Closing the launcher (Ctrl+C, agent stop) takes the game and its children down with it. A
+    // child started with CREATE_BREAKAWAY_FROM_JOB may leave it (BREAKAWAY_OK): the hook's helper
+    // that starts the game again after it quits for its test mode (Initial D 8).
     HANDLE job = CreateJobObjectW(NULL, NULL);
     if (job)
     {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {0};
-        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
         if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li))
         {
             CloseHandle(job);

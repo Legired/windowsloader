@@ -21,6 +21,8 @@
 
 static const WlVirtualHid *g_device;
 
+#define QUEUE_MAX 32 // Windows' HID driver keeps this many input reports
+
 // The handles the game holds on the device: real event handles, so that whatever we do not
 // emulate (CloseHandle, WaitForSingleObject...) still sees a valid handle
 static HANDLE g_handles[8];
@@ -29,6 +31,7 @@ static SRWLOCK g_lock = SRWLOCK_INIT;
 void wl_vhid_register(const WlVirtualHid *device)
 {
     g_device = device;
+    timeBeginPeriod(1); // before the first read: Sleep(1) must be 1 ms, not Windows' 15.6 ms
     wl_log("emulated HID device: VID_%04X PID_%04X, usage %04X:%04X, %u-byte input reports every %lu ms", device->vendorId, device->productId,
            device->usagePage, device->usage, device->inputReportLength, device->periodMs);
 }
@@ -48,14 +51,14 @@ int wl_vhid_is_path(const char *path)
     return g_device && path && !_stricmp(path, g_device->path);
 }
 
-static void queue_reset(void); // the reports' queue, below
+static void queue_reset(int prefill); // the reports' queue, below
 
 HANDLE wl_vhid_open(void)
 {
     HANDLE h = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!h)
         return INVALID_HANDLE_VALUE;
-    queue_reset(); // opened: the reports pile up from now
+    queue_reset(QUEUE_MAX); // opened: a live board already had reports waiting
     AcquireSRWLockExclusive(&g_lock);
     for (int i = 0; i < (int)(sizeof g_handles / sizeof g_handles[0]); i++)
         if (!g_handles[i])
@@ -118,7 +121,7 @@ static void pending_done(int i, LONG_PTR status)
     ov->InternalHigh = status ? 0 : g_device->inputReportLength;
     ov->Internal = (ULONG_PTR)status;
     if (!status)
-        queue_reset(); // the newest report given: the queue is empty
+        queue_reset(0); // the newest report given: the queue is empty
     SetEvent(ov->hEvent ? ov->hEvent : g_pending[i].h);
     g_pending[i].h = NULL;
 }
@@ -142,14 +145,13 @@ static DWORD WINAPI pending_thread(void *unused)
 // default): they pile up at the board's rate while nobody reads. A read takes one at once; when
 // there is none, it waits for the next. amdaemon empties that queue after opening the board and
 // gives up when it finds it empty.
-#define QUEUE_MAX 32
 static ULONGLONG g_queueTick; // when the queue was last counted
 static int g_queued;
 
-static void queue_reset(void)
+static void queue_reset(int prefill)
 {
     g_queueTick = now_ms();
-    g_queued = 0;
+    g_queued = prefill > QUEUE_MAX ? QUEUE_MAX : prefill;
 }
 
 static int queue_take(void)

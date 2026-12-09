@@ -610,6 +610,13 @@ static HRESULT create_device(CreateDeviceFn orig, void *di, REFGUID g, void **ou
     else
         instance_name(g, n, sizeof n);
     wl_log("dinput: CreateDevice \"%s\" -> 0x%08lx", n, hr);
+    // No mouse on the PC (a cabinet): one that never moves, for a game that stops without it
+    if (hr == DIERR_DEVICENOTREG && out && !outer && IsEqualGUID(g, GUID_SysMouse))
+    {
+        *out = wl_vmouse_create(unicode);
+        wl_log("dinput: no mouse on the PC: windowsloader's, still, given -> %p", *out);
+        return *out ? DI_OK : DIERR_OUTOFMEMORY;
+    }
     if (SUCCEEDED(hr) && out && *out)
     {
         remember_device(*out, n);

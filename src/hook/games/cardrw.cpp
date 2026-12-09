@@ -11,29 +11,57 @@
 // Code taken from MAME, linuxloader, sm2-emu, Flycast or segatools stays under the license of
 // its own project; such code is marked with its origin.
 
-// The IC card reader-writer of Initial D 6, 7 and 8 (RingEdge): a card unit with a printer and an
-// RFID reader, on a serial port of picodaemon.exe, the daemon the cabinet's game.bat starts beside
-// the game. The game reaches the daemon by shared memory (zmShare00000532); without it, error 5101
-// "no answer from the card reader-writer" after the coin. windowsloader starts picodaemon too
-// (launcher.cpp, the companions) and plays the unit here, read in picodaemon.exe:
+// The IC card reader-writer of Initial D 6, 7 and 8 (RingEdge): a card unit with a printer, a card
+// stocker and an RFID reader, on a serial port of picodaemon.exe, the daemon the cabinet's game.bat
+// starts beside the game. The game reaches the daemon by shared memory (zmShare00000532); without it,
+// error 5101 "no answer from the card reader-writer" after the coin. windowsloader starts picodaemon
+// too (launcher.cpp, the companions) and plays the unit here, read in picodaemon.exe:
 //   picodaemon -> unit  STX, length (the data's + 6), command, 0, 0, 0, data, ETX, the XOR of the
 //                       bytes from the length to ETX (+0x404850); the unit answers ACK
 //   picodaemon -> unit  ENQ (+0x404710); the unit answers STX, length, then that many bytes: the
 //                       command, its three status bytes (R the card, P the printer, S the unit),
 //                       the data, ETX and the XOR
-// No card is ever inserted. R is a bit field here: picodaemon keeps it for the game (+0x4010e0:
-// bits 0-1 a card inside) and, after an eject, waits for its bits 0-4 to clear, the card taken
-// (+0x402696): 0x20 is no card, 0x30 ('0') would be a card at the slot. P and S are '0' (no error,
-// no job), no data. After an eject (0x80) the game says "take your card": the card stays 2 s at
-// the slot (0x34), then is taken. A read (0x33) waits for a card (S '4') until the game cancels it:
-// read as done, it would be an empty card (error 5110, "the card's version differs").
+// R (picodaemon +0x40150f): bit 5 the stocker has cards, bits 0-1 a card in the unit, bit 4 a card at
+// the slot; after an eject it waits for bits 0-4 to clear, the card taken (+0x404f28). S '0' done,
+// '3' busy, '4' nothing came (a card asked for and none put in), '2' an error (+0x401680).
+//
+// The card (Initial D 8, picodaemon +0x4027c0, +0x403160): an RFID memory of 256 blocks of 8 bytes,
+// 2 KB, the player's whole save: page 0 (blocks 0-15) the header, pages 1-15 the data. The RFID
+// commands go in the unit's command D1, their first byte the RFID command (+0x401850); the answer's
+// data starts with a result code, then that command's bytes, which picodaemon finds at its shared
+// memory +0x86. Result codes (+0x401b6c): 0x2B done; 0x3A done "0x89" (a write); 0x8B done with a
+// 16-bit block pointer; 0x1A "0x88" no card.
+//   4D + 8 bytes         request: the card's type (2 bytes), a word and its 32-bit serial
+//   2D + 4 bytes         select one card among several (the anticollision, below)
+//   0D + block (16 bits) read 16 blocks (0x80 bytes) from that block
+//   ED                   the write pointer back to block 0
+//   8D + count (16 bits) the write pointer moved on by count blocks, answered with where it is
+//   CD + 8 bytes         write a block at the pointer, which moves on by one
+// The card's authentication (+0x402a70) asks the card about 40 values drawn from its serial and two
+// keys, and takes the one value the card answers: a cryptographic check of a real card. Here, in
+// picodaemon's own process, that step is done by hand (pico_card_auth): the card is ours.
+//
+// Where the card lives: on the server, as Initial D Zero's or IDAC's profile. The card is only the
+// player's Aime access code ([Game.initiald8] AIME_ACCESS_CODE): Insert puts that player's card in
+// the unit (its 2 KB asked for at ArcServer, GET /id8/card/<code>); a player without a card buys one
+// in the game: the stocker's next card is a blank one, the game writes it, and the card ejected is
+// sent to ArcServer (PUT) under that access code. A copy is kept beside the game (cards\<code>.bin),
+// read when the server cannot be reached (TITLE_SERVER LOCAL: only that copy).
+// No access code set (AIME_ACCESS_CODE empty, the default): no card is ever put in, Insert does
+// nothing, the player plays as a guest (or buys a card: a new access code is then made for it and
+// written to the settings file, so that nobody else's card is ever loaded or overwritten).
 
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "game.h"
+#include "hooks.h"
 #include "log.h"
+#include "nfcreader.h"
+#include "settings.h"
 #include "vdev.h"
 
 #define STX 0x02
@@ -41,13 +69,383 @@
 #define ENQ 0x05
 #define ACK 0x06
 
-static unsigned char g_in[512], g_out[512];
+#define CARD_SIZE 2048
+#define BLOCK 8
+#define BLOCKS (CARD_SIZE / BLOCK)
+
+// R: the stocker has cards, plus where the card is
+#define R_STOCKER 0x20
+#define R_INSIDE 0x03
+#define R_SLOT 0x10
+
+static unsigned char g_in[512], g_out[1024];
 static int g_inLength, g_outLength;
 static unsigned char g_command; // the last command acknowledged, answered at the next ENQ
+static unsigned char g_data[300]; // its data
+static int g_dataLength;
 static int g_pending;
-static DWORD g_ejected; // when the last eject was asked, 0 when none
 static CRITICAL_SECTION g_lock;
 
+// The card at the RFID reader: the player's (put in by Insert), or else the stocker's next one, blank
+static unsigned char g_card[CARD_SIZE];
+static int g_cardPlayer;          // the player's card, not the stocker's
+static int g_cardInside;          // the player's card is in the unit (R)
+static int g_cardDirty;           // written since it was last saved
+static DWORD g_lastWrite;         // when the game last wrote a block
+static char g_cardCode[24];       // the access code the card belongs to
+static unsigned g_pointer;        // the write pointer, in blocks
+static DWORD g_ejected;           // when the last eject was asked, 0 when none
+static volatile LONG g_insertHeld;
+
+static const char *SECTION = "Game.initiald8";
+static const char *ROUTE = "id8"; // ArcServer's /id8/card or /id7/card: Initial D 7 has its own save
+
+// ------------------------------------------------------------------------------
+// The blank card the stocker hands over: the header picodaemon takes for a card to issue (+0x4027c0
+// compares the 8 bytes at 0x10 with "BYY " and "BML "; with the AA 55 marker, the four F0FF words
+// and "InitialD" it keeps it as a dispensed card, result 4), the rest of its memory erased
+// ------------------------------------------------------------------------------
+static void blank_card(void)
+{
+    memset(g_card, 0xff, sizeof g_card);
+    memset(g_card, 0, 0x40);
+    memcpy(g_card + 0x10, "BML ", 4);
+    for (int i = 0x30; i < 0x38; i += 2)
+    {
+        g_card[i] = 0xff;
+        g_card[i + 1] = 0xf0;
+    }
+    memcpy(g_card + 0x40, "InitialD", 8);
+    g_card[0x48] = 0xaa;
+    g_card[0x49] = 0x55;
+    g_cardPlayer = 0;
+    g_cardDirty = 0;
+    g_pointer = 0;
+}
+
+// ------------------------------------------------------------------------------
+// The player's access code and ArcServer
+// ------------------------------------------------------------------------------
+// The real reader's card's access code, when CARD_READER chose one (nfcreader.h): the card put on it
+static char g_realCode[24];
+// The access code made for a card bought with none set (new_code), until the settings file has it
+static char g_newCode[24];
+
+// The player's access code, 20 digits; "" when none is set: a guest, no card of anybody's put in
+static void access_code(char *out, size_t size)
+{
+    char raw[64];
+    if (g_realCode[0])
+        snprintf(raw, sizeof raw, "%s", g_realCode);
+    else if (g_newCode[0])
+        snprintf(raw, sizeof raw, "%s", g_newCode);
+    else
+    {
+        wl_settings_get(SECTION, "AIME_ACCESS_CODE", "", raw, sizeof raw);
+    }
+    size_t n = 0;
+    for (const char *p = raw; *p && n + 1 < size && n < 20; p++)
+        if (*p >= '0' && *p <= '9')
+            out[n++] = *p;
+    if (n == 0)
+    {
+        if (size)
+            out[0] = 0;
+        return;
+    }
+    while (n < 20 && n + 1 < size)
+        out[n++] = '0';
+    out[n] = 0;
+}
+
+// A card bought with no access code set: a new one for this player (5370 and 16 random digits),
+// written to the settings file so that Insert puts that card back in at the next game
+static void new_code(char *out, size_t size)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    unsigned long long x = (unsigned long long)t.QuadPart ^ ((unsigned long long)GetTickCount() << 32) ^ GetCurrentProcessId();
+    char code[24] = "5370";
+    for (int i = 4; i < 20; i++)
+    {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        code[i] = (char)('0' + x % 10);
+    }
+    code[20] = 0;
+    snprintf(g_newCode, sizeof g_newCode, "%s", code);
+    snprintf(out, size, "%s", code);
+    int saved = wl_settings_write(wl_settings_file(), SECTION, "AIME_ACCESS_CODE", code);
+    wl_log("card unit: no card number set: the card bought is kept under a new one, %s%s", code,
+           saved ? " (written to the settings file, AIME_ACCESS_CODE)" : " (the settings file could not be written: note it down)");
+}
+
+static int server_on(void)
+{
+    char v[32];
+    wl_settings_get(SECTION, "TITLE_SERVER", "ARTEMIS", v, sizeof v);
+    return _stricmp(v, "LOCAL") != 0;
+}
+
+// One HTTP/1.0 request to ArcServer (TITLE_HOST:TITLE_PORT, the game's own server): the status, the
+// body in out (its length in *outLength); -1 when the server cannot be reached. Out of windowsloader's
+// own network rules (wl_busy): picodaemon itself never goes out.
+static int http(const char *method, const char *path, const unsigned char *body, int bodyLength, unsigned char *out, int outSize,
+                int *outLength)
+{
+    char host[128], port[16];
+    wl_settings_get(SECTION, "TITLE_HOST", "srv.idac.legitech.ovh", host, sizeof host);
+    wl_settings_get(SECTION, "TITLE_PORT", "8088", port, sizeof port);
+    if (outLength)
+        *outLength = 0;
+    wl_busy_enter();
+    int status = -1;
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    struct addrinfo hints = {0}, *ai = NULL;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (!getaddrinfo(host, port, &hints, &ai) && ai)
+    {
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        DWORD timeout = 5000;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof timeout);
+        if (s != INVALID_SOCKET && !connect(s, ai->ai_addr, (int)ai->ai_addrlen))
+        {
+            char head[512];
+            int n = snprintf(head, sizeof head,
+                             "%s %s HTTP/1.0\r\nHost: %s\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+                             method, path, host, bodyLength);
+            int ok = send(s, head, n, 0) == n;
+            if (ok && bodyLength > 0)
+                ok = send(s, (const char *)body, bodyLength, 0) == bodyLength;
+            static char reply[CARD_SIZE + 2048];
+            int got = 0, r;
+            while (ok && got < (int)sizeof reply && (r = recv(s, reply + got, (int)sizeof reply - got, 0)) > 0)
+                got += r;
+            int code;
+            if (got > 12 && sscanf_s(reply, "HTTP/%*d.%*d %d", &code) == 1)
+            {
+                status = code;
+                const char *end = NULL;
+                for (int i = 0; i + 3 < got; i++)
+                    if (!memcmp(reply + i, "\r\n\r\n", 4))
+                    {
+                        end = reply + i + 4;
+                        break;
+                    }
+                if (end && out && outLength)
+                {
+                    int length = got - (int)(end - reply);
+                    if (length > outSize)
+                        length = outSize;
+                    memcpy(out, end, length);
+                    *outLength = length;
+                }
+            }
+        }
+        if (s != INVALID_SOCKET)
+            closesocket(s);
+        freeaddrinfo(ai);
+    }
+    wl_busy_leave();
+    return status;
+}
+
+static void local_path(const char *code, char *out, size_t size)
+{
+    char dir[MAX_PATH];
+    DWORD n = GetModuleFileNameA(NULL, dir, sizeof dir);
+    while (n && dir[n - 1] != '\\')
+        n--;
+    dir[n] = 0;
+    char cards[MAX_PATH];
+    snprintf(cards, sizeof cards, "%scards", dir);
+    CreateDirectoryA(cards, NULL);
+    snprintf(out, size, "%s\\%s.bin", cards, code);
+}
+
+static int local_read(const char *code, unsigned char *card)
+{
+    char path[MAX_PATH];
+    local_path(code, path, sizeof path);
+    FILE *f = NULL;
+    if (fopen_s(&f, path, "rb") || !f)
+        return 0;
+    int n = (int)fread(card, 1, CARD_SIZE, f);
+    fclose(f);
+    return n == CARD_SIZE;
+}
+
+static void local_write(const char *code, const unsigned char *card)
+{
+    char path[MAX_PATH];
+    local_path(code, path, sizeof path);
+    FILE *f = NULL;
+    if (fopen_s(&f, path, "wb") || !f)
+        return;
+    fwrite(card, 1, CARD_SIZE, f);
+    fclose(f);
+}
+
+// The card ejected, written since it came in: kept on the server and beside the game
+struct CardSave
+{
+    char code[24];
+    unsigned char card[CARD_SIZE];
+    LONG seq;
+};
+
+// The saves one at a time, a newer one never overwritten by an older one finishing late
+static CRITICAL_SECTION g_saveLock;
+static volatile LONG g_saveSeq, g_savedSeq;
+
+static DWORD WINAPI save_thread(LPVOID p)
+{
+    CardSave *s = (CardSave *)p;
+    EnterCriticalSection(&g_saveLock);
+    if (s->seq < g_savedSeq)
+    {
+        LeaveCriticalSection(&g_saveLock);
+        free(s);
+        return 0;
+    }
+    g_savedSeq = s->seq;
+    local_write(s->code, s->card);
+    if (server_on())
+    {
+        char path[64];
+        snprintf(path, sizeof path, "/%s/card/%s", ROUTE, s->code);
+        int status = http("PUT", path, s->card, CARD_SIZE, NULL, 0, NULL);
+        wl_log("card unit: card %s sent to ArcServer -> %d%s", s->code, status, status == 200 ? "" : " (kept beside the game only)");
+    }
+    else
+        wl_log("card unit: card %s kept beside the game (TITLE_SERVER LOCAL)", s->code);
+    LeaveCriticalSection(&g_saveLock);
+    free(s);
+    return 0;
+}
+
+// The card in the unit as it is now, saved under its owner's access code (the player's card) or the
+// player's (the stocker's card being written: a card just bought). Called with g_lock held.
+static void save_card(const char *why)
+{
+    CardSave *s = (CardSave *)malloc(sizeof *s);
+    if (g_cardPlayer)
+        snprintf(s->code, sizeof s->code, "%s", g_cardCode);
+    else
+    {
+        access_code(s->code, sizeof s->code);
+        if (!s->code[0])
+            new_code(s->code, sizeof s->code);
+        // The card just bought is this player's from now on
+        snprintf(g_cardCode, sizeof g_cardCode, "%s", s->code);
+    }
+    memcpy(s->card, g_card, CARD_SIZE);
+    s->seq = InterlockedIncrement(&g_saveSeq);
+    g_cardDirty = 0;
+    wl_log("card unit: card %s saved (%s)", s->code, why);
+    CloseHandle(CreateThread(NULL, 0, save_thread, s, 0, NULL));
+}
+
+// The card saved while it is still in the unit too, 3 s after the game's last write: a game closed
+// or crashed before the eject keeps its race
+static DWORD WINAPI autosave_thread(LPVOID)
+{
+    for (;;)
+    {
+        Sleep(500);
+        EnterCriticalSection(&g_lock);
+        if (g_cardDirty && GetTickCount() - g_lastWrite > 3000)
+            save_card("written, still in the unit");
+        LeaveCriticalSection(&g_lock);
+    }
+}
+
+// Insert: the player's card into the unit, its 2 KB from the server (or the copy beside the game)
+static DWORD WINAPI insert_thread(LPVOID)
+{
+    char code[24];
+    access_code(code, sizeof code);
+    if (!code[0])
+    {
+        wl_log("card unit: Insert: no card number set (AIME_ACCESS_CODE empty): no card put in, the player plays as a guest");
+        InterlockedExchange(&g_insertHeld, 0);
+        return 0;
+    }
+    unsigned char *card = (unsigned char *)malloc(CARD_SIZE);
+    int found = 0;
+    if (server_on())
+    {
+        char path[64];
+        int length = 0;
+        snprintf(path, sizeof path, "/%s/card/%s", ROUTE, code);
+        int status = http("GET", path, NULL, 0, card, CARD_SIZE, &length);
+        wl_log("card unit: card %s asked at ArcServer -> %d (%d bytes)", code, status, length);
+        if (status == 200 && length == CARD_SIZE)
+            found = 1;
+        else if ((found = local_read(code, card)) != 0)
+            wl_log("card unit: card %s taken from the copy beside the game", code);
+    }
+    else
+        found = local_read(code, card);
+    EnterCriticalSection(&g_lock);
+    if (found)
+    {
+        memcpy(g_card, card, CARD_SIZE);
+        snprintf(g_cardCode, sizeof g_cardCode, "%s", code);
+        g_cardPlayer = 1;
+        g_cardInside = 1;
+        g_cardDirty = 0;
+        g_pointer = 0;
+        g_ejected = 0;
+        wl_log("card unit: card %s put in", code);
+    }
+    else
+        wl_log("card unit: %s has no Initial D 8 card yet: buy one in the game (it will be kept under that number)", code);
+    LeaveCriticalSection(&g_lock);
+    free(card);
+    InterlockedExchange(&g_insertHeld, 0);
+    return 0;
+}
+
+static DWORD WINAPI key_thread(LPVOID)
+{
+    int was = 0;
+    wl_nfc_set_section(SECTION);
+    for (;;)
+    {
+        // A real card (CARD_READER): put on the PC's reader, it is put in the unit as Insert puts the
+        // emulated one, under its access code (an Aime's, or made of a FeliCa's IDm as ArcServer does)
+        if (wl_nfc_mode() != WL_NFC_EMULATED)
+        {
+            static unsigned last;
+            WlNfcCard c;
+            if (wl_nfc_card(&c) && c.serial != last && !g_cardInside && InterlockedExchange(&g_insertHeld, 1) == 0)
+            {
+                last = c.serial;
+                char digits[21];
+                wl_nfc_access_digits(&c, digits);
+                snprintf(g_realCode, sizeof g_realCode, "%s", digits);
+                wl_log("card unit: real card %s on the reader: put in", digits);
+                CloseHandle(CreateThread(NULL, 0, insert_thread, NULL, 0, NULL));
+            }
+            Sleep(100);
+            continue;
+        }
+        int held = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+        if (held && !was && !g_cardInside && InterlockedExchange(&g_insertHeld, 1) == 0)
+            CloseHandle(CreateThread(NULL, 0, insert_thread, NULL, 0, NULL));
+        was = held;
+        Sleep(50);
+    }
+}
+
+// ------------------------------------------------------------------------------
+// The unit
+// ------------------------------------------------------------------------------
 static void queue(const unsigned char *bytes, int n)
 {
     if (g_outLength + n <= (int)sizeof g_out)
@@ -57,16 +455,117 @@ static void queue(const unsigned char *bytes, int n)
     }
 }
 
+// The card ejected: the player's (or the stocker's, once written: a card just bought) leaves the
+// unit; a written one is saved under the player's access code
+static void eject(void)
+{
+    g_ejected = GetTickCount();
+    // "BML " at 0x10 is the card's stock marker: it stays once the game has written its save
+    if (g_cardDirty)
+        save_card("ejected");
+    else
+        wl_log("card unit: card ejected%s", g_cardPlayer ? " (nothing new to save)" : "");
+    g_cardInside = 0;
+    blank_card();
+}
+
+// An RFID command (in D1): the answer's data, its result code first
+static int rfid(const unsigned char *d, int n, unsigned char *a)
+{
+    unsigned char cmd = n > 0 ? d[0] : 0;
+    switch (cmd)
+    {
+    case 0x4D: // request: the card's type, a word, its serial
+    {
+        unsigned serial = 0x49443800;
+        for (int i = 0; g_cardCode[i]; i++)
+            serial = serial * 31 + (unsigned char)g_cardCode[i];
+        a[0] = 0x2B;
+        a[1] = 0x00;
+        a[2] = 0x01;
+        a[3] = 0x00;
+        a[4] = 0x01;
+        a[5] = (unsigned char)(serial >> 24);
+        a[6] = (unsigned char)(serial >> 16);
+        a[7] = (unsigned char)(serial >> 8);
+        a[8] = (unsigned char)serial;
+        return 9;
+    }
+    case 0x0D: // read 16 blocks
+    {
+        unsigned block = n >= 3 ? (unsigned)(d[1] << 8 | d[2]) : 0;
+        a[0] = 0x2B;
+        for (int i = 0; i < 0x80; i++)
+        {
+            unsigned at = block * BLOCK + i;
+            a[1 + i] = at < CARD_SIZE ? g_card[at] : 0xff;
+        }
+        return 0x81;
+    }
+    case 0xED: // the write pointer to block 0
+        g_pointer = 0;
+        a[0] = 0x3A;
+        return 1;
+    case 0x8D: // the write pointer moved on
+    {
+        unsigned count = n >= 3 ? (unsigned)(d[1] << 8 | d[2]) : 0;
+        g_pointer += count;
+        a[0] = 0x8B;
+        a[1] = (unsigned char)(g_pointer >> 8);
+        a[2] = (unsigned char)g_pointer;
+        return 3;
+    }
+    case 0xCD: // write a block
+        if (n >= 9 && g_pointer < BLOCKS)
+        {
+            memcpy(g_card + g_pointer * BLOCK, d + 1, BLOCK);
+            g_cardDirty = 1;
+            g_lastWrite = GetTickCount();
+            static int logged;
+            if (logged++ < 600)
+                wl_log("card unit: block %u written", g_pointer);
+            g_pointer++;
+        }
+        a[0] = 0x3A;
+        return 1;
+    default: // the reader's own commands (carrier, select, settings): done
+        a[0] = 0x2B;
+        a[1] = 0;
+        a[2] = 0;
+        return 3;
+    }
+}
+
 static void answer(unsigned char command)
 {
-    unsigned char card = 0x20;
+    unsigned char card = R_STOCKER;
     if (g_ejected && GetTickCount() - g_ejected < 2000)
-        card = 0x34;
-    unsigned char job = command == 0x33 ? '4' : '0';
-    unsigned char r[8] = {STX, 6, command, card, '0', job, ETX, 0};
-    for (int i = 1; i < 7; i++)
-        r[7] ^= r[i];
-    queue(r, sizeof r);
+        card |= R_SLOT;
+    else if (g_cardInside)
+        card |= R_INSIDE;
+    unsigned char job = '0';
+    if (command == 0x33 && !g_cardInside) // a card asked for: none put in
+        job = '4';
+    unsigned char extra[0x90];
+    int extraN = 0;
+    if (command == 0xD1)
+        extraN = rfid(g_data, g_dataLength, extra);
+    unsigned char r[0xa0];
+    int n = 0;
+    r[n++] = STX;
+    r[n++] = (unsigned char)(6 + extraN);
+    r[n++] = command;
+    r[n++] = card;
+    r[n++] = '0';
+    r[n++] = job;
+    for (int i = 0; i < extraN; i++)
+        r[n++] = extra[i];
+    r[n++] = ETX;
+    unsigned char sum = 0;
+    for (int i = 1; i < n; i++)
+        sum ^= r[i];
+    r[n++] = sum;
+    queue(r, n);
 }
 
 static BOOL unit_write(const void *buffer, DWORD size, DWORD *written, LONGLONG offset)
@@ -77,11 +576,15 @@ static BOOL unit_write(const void *buffer, DWORD size, DWORD *written, LONGLONG 
     for (DWORD i = 0; i < size; i++)
     {
         // Each ENQ is answered, the last command's state: picodaemon asks again while a command
-        // runs (the cleaning, 0xa0)
+        // runs (the cleaning, 0xa0). An RFID command's answer is made once (a write moves the pointer)
         if (g_inLength == 0 && b[i] == ENQ)
         {
             if (g_pending)
+            {
                 answer(g_command);
+                if (g_command == 0xD1)
+                    g_pending = 0;
+            }
             continue;
         }
         if (g_inLength == 0 && b[i] != STX)
@@ -92,18 +595,23 @@ static BOOL unit_write(const void *buffer, DWORD size, DWORD *written, LONGLONG 
         if (g_inLength >= 2 && g_inLength == g_in[1] + 2)
         {
             static int logged;
-            if (logged++ < 200)
+            if (g_in[2] != 0x20 && logged++ < 800)
             {
-                char hex[3 * 64 + 1];
+                char hex[3 * 24 + 1];
                 int n = 0;
-                for (int k = 0; k < g_inLength && k < 64; k++)
+                for (int k = 0; k < g_inLength && k < 24; k++)
                     n += snprintf(hex + n, sizeof hex - n, "%02x ", g_in[k]);
                 wl_log("card unit: command %02x: %s", g_in[2], hex);
             }
             g_command = g_in[2];
+            // STX, length, command, 3 bytes, data, ETX, XOR
+            g_dataLength = g_inLength - 8 > 0 ? g_inLength - 8 : 0;
+            if (g_dataLength > (int)sizeof g_data)
+                g_dataLength = sizeof g_data;
+            memcpy(g_data, g_in + 6, g_dataLength);
             g_pending = 1;
             if (g_command == 0x80)
-                g_ejected = GetTickCount();
+                eject();
             g_inLength = 0;
             unsigned char ack = ACK;
             queue(&ack, 1);
@@ -139,6 +647,56 @@ static DWORD unit_waiting(void)
 static WlVirtualDevice g_unit2 = {"COM2", NULL, unit_read, unit_write, unit_modem, unit_waiting};
 static WlVirtualDevice g_unit1 = {"COM1", NULL, unit_read, unit_write, unit_modem, unit_waiting};
 
+// ------------------------------------------------------------------------------
+// The card's authentication in picodaemon (Initial D 8's, +0x402a70, thiscall, no argument): its
+// anticollision and cryptographic check replaced by what it leaves once the card answered: block 0
+// read into the shared memory (+0x86), its word at 0x2c (big-endian) at +0x1c, the value chosen at
+// this+0x120 and the check's result (2, one of the values it accepts: (n + 4) % 6 == 0) at +2
+// ------------------------------------------------------------------------------
+typedef int(__fastcall *PicoRead)(void *self, void *edx, int block);
+static PicoRead g_picoRead;
+
+static int __fastcall pico_card_auth(unsigned char *self, void *edx)
+{
+    int r = g_picoRead(self, edx, 0);
+    if (r)
+        return r;
+    unsigned char *shared = *(unsigned char **)(self + 0x110);
+    const unsigned char *w = shared + 0x86 + 0x2c;
+    *(unsigned *)(shared + 0x1c) = (unsigned)w[0] << 24 | (unsigned)w[1] << 16 | (unsigned)w[2] << 8 | w[3];
+    *(unsigned *)(self + 0x120) = 1;
+    shared[2] = 2;
+    static int logged;
+    if (logged++ < 20)
+        wl_log("card unit: the card's authentication taken as passed");
+    return 0;
+}
+
+static void pico_hooks(void)
+{
+    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+    static const unsigned char authWas[] = {0x55, 0x8B, 0xEC, 0x6A, 0xFF, 0x68};
+    static const unsigned char readWas[] = {0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10};
+    unsigned char *auth = base + 0x2a70, *read = base + 0x2220;
+    if (memcmp(auth, authWas, sizeof authWas) || memcmp(read, readWas, sizeof readWas))
+    {
+        wl_log("card unit: not Initial D 8's picodaemon: the card's authentication left as it is");
+        return;
+    }
+    g_picoRead = (PicoRead)read;
+    void *unused = NULL;
+    wl_hook_code(auth, (void *)pico_card_auth, &unused, "picodaemon's card authentication (+0x402a70)");
+}
+
+// picodaemon waits on its own between the unit's answers (about 100 ms before each ENQ, 500 ms per
+// page read): made for the real unit's motor and radio, it read Initial D 6's and 7's card in some
+// 20 s. The emulated unit answers at once, so its waits are cut to a tenth.
+static void(WINAPI *opico_Sleep)(DWORD);
+static void WINAPI pico_Sleep(DWORD ms)
+{
+    opico_Sleep(ms >= 50 && ms <= 1000 ? ms / 10 : ms);
+}
+
 int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title)
 {
     const wchar_t *base = wcsrchr(exePath, L'\\');
@@ -147,19 +705,57 @@ int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title
         return 0;
     *name = "picodaemon";
     *title = "picodaemon (Initial D card reader-writer)";
-    wl_log("game: the card reader-writer's daemon (picodaemon.exe), no card inserted");
     // Its writes with the game's, in the write folder (WRITE_DIR\initiald6, 7 or 8, ringedge.cpp's
     // names): the game is told by the launcher, its program's gameid (Initial D 6's decrypted
     // program, id6_dump_.exe, has none)
     const wchar_t *game = wl_game_companion_of();
+    int id8 = 0;
     if (game && (wcsstr(game, L"SBUU") || wcsstr(game, L"id6_dump")))
+    {
+        // Initial D 6: the same picodaemon as Initial D 7's, its card on the server under its own name
         wl_game_set_write_name("initiald6");
+        SECTION = "Game.initiald6";
+        ROUTE = "id6";
+        id8 = 1;
+    }
     else if (game && wcsstr(game, L"SBYD"))
+    {
+        // Initial D 7's picodaemon authenticates the card with the unit itself (a 2D select carrying
+        // the value worked out from its serial, +0x4022E0), which the emulated unit takes as it is:
+        // only Initial D 8's needs pico_hooks. Its card on the server under its own name.
         wl_game_set_write_name("initiald7");
+        SECTION = "Game.initiald7";
+        ROUTE = "id7";
+        id8 = 1;
+    }
     else if (game && wcsstr(game, L"SBZZ"))
+    {
         wl_game_set_write_name("initiald8");
+        id8 = 1;
+    }
     InitializeCriticalSection(&g_lock);
+    InitializeCriticalSection(&g_saveLock);
+    blank_card();
     wl_vdev_register(&g_unit2);
     wl_vdev_register(&g_unit1);
+    if (id8)
+    {
+        char code[24];
+        access_code(code, sizeof code);
+        if (!strcmp(ROUTE, "id8"))
+            pico_hooks();
+        if (wl_patch_iat(GetModuleHandleW(NULL), "kernel32.dll", "Sleep", (void *)pico_Sleep, (void **)&opico_Sleep))
+            wl_log("card unit: picodaemon's waits between the unit's answers cut to a tenth");
+        CloseHandle(CreateThread(NULL, 0, key_thread, NULL, 0, NULL));
+        CloseHandle(CreateThread(NULL, 0, autosave_thread, NULL, 0, NULL));
+        if (code[0])
+            wl_log("game: the card reader-writer's daemon (picodaemon.exe): Insert puts card %s in (%s)", code,
+                   server_on() ? "kept on ArcServer" : "kept beside the game");
+        else
+            wl_log("game: the card reader-writer's daemon (picodaemon.exe): no card number set (AIME_ACCESS_CODE): "
+                   "guest play, Insert puts no card in");
+    }
+    else
+        wl_log("game: the card reader-writer's daemon (picodaemon.exe), no card inserted");
     return 1;
 }

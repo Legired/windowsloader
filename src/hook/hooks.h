@@ -145,6 +145,7 @@ const wchar_t *wl_files_write_path(const wchar_t *path, wchar_t *buf, size_t siz
 // A program the game starts that windowsloader plays itself (Daytona's InpWrapper.exe, its
 // parallel port helper): returns 1 when the module took it over. The game is still told the
 // program did not start; nothing reaches Windows.
+// 1: played by the module, not started; 2: started as it is (a daemon of the game's folder)
 typedef int (*WlProcessHandler)(const char *app, const char *cmd);
 void wl_system_set_process_handler(WlProcessHandler fn);
 
@@ -180,6 +181,20 @@ int wl_netenv_resolve(const char *host, unsigned *ip);
 // The game's broadcasts (x.x.x.255) sent to 127.0.0.1 instead, the same port: a game whose cabinets
 // elect a host by broadcast hears itself and becomes the host, nothing leaves the PC
 void wl_system_loopback_broadcast(int on);
+// The game's broadcasts sent to the address target gives (network order, 0 for none), the same port:
+// a shop's server found by broadcast, on the user's server
+void wl_system_broadcast_to(unsigned long (*target)(void));
+// A port the game dials (UDP or TCP) taken to another on the same address, for a game whose servers
+// share another game's ports on the title host (Initial D 7 on Initial D 8's, opened already)
+void wl_system_port_map(unsigned short from, unsigned short to);
+unsigned short wl_system_mapped_port(unsigned short port); // network order in and out
+// An address of the local network the game may connect to (a server the user named), network order
+void wl_system_allow_address(unsigned long ip, const char *why);
+// A test of the addresses the game may reach besides those, asked when one is first refused
+void wl_system_allow_check(int (*check)(unsigned long ip));
+int wl_system_address_allowed(unsigned long ip); // wl_system_allow_address's, or the check's
+// The game's WinHTTP connections let out (the game online on a server the user named)
+void wl_system_allow_winhttp(const char *why);
 // A UDP socket's connect that only asks for its card (Wangan Midnight's to 8.8.8.8:0), made by the
 // link's connect (link.cpp): 1 when taken so, its getsockname then the cabinet's card's address
 int wl_system_udp_probe(UINT_PTR s, const struct sockaddr *a, int len);

@@ -113,6 +113,17 @@ Fonctions :
   (session UDP 3074) ; course rapide à deux réussie : « EN ATTENTE D'UN CONCURRENT… »
   sur la première, la seconde appuie sur Start pendant son décompte (environ 15 s ; plus tard ou avant, chacune court
   seule), même circuit, 6 voitures, chacune voit l'autre.
+- Link automatique ✅ sur ce PC, ⏳ sur les bornes (03/12) : `LINK = AUTO`, sans adresse ni numéro à écrire.
+  Lu dans Rally.exe : `CabinetID` vient de `Rally\config.ini` ([Network], +0x252dd7), pas de ShellData.ini
+  (windowsloader remplaçait celui de ShellData, jamais lu : chaque borne gardait celui de son config.ini) ;
+  le plus petit numéro héberge tout de suite, les autres attendent (numéro + 3) s puis ne rejoignent qu'une
+  session d'un numéro plus petit (+0x2598d0, +0x259540, +0x259bf3) : pas d'anneau, il faut seulement des
+  numéros différents. Chaque borne lancée en AUTO s'annonce par diffusion UDP 50765 (« WLLINK1
+  Game.segarally3 … »), écoute 2,5 s et prend le plus petit numéro libre de 1 à 4 (en même temps : dans
+  l'ordre des adresses), puis continue à s'annoncer chaque seconde : une borne lancée plus tard est ajoutée
+  aux autres. Seul, CabinetID = 1. Essayé sur ce PC (le jeu refuse une 2e copie, découverte seulement) : deux
+  lancées à 1 s d'écart → 1 et 2, une 3e plus tard → 3, puis 1 et 2 fermées, une nouvelle → 1 ; CabinetID
+  donné au jeu. Choix SOLO / LAN au lancement : IDSeatLauncher `sr3.ini` (`--set Game.LINK=OFF|AUTO`).
 
 ## Daytona Championship USA (2017) et New Season Edition (2019)
 
@@ -2018,6 +2029,12 @@ le CRC32 de son `sdaemon.exe` (le même nom partout), chacune de ses adresses v�
   arrière : frein, Boost valide) gardé à la relance, attract ✅ ; course ✅ (bornes).
 - Dirty Drivin' (2011, 1.14) : clavier de développement et monnayeur du jeu ; écran virtuel 1360x768 et arguments
   `-WinPC -Windowed -r 1360x768` ; attract ✅ (sa recherche de la clé HASP passe seule en 13 s) ; course ✅ (bornes).
+  Link automatique ✅ sur ce PC, ⏳ sur les bornes (03/12) : `[Game.dirtydrivin] LINK = AUTO` (ou la liste des
+  adresses) ; son `Network.MachineId` (0 réseau coupé, 1 à 8 le joueur, deux pareils : « ID conflict ») est le
+  numéro de la borne : la valeur par défaut de sa table de réglages (CLocalSettingsNetwork, +0x7bddd8) et une
+  ligne de `LocalSettings.txt` qui le donne, lue avec le nôtre. Essayé sur ce PC : deux copies en AUTO ont pris 1
+  et 2, la seconde a ouvert UDP 9000 et 9002 (BasePort + son numéro) et envoyé sa découverte à l'autre ; en
+  `LINK = OFF`, MachineId 0 et aucun port réseau ouvert. Deux copies ne tournent pas ensemble sur un PC.
 - Cars (2012) et Batman (2013) : carte RIO derrière libusb0. Cars : étalonnage, attract ✅, course ✅ (bornes). Batman :
   mission et course ✅, retour de force ✅ (suit le volant), image étirée à sa place ✅ (sa fenêtre d'affichage
   gardée à la taille voulue).

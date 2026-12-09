@@ -42,12 +42,38 @@ const WlOptionChoice g_wlCameraChoicesBase[] = {
         "CAMERA_PICTURE", g_wlCameraPictureLabel, g_wlCameraPictureHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL                              \
     }
 
+// The real card reader (src/hook/nfcreader.cpp, nfcreader.h): its options in every card game's table
+const char g_wlNfcLabel[] = WL_N("Lecteur de cartes");
+const char g_wlNfcHelp[] =
+    WL_N("Émulé : la carte des options du jeu, posée par Insert (ou P1_Card). Les autres : une vraie carte (Aime, Banapass, FeliCa) "
+         "posée sur un vrai lecteur du PC : PC/SC (ACR122U, Sony RC-S300 ou RC-S380...), une carte PN532 sur un port série, ou un "
+         "lecteur Aime de Sega (ou Arduino) sur un port série. Pris au prochain lancement.");
+const char g_wlNfcDeviceLabel[] = WL_N("Nom du lecteur ou port série");
+const char g_wlNfcDeviceHelp[] =
+    WL_N("PC/SC : une partie du nom du lecteur (ACR122), vide pour le premier trouvé. PN532 et lecteur Sega : son port, COM5 (COM5:38400 "
+         "pour une autre vitesse que 115200). Pris au prochain lancement.");
+const WlOptionChoice g_wlNfcChoices[] = {
+    {"EMULATED", WL_N("Carte émulée (Insert)")},
+    {"PCSC", WL_N("Vrai lecteur PC/SC")},
+    {"PN532", WL_N("Vrai lecteur PN532 (port série)")},
+    {"SEGA", WL_N("Vrai lecteur Aime de Sega (port série)")},
+    {NULL, NULL},
+};
+
 // The screen told to a game that refuses a small one (src/hook/vscreen.cpp, vscreen.h)
 static const char g_vscreenLabel[] = WL_N("Écran annoncé au jeu");
 static const char g_vscreenHelp[] =
     WL_N("La taille d'écran que le jeu croit avoir, pour un écran plus petit qu'il ne l'accepte (un CRT en 512x384 ou 1024x384 : « The current "
          "resolution is too low »). AUTO : sa taille minimale, seulement quand l'écran est plus petit ; une taille (1280x720) : toujours "
          "elle ; OFF : l'écran réel. Son image est mise ensuite sur l'écran réel selon les réglages d'affichage.");
+// rtprofiles.cpp's: the Raw Thrills profiles opened by an Aime card
+static const char g_aimeCodeHelp[] =
+    WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : quand le jeu laisse le joueur se "
+         "connecter, il ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil.");
+static const char g_arcserverHelp[] =
+    WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
+         "profils restent sur ce PC. Pris au prochain lancement.");
+
 #define VSCREEN_OPTION {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "AUTO", 1, NULL}
 
 // alls.cpp's
@@ -62,6 +88,27 @@ static const WlOptionChoice g_swdcCabinets[] = {
     {"MINI", WL_N("MiniCabinet")},
     {NULL, NULL},
 };
+
+static const WlOptionChoice g_titleServers[] = {
+    {"LOCAL", WL_N("Local (windowsloader)")},
+    {"ARTEMIS", WL_N("Artemis")},
+    {NULL, NULL},
+};
+
+// The emulated Sega servoboard's strength for this game (servoboard.cpp): its full strength, and this
+// game's own gain, the default for its torques as measured on the cabinet
+static const char g_sbFullLabel[] = WL_N("Carte moteur à pleine force");
+static const char g_sbFullHelp[] = WL_N("Coché : la carte moteur émulée donne toute sa force, quel que soit le plafond que le jeu lui "
+                                        "règle (la moitié sur une vraie borne récente, trop peu pour une carte Model 2/3 par "
+                                        "BackForceFeeder ou un volant du commerce). Décoché : comme njz3. Pris au prochain lancement.");
+static const char g_sbGainLabel[] = WL_N("Force du volant (couple et vibrations)");
+static const char g_sbGainHelp[] = WL_N("La force du couple et des vibrations de la carte moteur pour ce jeu, en %, avant les gains de "
+                                        "[ForceFeedback] et la Force de controls.ini (le ressort et l'amortissement n'en dépendent "
+                                        "pas). Le journal note le couple le plus fort que le jeu demande. Pris au prochain lancement.");
+#define WL_SERVOBOARD_OPTIONS(gain)                                                                \
+    {"FFB_FULL", g_sbFullLabel, g_sbFullHelp, WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL, NULL},  \
+    {"FFB_GAIN", g_sbGainLabel, g_sbGainHelp, WL_OPTION_INT, NULL, 0, 400, gain, 1, NULL, NULL}
+
 static const WlGameOption g_swdcOptions[] = {
     {"CABINET", WL_N("Type de borne"),
      WL_N("Cabinet : la borne complète, avec son tableau de bord (les boutons du volant, la vitesse) et sa carte LED, et leurs sorties "
@@ -70,13 +117,123 @@ static const WlGameOption g_swdcOptions[] = {
     {"LANGUAGE", WL_N("Langue des messages d'amdaemon"),
      WL_N("Les écrans d'erreur et d'avertissement de la plateforme (Error 4103...). Les textes du jeu restent en japonais."),
      WL_OPTION_CHOICE, g_allsLanguages, 0, 0, "ENGLISH", 1, NULL},
+    {"TITLE_SERVER", WL_N("Serveur titre"),
+     WL_N("LOCAL : ABaaS dans windowsloader. ARTEMIS : le jeu et Aime parlent à ton serveur (hôte et port ci-dessous, Aimedb :22345). "
+          "ALL.Net d'amdaemon reste local. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
+    {"TITLE_HOST", WL_N("Hôte du serveur"),
+     WL_N("IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+    {"TITLE_PORT", WL_N("Port du serveur"),
+     WL_N("Port HTTP du titre ABaaS, 80 en général. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"FREE_PLAY", WL_N("Jeu gratuit"),
+     WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
+          "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
+     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
+    WL_SERVOBOARD_OPTIONS("100"),
+    {"LINK", WL_N("Link en LAN (adresses des PC)"),
+     WL_N("AUTO : les bornes qui lancent le jeu se trouvent seules sur le réseau ; la première lancée est la principale. Sinon les "
+          "adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "
+          "Vide : la borne reste seule. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     VSCREEN_OPTION,
 };
+
+// Initial D Zero's: amdaemon's language, its server (ALL.Net, Aime and the UserDB, all on the same host) and
+// its Aime card, as SWDC's
 static const WlGameOption g_idzOptions[] = {
     {"LANGUAGE", WL_N("Langue des messages d'amdaemon"), WL_N("Les écrans d'erreur et d'avertissement de la plateforme."), WL_OPTION_CHOICE,
      g_allsLanguages, 0, 0, "ENGLISH", 1, NULL},
+    {"TITLE_SERVER", WL_N("Serveur"),
+     WL_N("ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : ALL.Net, Aime :22345 et la UserDB :10000 sur l'hôte "
+          "ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
+    {"TITLE_HOST", WL_N("Hôte du serveur"),
+     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+    {"TITLE_PORT", WL_N("Port du serveur"), WL_N("Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"FREE_PLAY", WL_N("Jeu gratuit"),
+     WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
+          "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
+     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
+    WL_SERVOBOARD_OPTIONS("100"),
 };
 
+// Initial D THE ARCADE's: the game's language, its cabinet (the DIP switches), its server, its card,
+// its motor's effects and its IndRun.dll's patches
+static const WlOptionChoice g_idacCultures[] = {
+    {"JA", WL_N("Japonais")},
+    {"EN", WL_N("Anglais")},
+    {NULL, NULL},
+};
+
+static const WlOptionChoice g_idacCabinets[] = {
+    {"DZERO", WL_N("Borne Initial D Zero (lecteur Aime 837-15286)")},
+    {"SWDC", WL_N("Borne SWDC (lecteur Aime 837-15396)")},
+    {NULL, NULL},
+};
+
+static const WlOptionChoice g_idacSeats[] = {
+    {"S", WL_N("Seul (une borne)")},
+    {"1", WL_N("Siège 1")},
+    {"2", WL_N("Siège 2")},
+    {"3", WL_N("Siège 3")},
+    {"4", WL_N("Siège 4")},
+    {NULL, NULL},
+};
+
+static const WlGameOption g_idacOptions[] = {
+    {"CULTURE", WL_N("Langue du jeu"), WL_N("Les textes du jeu (-culture=ja ou en). Pris au prochain lancement."), WL_OPTION_CHOICE, g_idacCultures, 0,
+     0, "JA", 1, NULL},
+    {"LANGUAGE", WL_N("Langue des messages d'amdaemon"), WL_N("Les écrans d'erreur et d'avertissement de la plateforme."), WL_OPTION_CHOICE,
+     g_allsLanguages, 0, 0, "ENGLISH", 1, NULL},
+    {"CABINET_TYPE", WL_N("Type de borne (DIP 2)"),
+     WL_N("Le meuble que le jeu croit avoir, et son lecteur de cartes : celui d'Initial D Zero ou celui de SWDC. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_idacCabinets, 0, 0, "DZERO", 1, NULL},
+    {"SEAT", WL_N("Siège (DIP 1, 3, 4 et 5)"),
+     WL_N("Seul : une borne sans les autres. 1 à 4 : sa place dans le magasin, chaque PC la sienne ; le siège 1 sert aussi de serveur de "
+          "livraison. Écrit dans le sysfile.dat d'AMFS. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_idacSeats, 0, 0, "S", 1, NULL},
+    {"FREE_PLAY", WL_N("Jeu gratuit"), WL_N("Décoché : une partie par pièce. Écrit dans le sysfile.dat d'AMFS. Pris au prochain lancement."),
+     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
+    {"TITLE_SERVER", WL_N("Serveur"),
+     WL_N("ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : ALL.Net, Aime :22345, le titre et le matching sur "
+          "l'hôte ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
+    {"TITLE_HOST", WL_N("Hôte du serveur"),
+     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+    {"TITLE_PORT", WL_N("Port du serveur"), WL_N("Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"FFB_CONSTANT", WL_N("Force du volant (couple)"),
+     WL_N("Le couple que la carte moteur demande, en % (100 : comme le jeu le demande). Pris au prochain lancement."), WL_OPTION_INT, NULL,
+     0, 400, "100", 1, NULL},
+    {"FFB_RUMBLE", WL_N("Vibrations"), WL_N("Les vibrations de la route et des chocs, en %. Pris au prochain lancement."), WL_OPTION_INT, NULL, 0,
+     400, "100", 1, NULL},
+    {"FFB_DAMPER", WL_N("Amortissement"), WL_N("La résistance du volant à sa rotation, en %. Pris au prochain lancement."), WL_OPTION_INT, NULL,
+     0, 400, "100", 1, NULL},
+    {"FFB_CENTERING", WL_N("Rappel au centre"),
+     WL_N("Avec l'amortissement, le volant ramené au centre comme sur une borne, en %. 0 : pas de rappel. Pris au prochain lancement."),
+     WL_OPTION_INT, NULL, 0, 400, "100", 1, NULL},
+    {"INDRUN_PATCH", WL_N("Patchs d'IndRun.dll (fichier spike)"),
+     WL_N("Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. "
+          "Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
+};
 // codemasters.cpp's
 static const WlGameOption g_showdownOptions[] = {
     {"CABINET", WL_N("Numéro de la borne (link)"),
@@ -148,23 +305,66 @@ static const WlGameOption g_gticlub3Options[] = {
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
 };
 
-// namco.cpp's
-static const WlGameOption g_wmmt5Options[] = {
-    {"HOLD_GEAR", WL_N("Garder le rapport"),
-     WL_N("Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."), WL_OPTION_BOOL, NULL, 0, 0, "false", 0, NULL},
-    {"CABINET", WL_N("Numéro de la borne (link)"),
-     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier)."),
-     WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},
-};
+// namco.cpp's Mario Kart DX and its AMAuthd (ALL.Net)
 #define MKDX_CABINET_OPTION                                                                                                             \
     {"CABINET", WL_N("Numéro de la borne (link)"),                                                                                      \
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, " \
           "dans le fichier)."),                                                                                                         \
      WL_OPTION_INT, NULL, 0, 4, "0", 1, NULL}
+
+#define MKDX_AUTH_OPTION                                                                                                                \
+    {"AUTH_SERVER", WL_N("Serveur ALL.Net (en ligne)"),                                                                                 \
+     WL_N("IP de ton serveur (ArcServer, ARTEMiS) pour AMAuthd, le démon d'authentification de la borne : naominet.jp lui est envoyé. " \
+          "Vide : le jeu reste hors ligne. Pris au prochain lancement."),                                                               \
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL}
+
+#define MKDX_CARD_OPTIONS                                                                                                                   {"BANAPASS_ACCESS_CODE", WL_N("Numéro de carte Banapass"),                                                                               WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),       WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},                                                                          {"BANAPASS_CHIP_ID", WL_N("Identifiant de puce Banapass"),                                                                               WL_N("32 chiffres hexadécimaux, l'identifiant de la puce de la carte."), WL_OPTION_TEXT, NULL, 0, 0,                                    "", 0, NULL}
+
+// The link's cabinets (read by mkdx_settings), as SWDC's: the same line on each PC
+#define MKDX_LINK_OPTION                                                                                                                \
+    {"LINK", WL_N("Link en LAN (adresses des PC)"),                                                                                     \
+     WL_N("Les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. "     \
+          "Vide ou OFF : la borne reste seule. AUTO : les bornes qui lancent le jeu se trouvent sur le réseau, la première lancée "      \
+          "est la 1. Chaque PC trouve sa place par son adresse. Pris au prochain lancement."),                                          \
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL}
+
 static const WlGameOption g_mkdxOptions[] = {
     MKDX_CABINET_OPTION,
+    MKDX_LINK_OPTION,
+    MKDX_AUTH_OPTION,
+    MKDX_CARD_OPTIONS,
+    WL_CARD_READER_OPTIONS,
     WL_CAMERA_OPTIONS,
+};
+
+
+// namco.cpp's Wangan Midnight 5 and 5 DX+: the link's cabinets as Mario Kart DX's (LINK = AUTO too,
+// read by wangan_link)
+#define WMMT_LINK_OPTIONS                                                                                                               \
+    {"HOLD_GEAR", WL_N("Garder le rapport"),                                                                                            \
+     WL_N("Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."), WL_OPTION_BOOL, \
+     NULL, 0, 0, "false", 0, NULL},                                                                                                     \
+    {"CABINET", WL_N("Numéro de la borne (link)"),                                                                                      \
+     WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, " \
+          "dans le fichier)."),                                                                                                         \
+     WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},                                                                                          \
+    MKDX_LINK_OPTION
+
+static const WlGameOption g_wmmt5Options[] = {
+    WMMT_LINK_OPTIONS,
+};
+
+// Wangan Midnight 6: Wangan 5's, and its Banapass reader (bngrw.dll, as Mario Kart DX 1.18's): the
+// emulated card or a real one (nfcreader.h)
+static const WlGameOption g_wmmt6Options[] = {
+    WMMT_LINK_OPTIONS,
+    MKDX_AUTH_OPTION, // online: AMAuthd (AMCUS) and the game server, ArcServer's Wangan module
+    MKDX_CARD_OPTIONS,
+    WL_CARD_READER_OPTIONS,
+};
+
+static const WlGameOption g_amauthdOptions[] = {
+    MKDX_AUTH_OPTION,
 };
 static const WlGameOption g_mkdx105Options[] = {
     MKDX_CABINET_OPTION,
@@ -172,9 +372,43 @@ static const WlGameOption g_mkdx105Options[] = {
      WL_N("Coché : NAMCAM et STEERING WHEEL REACTION (GAME OPTIONS du menu de test) mis à ON à chaque démarrage, sans changer le "
           "fichier des réglages du jeu. Décoché : les réglages du jeu tels qu'ils sont."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
+    WL_CARD_READER_OPTIONS,
     WL_CAMERA_OPTIONS,
 };
+// Initial D 8's shop network: the cabinet finds its server box by a broadcast to
+// 192.168.37.255:51457 (STORE_SERVER_PORT + 10, its "WatchReport"), then talks to the address that
+// answered; without a box it stays off the network (kSM_STORE_NETWORK_NG) and never asks ALL.Net.
+// The box's own program does not run off its platform: ARTEMIS sends the broadcast to TITLE_HOST
+// (ArcServer's titles/id8 answers as the box).
+static const WlOptionChoice g_id8Servers[] = {
+    {"LOCAL", WL_N("Hors ligne (windowsloader)")},
+    {"ARTEMIS", WL_N("Artemis / ArcServer")},
+    {NULL, NULL},
+};
 
+static const WlGameOption g_id8Options[] = {
+    {"TITLE_SERVER", WL_N("Serveur"),
+     WL_N("LOCAL : la borne reste hors ligne (pas de server box). ARTEMIS : la borne trouve sa server box et ses serveurs sur ton serveur "
+          "(hôte ci-dessous). Pris au prochain lancement."),
+     WL_OPTION_CHOICE, g_id8Servers, 0, 0, "ARTEMIS", 1, NULL},
+    {"TITLE_HOST", WL_N("Hôte du serveur"),
+     WL_N("IP ou nom d'hôte d'ArcServer (sans http:// ni port). Exemple : srv.idac.legitech.ovh. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+    {"TITLE_PORT", WL_N("Port du serveur"),
+     WL_N("Port HTTP d'ArcServer (8088 en swap, derrière le proxy ; 80 si Nginx route déjà). Pris au prochain lancement."), WL_OPTION_TEXT, NULL, 0,
+     0, "8088", 1, NULL},
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
+     WL_N("Les 20 chiffres de ta carte. Insert pose ta carte Initial D dans le lecteur : ses données sont sur ArcServer (copie dans le "
+          "dossier du jeu, cards\\). Vide : pas de carte, on joue en invité (Insert ne fait rien) ; une carte achetée dans le jeu "
+          "reçoit alors un numéro à elle, écrit ici."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"FREE_PLAY", WL_N("Jeu gratuit"),
+     WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
+          "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
+     WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
+    WL_SERVOBOARD_OPTIONS("100"),
+};
 // ringedge.cpp's
 static const WlGameOption g_creditOptions[] = {
     {"FREE_PLAY", WL_N("Jeu gratuit"),
@@ -221,9 +455,14 @@ static const WlOptionChoice g_sr3ChaseCams[] = {
     {"CHASE_FAR", WL_N("Poursuite éloignée")}, {"DRONE", WL_N("Drone")}, {NULL, NULL},
 };
 static const WlGameOption g_segarally3Options[] = {
+    {"LINK", WL_N("Link entre bornes (LAN)"),
+     WL_N("AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 4 libres, dans "
+          "n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule. Sinon la liste des adresses des bornes "
+          "(192.168.1.4, 192.168.1.5), la même sur chacune."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     {"CABINET", WL_N("Numéro de la borne (link)"),
      WL_N("Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, "
-          "dans le fichier)."),
+          "dans le fichier). Pas avec LINK = AUTO."),
      WL_OPTION_INT, NULL, 0, 4, "0", 1, NULL},
     {"REVO_DIR", WL_N("Dossier de Sega Rally Revo"),
      WL_N("Le dossier de Sega Rally Revo (PC) complet, avec Main_release\\tracks : ses circuits s'ajoutent à la course rapide, choisis par "
@@ -292,7 +531,15 @@ static const WlGameOption g_rf3dOptions[] = {
 // screen, told as it is, they filled a corner (the race the whole picture). Always 1360x768
 static const WlGameOption g_dirtydrivinOptions[] = {
     {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "1360x768", 1, NULL},
+    {"LINK", WL_N("Link entre bornes (LAN)"),
+     WL_N("AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 8 libres, son "
+          "Network.MachineId, dans n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule, son réseau coupé. "
+          "Sinon la liste des adresses des bornes (192.168.1.4, 192.168.1.5), la même sur chacune."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     LINK_OPTION(8),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
 };
 
 // globalvr.cpp's: NASCAR's race started alone, its track and car (when its command line has none)
@@ -351,6 +598,12 @@ static const WlGameOption g_bg4Options[] = {
           "d'OpenParrot\\KeyId.txt du dossier du jeu (le fichier du KeyManager de NESYS Revival), sinon une clé créée par "
           "windowsloader."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    // A real card on the PC's reader is a key (taito.cpp's bg4_card_thread), its key kept on ArcServer
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"),
+     WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
+          "profils restent sur ce PC. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
 };
 static const WlGameOption g_link4Options[] = {LINK_OPTION(4)};
 static const WlGameOption g_link2Options[] = {LINK_OPTION(2)};
@@ -377,6 +630,31 @@ static const WlGameOption g_chasehq2Options[] = {
 };
 static const WlGameOption g_link8Options[] = {LINK_OPTION(8)};
 
+// rawthrills.cpp's Batman: its players' profiles opened by an Aime card (its PIN typed for the
+// player), kept on ArcServer
+static const WlGameOption g_batmanOptions[] = {
+    LINK_OPTION(8),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+};
+
+// rawthrills.cpp's The Fast and the Furious, Drift, SuperCars: the link, the Aime card
+static const WlGameOption g_rtcardOptions[] = {
+    LINK_OPTION(8),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+};
+
+// taito.cpp's Wacky Races: the link of 4, its password kept by an Aime card on ArcServer
+static const WlGameOption g_wackyOptions[] = {
+    LINK_OPTION(4),
+    {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    WL_CARD_READER_OPTIONS,
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+};
+
 #define TABLE(id) {#id, g_##id##Options, (int)(sizeof g_##id##Options / sizeof g_##id##Options[0])}
 static const struct
 {
@@ -386,12 +664,16 @@ static const struct
 } g_tables[] = {
     TABLE(swdc),
     TABLE(idz),
+    TABLE(idac),
+    TABLE(id8),
+    TABLE(amauthd),
     TABLE(showdown),
     TABLE(grid),
     TABLE(daytona),
     TABLE(fordracing),
     TABLE(gticlub3),
     TABLE(wmmt5),
+    TABLE(wmmt6),
     TABLE(mkdx),
     TABLE(mkdx105),
     TABLE(credit),
@@ -411,6 +693,9 @@ static const struct
     TABLE(chasehq2),
     TABLE(link2),
     TABLE(link8),
+    TABLE(batman),
+    TABLE(rtcard),
+    TABLE(wacky),
 };
 
 const WlGameOption *wl_game_options_table(const char *id, int *count)
@@ -438,26 +723,30 @@ const char *wl_game_options_table_of(const char *name, const char *version)
         {"mkdx", "1.06.35", "mkdx105"},
         {"mkdx", "1.06", "mkdx105"},
         {"mkdx", NULL, "mkdx"},
+        // ringedge.cpp: Initial D 6, 7 and 8 the same (their server, their card)
+        {"initiald6", NULL, "id8"},
+        {"initiald7", NULL, "id8"},
+        {"initiald8", NULL, "id8"},
         {"daytona3", NULL, "daytona"},
         {"daytona3nse", NULL, "daytona"},
         {"wmmt5", NULL, "wmmt5"},
         {"wmmt5dxp", NULL, "wmmt5"},
-        {"wmmt6", NULL, "wmmt5"},
+        {"wmmt6", NULL, "wmmt6"},
         // taito.cpp: the links of 2 and 4 cabinets
         {"chasehq2", NULL, "chasehq2"},
         {"d1gp", NULL, "link2"},
-        {"wacky", NULL, "link4"},
+        {"wacky", NULL, "wacky"}, // the link of 4, the Aime card
         {"vlimitr", NULL, "link4"},
-        // rawthrills.cpp: the links of 8 cabinets (Dirty Drivin' has its own table)
-        {"fnf", NULL, "link8"},
-        {"fnfdrift", NULL, "link8"},
+        // rawthrills.cpp: the links of 8 cabinets (Dirty Drivin' has its own table), the Aime card of
+        // the games with a PIN
+        {"fnf", NULL, "rtcard"},
+        {"fnfdrift", NULL, "rtcard"},
         {"fnfsb", NULL, "link8"},
         {"fnfsb2", NULL, "link8"},
-        {"fnfsc", NULL, "link8"},
-        {"nicktoons", NULL, "link8"},
+        {"fnfsc", NULL, "rtcard"},
+        {"nicktoons", NULL, "link8"}, // no PIN (its keypad's text never shown)
         {"h2overdrive", NULL, "link8"},
         {"cars", NULL, "link8"},
-        {"batman", NULL, "link8"},
         {"snocross", NULL, "link8"},
     };
     if (!name)
