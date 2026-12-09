@@ -471,12 +471,10 @@ static DWORD WINAPI rt_thread(void *)
             {
                 char code[64] = "";
                 wl_game_option("AIME_ACCESS_CODE", code, sizeof code);
-                int n = 0;
-                for (const char *p = code; *p && n < 20; p++)
-                    if (*p >= '0' && *p <= '9')
-                        access[n++] = *p;
-                access[n] = 0;
-                if (n != 20)
+                int n = wl_card_access_digits(code, access);
+                if (n == 0)
+                    wl_log("rtprofiles: %s: no card number set (AIME_ACCESS_CODE): no card, the game's own PIN", g_game);
+                else if (n != 20)
                 {
                     wl_log("rtprofiles: %s: AIME_ACCESS_CODE \"%s\" is not 20 digits: no card", g_game, code);
                     access[0] = 0;

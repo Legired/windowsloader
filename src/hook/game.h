@@ -89,6 +89,10 @@ void wl_game_option_hooks(const char *key, void (*apply)(const char *value), con
 void wl_game_option(const char *key, char *out, size_t size);
 int wl_game_option_bool(const char *key);
 int wl_game_option_int(const char *key);
+// An emulated card's access code (AIME_ACCESS_CODE and the like): its digits (20 at most) put in
+// out, their count returned; 0 when none is set, or when it is the shared test card that earlier
+// builds gave by default (and their options window wrote into every player's settings file): no card
+int wl_card_access_digits(const char *text, char out[21]);
 
 // For the menu: the options, the value being edited (first the one read at the start) and the one
 // at the start, the section's name, and the edited values written to a file

@@ -277,6 +277,28 @@ void wl_game_option(const char *key, char *out, size_t size)
     wl_settings_get(wl_game_option_section(), key, o && o->def ? o->def : "", out, size);
 }
 
+int wl_card_access_digits(const char *text, char out[21])
+{
+    int n = 0;
+    for (const char *p = text ? text : ""; *p && n < 20; p++)
+        if (*p >= '0' && *p <= '9')
+            out[n++] = *p;
+    out[n] = 0;
+    // The old default's FNV-1a hash (the number itself kept out of the sources)
+    unsigned h = 0x811c9dc5u;
+    for (int i = 0; i < n; i++)
+        h = (h ^ (unsigned char)out[i]) * 0x01000193u;
+    if (n == 20 && h == 0xe0e7aa07u)
+    {
+        static LONG told;
+        if (!InterlockedExchange(&told, 1))
+            wl_log("game: the card number set is the old default test card: taken as no card (guest play)");
+        out[0] = 0;
+        return 0;
+    }
+    return n;
+}
+
 int wl_game_option_bool(const char *key)
 {
     const WlGameOption *o = find_option(key);

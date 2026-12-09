@@ -877,7 +877,7 @@ static WlVirtualDevice g_vfd = {"COM4", NULL, vfd_read, vfd_write, vfd_modem, vf
 // (the bytes up to the checksum), the address (0 the NFC reader, 8 its LEDs), a sequence number,
 // the command, the payload's length (an answer: its status first), the payload, an 8-bit sum; D0
 // escapes D0 and E0 (the byte minus 1 follows). Insert / P1_Card holds a virtual MIFARE Aime
-// (access code Game.AIME_ACCESS_CODE; empty, the default: no card is put on the reader).
+// (access code Game.AIME_ACCESS_CODE; none by default: Insert puts no card, the player a guest).
 // ------------------------------------------------------------------------------
 
 static unsigned char g_aimeIn[512], g_aimeOut[1024];
@@ -917,13 +917,16 @@ static void aime_card_id(void)
     else
         wl_game_option("AIME_ACCESS_CODE", code, sizeof code);
     char digits[21];
-    int n = 0;
-    for (const char *p = code; *p && n < 20; p++)
-        if (*p >= '0' && *p <= '9')
-            digits[n++] = *p;
+    int n = wl_card_access_digits(code, digits);
+    // No number set: no card ever on the reader (none of zeros sent to Aimedb)
     g_aimeNoCode = n == 0;
     if (g_aimeNoCode)
-        wl_log("aime: no card number set (AIME_ACCESS_CODE empty): Insert / P1_Card puts no card on the reader");
+    {
+        memset(g_aimeBcd, 0, sizeof g_aimeBcd);
+        g_aimeIdReady = 1;
+        wl_log("aime: no card number set (AIME_ACCESS_CODE): Insert / P1_Card puts no card, guest play");
+        return;
+    }
     while (n < 20)
         digits[n++] = '0';
     digits[20] = 0;

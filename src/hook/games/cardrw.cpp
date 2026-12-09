@@ -141,7 +141,10 @@ static void access_code(char *out, size_t size)
         snprintf(raw, sizeof raw, "%s", g_newCode);
     else
     {
-        wl_settings_get(SECTION, "AIME_ACCESS_CODE", "", raw, sizeof raw);
+        char text[64];
+        wl_settings_get(SECTION, "AIME_ACCESS_CODE", "", text, sizeof text);
+        // none set, or the old default test card (game.h): no card, a guest
+        wl_card_access_digits(text, raw);
     }
     size_t n = 0;
     for (const char *p = raw; *p && n + 1 < size && n < 20; p++)
