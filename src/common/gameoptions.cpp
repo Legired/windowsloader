@@ -357,7 +357,7 @@ static const WlGameOption g_wmmt5Options[] = {
     MKDX_AUTH_OPTION,
     {"AMCUS", WL_N("Dossier AMCUS (en ligne)"),
      WL_N("Wangan 5 en ligne : le dossier AMCUS d'où AMAuthd est lancé, s'il n'est pas à côté du jeu (celui de 5 DX+ convient). "
-          "Vide : AMCUS du jeu, sinon wmmt5dxp\AMCUS à côté du dossier du jeu."),
+          "Vide : AMCUS du jeu, sinon wmmt5dxp\\AMCUS à côté du dossier du jeu."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     {"SERVER_PORT", WL_N("Port du serveur de jeu (en ligne)"),
      WL_N("Le port du serveur Wangan d'ArcServer (wangan.yaml), pris si AMAuthd n'a pas encore donné son adresse."),
