@@ -350,8 +350,24 @@ static const WlGameOption g_mkdxOptions[] = {
      WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL},                                                                                          \
     MKDX_LINK_OPTION
 
+// Online (AUTH_SERVER): AMAuthd and ArcServer's Wangan module, its Banapass reader (bngrw, built into
+// the program) as the 6's; AMCUS for the 5, whose copy has none (5 DX+'s, the same AMAuthd)
 static const WlGameOption g_wmmt5Options[] = {
     WMMT_LINK_OPTIONS,
+    MKDX_AUTH_OPTION,
+    {"AMCUS", WL_N("Dossier AMCUS (en ligne)"),
+     WL_N("Wangan 5 en ligne : le dossier AMCUS d'où AMAuthd est lancé, s'il n'est pas à côté du jeu (celui de 5 DX+ convient). "
+          "Vide : AMCUS du jeu, sinon wmmt5dxp\AMCUS à côté du dossier du jeu."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
+    {"SERVER_PORT", WL_N("Port du serveur de jeu (en ligne)"),
+     WL_N("Le port du serveur Wangan d'ArcServer (wangan.yaml), pris si AMAuthd n'a pas encore donné son adresse."),
+     WL_OPTION_INT, NULL, 1, 65535, "9002", 1, NULL},
+    {"SERVER_CA", WL_N("Certificat du serveur (en ligne)"),
+     WL_N("Wangan 5 en ligne : le certificat (PEM) auquel le jeu fait confiance pour le serveur, celui dont ArcServer se sert "
+          "(wangan.yaml ssl_cert : celui de Wangan 6). Vide : v388-ca-cert.pem du dossier wmmt6 à côté du jeu, s'il y est."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
+    MKDX_CARD_OPTIONS,
+    WL_CARD_READER_OPTIONS,
 };
 
 // Wangan Midnight 6: Wangan 5's, and its Banapass reader (bngrw.dll, as Mario Kart DX 1.18's): the
@@ -365,6 +381,10 @@ static const WlGameOption g_wmmt6Options[] = {
 
 static const WlGameOption g_amauthdOptions[] = {
     MKDX_AUTH_OPTION,
+    {"WANGAN", WL_N("Wangan servi (AMAuthd)"),
+     WL_N("wmmt5, wmmt5dxp ou wmmt6 : le jeu dont AMAuthd donne le numéro de borne, quand son dossier AMCUS est celui d'un autre "
+          "(Wangan 5 avec l'AMCUS de 5 DX+ : --set Game.WANGAN=wmmt5 au lancement d'AMAuthd). Vide : le jeu à côté d'AMCUS."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
 static const WlGameOption g_mkdx105Options[] = {
     MKDX_CABINET_OPTION,

@@ -47,6 +47,7 @@
 #include "link.h"
 #include "log.h"
 #include "outputs.h"
+#include "settings.h"
 #include "vdev.h"
 #include "vdinput.h"
 
@@ -868,6 +869,9 @@ static DWORD WINAPI bng_touch_thread(LPVOID p)
 static int WINAPI bng_wait_touch(UINT number, int a, UINT b, void *callback, void *context)
 {
     static int held;
+    static LONG asked;
+    if (!InterlockedExchange(&asked, 1))
+        wl_log("namco: BngRwReqWaitTouch: the game waits for a card (reader %u)", number);
     char access[64] = "", chip[64] = "";
     if (wl_nfc_mode() != WL_NFC_EMULATED)
     {
@@ -1943,6 +1947,45 @@ static int amauthd_process(const char *app, const char *cmd)
     return strstr(cmd, "muchacd.exe") || strstr(app, "muchacd.exe") ? 2 : 0;
 }
 
+// muchacd, started as it is (not under windowsloader), writes its log and its pid file where
+// AMConfig.ini says: 5 DX+'s at C:\ (C:\muchacd.log, C:\muchacd.pid), refused to a user, the daemon
+// then stopped at once (AMAuthd's MUCHA_ERROR_APP_CONNECTION_FAILED, the game's E0534 AUTH NG). Those
+// two files given to the temporary folder; a relative path (the 6's) kept
+static BOOL(WINAPI *oamauth_CreateProcessA)(LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID, LPCSTR,
+                                            LPSTARTUPINFOA, LPPROCESS_INFORMATION);
+static BOOL WINAPI amauth_CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags,
+                                         LPVOID env, LPCSTR dir, LPSTARTUPINFOA si, LPPROCESS_INFORMATION pi)
+{
+    char line[2048], temp[MAX_PATH];
+    DWORD t = GetTempPathA(MAX_PATH, temp);
+    if (!cmd || !strstr(cmd, "muchacd.exe") || strlen(cmd) >= 1024 || !t || t >= MAX_PATH - 32)
+        return oamauth_CreateProcessA(app, cmd, pa, ta, inherit, flags, env, dir, si, pi);
+    size_t o = 0;
+    int changed = 0;
+    for (const char *c = cmd; *c && o < sizeof line - MAX_PATH - 32;)
+    {
+        const char *key = !_strnicmp(c, "logfile=", 8) ? "logfile=" : !_strnicmp(c, "pidfile=", 8) ? "pidfile=" : NULL;
+        const char *end = key ? c + 8 + strcspn(c + 8, "\" ") : NULL;
+        if (key && end - (c + 8) > 2 && c[9] == ':') // an absolute path: its name in the temporary folder
+        {
+            const char *name = c + 8;
+            for (const char *s = c + 8; s < end; s++)
+                if (*s == '\\' || *s == '/')
+                    name = s + 1;
+            o += (size_t)snprintf(line + o, sizeof line - o, "%s%swindowsloader-%.*s", key, temp, (int)(end - name), name);
+            c = end;
+            changed = 1;
+        }
+        else
+            line[o++] = *c++;
+    }
+    line[o] = 0;
+    if (!changed)
+        return oamauth_CreateProcessA(app, cmd, pa, ta, inherit, flags, env, dir, si, pi);
+    wl_log("amauthd: muchacd's log and pid file in the temporary folder: %s", line);
+    return oamauth_CreateProcessA(app, line, pa, ta, inherit, flags, env, dir, si, pi);
+}
+
 // The ALL.Net server's time: AMAuthd sets the PC's clock to it (SetSystemTime). The PC keeps its own
 static BOOL WINAPI amauth_SetSystemTime(const SYSTEMTIME *t)
 {
@@ -2211,14 +2254,22 @@ static const GUID g_iidAuth = {0x045A5150, 0xD2B3, 0x4590, {0xA3, 0x8B, 0xC1, 0x
 // IAuth's proxy (AMCUS\iauthdll.dll, its CLSID the interface's IID) registered in the game itself: the
 // game no longer depends on HKCU's Interface key being seen (from Explorer, its CoCreateInstance came
 // back E_NOINTERFACE while the same launch from a shell worked)
+// Wangan 5 online: its copy has no AMCUS folder of its own; [Game.wmmt5] AMCUS names another one
+// (5 DX+'s: the same AMAuthd and iauthdll.dll), where the proxy is taken when the game's is missing
+static wchar_t g_authProxyDir[MAX_PATH];
+
 static void auth_register_proxy(const wchar_t *relative)
 {
     // Once per thread: a class object registered from a single-threaded apartment is seen only there
     // (Wangan 6 asks again from another thread: 0x8007007e, the registry's proxy not found)
-    static __declspec(thread) int done;
-    if (done)
+    // Again when no longer there: an apartment's CoUninitialize takes its registrations away (Wangan 5
+    // asks a second time, 30 s after its first, from the same thread: 0x8007007e without this)
+    IUnknown *still = NULL;
+    if (SUCCEEDED(CoGetClassObject(g_iidAuth, CLSCTX_INPROC_SERVER, NULL, IID_IUnknown, (void **)&still)) && still)
+    {
+        still->Release();
         return;
-    done = 1;
+    }
     CLSID ps;
     HRESULT have = CoGetPSClsid(g_iidAuth, &ps);
     wl_log("namco: IAuth's proxy in the registry: 0x%08lx", (unsigned long)have);
@@ -2228,6 +2279,8 @@ static void auth_register_proxy(const wchar_t *relative)
     if (!n || n >= MAX_PATH || !slash || (size_t)(slash - path) + wcslen(relative) + 2 >= MAX_PATH)
         return;
     wcscpy(slash + 1, relative);
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES && g_authProxyDir[0] && wcslen(g_authProxyDir) + 16 < MAX_PATH)
+        swprintf(path, MAX_PATH, L"%s\\iauthdll.dll", g_authProxyDir);
     HMODULE dll = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!dll)
     {
@@ -2370,10 +2423,22 @@ static __declspec(naked) void mkdx_netcheck(void)
 static const char *wangan_cabinet_id(const char *name);
 static char g_amauthWritable[MAX_PATH];
 
+static void amauth_writable_copy(const char *serial);
+static const char *amauth_wangan(const char *which);
+static const char *g_amauthWhich; // the Wangan by AMCUS's folder, WANGAN read when the file is opened
+
 static FILE *(__cdecl *oamauth_Fiopen)(const char *, int, int);
 static FILE *__cdecl amauth_Fiopen(const char *file, int mode, int prot)
 {
     size_t n = file ? strlen(file) : 0;
+    // The copy made at the first reading: the settings (WANGAN, the launcher's --set) are not yet
+    // loaded when AMAuthd starts (the 5 from the 5 DX+'s AMCUS then given the 5 DX+'s serial)
+    static int copied;
+    if (!copied && g_amauthWhich && n >= 18 && !_stricmp(file + n - 18, "WritableConfig.ini") && !(mode & 2))
+    {
+        copied = 1;
+        amauth_writable_copy(wangan_cabinet_id(amauth_wangan(g_amauthWhich)));
+    }
     if (g_amauthWritable[0] && n >= 18 && !_stricmp(file + n - 18, "WritableConfig.ini") && !(mode & 2 /* out */))
         return oamauth_Fiopen(g_amauthWritable, mode, prot);
     return oamauth_Fiopen(file, mode, prot);
@@ -2389,7 +2454,7 @@ static void amauth_writable_copy(const char *serial)
     text[size] = 0;
     char out[8192 + 128];
     size_t o = 0;
-    int done = 0;
+    int done = 0, netID = 0;
     for (const char *line = text; *line;)
     {
         const char *end = strchr(line, '\n');
@@ -2399,8 +2464,11 @@ static void amauth_writable_copy(const char *serial)
             o += (size_t)snprintf(out + o, sizeof out - o, "serialID=%s\r\n", serial);
             done = 1;
         }
+        else if (!_strnicmp(line, "netID=", 6) && strspn(line + 6, "\r\n") == len - 6)
+            ; // empty: given below
         else if (o + len < sizeof out - 64)
         {
+            netID |= !_strnicmp(line, "netID=", 6);
             memcpy(out + o, line, len);
             o += len;
         }
@@ -2408,6 +2476,10 @@ static void amauth_writable_copy(const char *serial)
     }
     if (!done)
         o += (size_t)snprintf(out + o, sizeof out - o, "[RuntimeConfig]\r\nserialID=%s\r\n", serial);
+    // netID: the serial AMAuthd sends to ALL.Net (PowerOn's serial: the server refuses a request
+    // without one). The 6's file has one; 5 DX+'s AMCUS has no file (its own on F:): the key's serial
+    if (!netID)
+        o += (size_t)snprintf(out + o, sizeof out - o, "netID=%.11s\r\n", serial);
     char dir[MAX_PATH];
     DWORD d = GetTempPathA(MAX_PATH, dir);
     if (!d || d + 40 >= MAX_PATH)
@@ -2424,18 +2496,45 @@ static void amauth_writable_copy(const char *serial)
     wl_log("amauthd: WritableConfig.ini read from %s, serialID the key's: %s", g_amauthWritable, serial);
 }
 
+// The Wangan AMAuthd serves: its folder's (which), or [Game.<folder's game>] WANGAN's when AMCUS is
+// another's (the 5 has none of its own: the 5 DX+'s, WANGAN wmmt5). Read again once the settings are
+// loaded (at AMAuthd's start they are not yet: then the folder's)
+static const char *amauth_wangan(const char *which)
+{
+    if (!which)
+        return NULL;
+    char section[32], wangan[16] = "";
+    snprintf(section, sizeof section, "Game.%s", which);
+    wl_settings_get(section, "WANGAN", "", wangan, sizeof wangan);
+    const char *w = !strcmp(wangan, "wmmt5") ? "wmmt5" : !strcmp(wangan, "wmmt5dxp") ? "wmmt5dxp" : !strcmp(wangan, "wmmt6") ? "wmmt6" : which;
+    if (w != which)
+        wl_log("amauthd: WANGAN = %s: AMAuthd for %s (its key's serial)", w, w);
+    return w;
+}
+
 static int amauthd_start(const wchar_t *dir, const char **name, const char **title)
 {
-    // The game's settings: one AUTH_SERVER for both. Its game by the program beside AMCUS: Wangan
-    // Midnight 6's (wmn6r.exe) or Mario Kart DX's
+    // The game's settings: one AUTH_SERVER for all. Its game by the program beside AMCUS: Wangan
+    // Midnight 6's (wmn6r.exe), 5's or 5 DX+'s (wmn5r.exe, 5 DX+ by its key's library), or Mario Kart
+    // DX's; [Game.amauthd] WANGAN says which Wangan when AMCUS is another's (the 5 has none of its own)
     wchar_t game[MAX_PATH];
     swprintf(game, MAX_PATH, L"%s..\\wmn6r.exe", dir);
     int wmmt6 = GetFileAttributesW(game) != INVALID_FILE_ATTRIBUTES;
-    *name = wmmt6 ? "wmmt6" : "mkdx";
-    *title = wmmt6 ? "AMAuthd (Wangan Midnight Maximum Tune 6's ALL.Net authentication)"
-                   : "AMAuthd (Mario Kart Arcade GP DX's ALL.Net authentication)";
-    wl_log("game: %s", *title);
+    swprintf(game, MAX_PATH, L"%s..\\wmn5r.exe", dir);
+    int wmmt5 = !wmmt6 && GetFileAttributesW(game) != INVALID_FILE_ATTRIBUTES;
+    swprintf(game, MAX_PATH, L"%s..\\hasp_windows_x64_106482.dll", dir);
+    int dxp = wmmt5 && GetFileAttributesW(game) != INVALID_FILE_ATTRIBUTES;
     wl_game_use_options("amauthd");
+    const char *which = wmmt6 ? "wmmt6" : dxp ? "wmmt5dxp" : wmmt5 ? "wmmt5" : NULL;
+    // Its settings' section stays the folder's game (the launcher's --set Game.KEY goes there); WANGAN
+    // read from it without fixing the section yet (wl_game_option would, before the name is known)
+    *name = which ? which : "mkdx";
+    which = amauth_wangan(which);
+    *title = !which                       ? "AMAuthd (Mario Kart Arcade GP DX's ALL.Net authentication)"
+             : !strcmp(which, "wmmt6")    ? "AMAuthd (Wangan Midnight Maximum Tune 6's ALL.Net authentication)"
+             : !strcmp(which, "wmmt5dxp") ? "AMAuthd (Wangan Midnight Maximum Tune 5 DX+'s ALL.Net authentication)"
+                                          : "AMAuthd (Wangan Midnight Maximum Tune 5's ALL.Net authentication)";
+    wl_log("game: %s", *title);
     HMODULE exe = GetModuleHandleW(NULL);
     void *was;
     if (!wl_patch_iat(exe, "WS2_32.dll", "getaddrinfo", (void *)amauth_getaddrinfo, (void **)&oamauth_getaddrinfo))
@@ -2444,6 +2543,7 @@ static int amauthd_start(const wchar_t *dir, const char **name, const char **tit
         wl_log("amauthd: GetRTTAndHopCount not in the import table");
     wl_patch_iat(exe, "IPHLPAPI.DLL", "IcmpSendEcho", (void *)amauth_IcmpSendEcho, &was);
     wl_patch_iat(exe, "KERNEL32.dll", "SetSystemTime", (void *)amauth_SetSystemTime, &was);
+    wl_patch_iat(exe, "KERNEL32.dll", "CreateProcessA", (void *)amauth_CreateProcessA, (void **)&oamauth_CreateProcessA);
     if (HMODULE crt = GetModuleHandleA("MSVCR100.dll"))
     {
         oamauth_vfprintf = (int(__cdecl *)(FILE *, const char *, va_list))(void *)GetProcAddress(crt, "vfprintf");
@@ -2463,11 +2563,10 @@ static int amauthd_start(const wchar_t *dir, const char **name, const char **tit
     }
     if (!wl_patch_iat(exe, "ole32.dll", "CoRegisterClassObject", (void *)amauth_CoRegisterClassObject, (void **)&oamauth_CoRegisterClassObject))
         wl_log("amauthd: CoRegisterClassObject not in the import table");
-    if (wmmt6)
+    if (which)
     {
-        amauth_writable_copy(wangan_cabinet_id("wmmt6"));
-        if (!g_amauthWritable[0] ||
-            !wl_patch_iat(exe, "MSVCP100.dll", "?_Fiopen@std@@YAPEAU_iobuf@@PEBDHH@Z", (void *)amauth_Fiopen, (void **)&oamauth_Fiopen))
+        g_amauthWhich = *name;
+        if (!wl_patch_iat(exe, "MSVCP100.dll", "?_Fiopen@std@@YAPEAU_iobuf@@PEBDHH@Z", (void *)amauth_Fiopen, (void **)&oamauth_Fiopen))
             wl_log("amauthd: WritableConfig.ini read as it is (its serialID may not be the key's)");
     }
     wl_system_set_process_handler(amauthd_process);
@@ -2676,10 +2775,12 @@ static unsigned terminal_crc(const unsigned char *data, int size)
     return c;
 }
 
-// Wangan 6 online: the terminal's BatchSetting (field 8) carries its software_revision (field 19),
-// which the game compares with its own (exe+0x1e18114, given by AMAuthd's update check: E2401
-// REVISION MISMATCH otherwise). The recorded packets have 0; the game's own value written in them
+// Wangan online: the terminal's BatchSetting (field 8) carries its software_revision (field 19),
+// which the game compares with its own (6: exe+0x1e18114, given by AMAuthd's update check; 5 and
+// 5 DX+ the same, Wangan::revisionAt: E2401 REVISION MISMATCH otherwise). The recorded packets have
+// 0; the game's own value written in them
 static volatile int *g_terminalRevisionAt;
+static int g_terminalFeature6; // the 6: its GameFeatureVersion made the server's (below)
 // Online, its HeartBeat (field 5) says the terminal reaches the game server (server_comm, field 3:
 // 1): 0, the cabinet waits on GAME SERVER CONNECT CHECK after the server's answers
 static volatile int g_terminalServerComm;
@@ -2743,8 +2844,9 @@ static void terminal_packets(const char *serial, int revision = 0)
         if (b[30] == 0x2A && b[48] == 0x18) // HeartBeat's server_comm (0x18, one byte)
             b[49] = g_terminalServerComm ? 1 : 0;
         // Online, its GameFeatureVersion (field 10: 100, 2014, 5 recorded on a 5) made the server's
-        // (register_system_info: 9, 2022, 7), the same length
-        for (int k = 4; g_terminalServerComm && k + 12 < size; k++)
+        // (register_system_info: 9, 2022, 7), the same length. 6 only: ArcServer gives the 5 and the
+        // 5 DX+ the recorded one (100, 2014, 5)
+        for (int k = 4; g_terminalServerComm && g_terminalFeature6 && k + 12 < size; k++)
             if (!memcmp(b + k, "RdÞ", 9))
             {
                 memcpy(b + k + 2, "	æ", 7);
@@ -3339,6 +3441,21 @@ static void wangan_server_uri(const char *uri)
     wl_log("namco: the game server %s (%u.%u.%u.%u:%d): the terminal's relay (192.168.92.20:50765) made to it", uri, b[0], b[1], b[2], b[3], port);
 }
 
+// Online, the game server before AMAuthd's uri was seen (the game may ask it otherwise than the 6):
+// AUTH_SERVER on the Wangan port ([Game.wmmt5] SERVER_PORT, 9002, ArcServer's wangan.yaml)
+static int wangan_online(void);
+static void wangan_server_fallback(void)
+{
+    if (!wangan_online())
+        return;
+    char port[16] = "";
+    wl_game_option("SERVER_PORT", port, sizeof port);
+    char uri[128];
+    snprintf(uri, sizeof uri, "https://%s:%d", auth_server(), atoi(port) > 0 ? atoi(port) : 9002);
+    wl_log("namco: no game server's uri from AMAuthd yet: %s taken", uri);
+    wangan_server_uri(uri);
+}
+
 typedef BOOL(PASCAL *WlConnectEx)(SOCKET, const sockaddr *, int, PVOID, DWORD, LPDWORD, LPOVERLAPPED);
 static WlConnectEx g_connectEx;
 static BOOL PASCAL wangan_ConnectEx(SOCKET s, const sockaddr *to, int len, PVOID data, DWORD size, LPDWORD sent, LPOVERLAPPED ov)
@@ -3346,6 +3463,9 @@ static BOOL PASCAL wangan_ConnectEx(SOCKET s, const sockaddr *to, int len, PVOID
     // The arcade's terminal relays the cabinet's connections to the game server (sys::net::Proxy: TCP
     // to 192.168.92.20:50765, TLS from end to end): without a terminal, made to the server itself
     sockaddr_in redirect;
+    if (to && to->sa_family == AF_INET && ((const sockaddr_in *)to)->sin_port == htons(50765) &&
+        ((const sockaddr_in *)to)->sin_addr.s_addr == htonl(0xC0A85C14) && !g_wanganServer.sin_port)
+        wangan_server_fallback();
     if (to && to->sa_family == AF_INET && ((const sockaddr_in *)to)->sin_port == htons(50765) &&
         ((const sockaddr_in *)to)->sin_addr.s_addr == htonl(0xC0A85C14) && g_wanganServer.sin_port)
     {
@@ -3365,6 +3485,35 @@ static BOOL PASCAL wangan_ConnectEx(SOCKET s, const sockaddr *to, int len, PVOID
     if (!ok)
         WSASetLastError(err);
     return ok;
+}
+
+// The 5's connection to the terminal's relay: connect (the 5 DX+'s and the 6's: ConnectEx, above),
+// made to the server the same way (refused otherwise: E0554 Certificate error, E0522 at its boot)
+static int(WSAAPI *owangan_connect)(SOCKET, const sockaddr *, int);
+static int WSAAPI wangan_connect(SOCKET s, const sockaddr *to, int len)
+{
+    int relay = to && to->sa_family == AF_INET && len >= (int)sizeof(sockaddr_in) && ((const sockaddr_in *)to)->sin_port == htons(50765) &&
+                ((const sockaddr_in *)to)->sin_addr.s_addr == htonl(0xC0A85C14);
+    if (relay && !g_wanganServer.sin_port)
+        wangan_server_fallback();
+    // Called from here, windowsloader's connect no longer sees the game as its caller: its UDP probe
+    // (the game's address, the cabinet's card's: E0504 IP Address error without it) asked here
+    if (!relay && wl_system_udp_probe((UINT_PTR)s, to, len))
+        return 0;
+    if (!relay || !g_wanganServer.sin_port)
+        return owangan_connect(s, to, len);
+    sockaddr_in redirect = g_wanganServer;
+    int r = owangan_connect(s, (const sockaddr *)&redirect, sizeof redirect);
+    int err = r ? WSAGetLastError() : 0;
+    static LONG logged;
+    if (InterlockedIncrement(&logged) <= 20)
+    {
+        const unsigned char *b = (const unsigned char *)&redirect.sin_addr;
+        wl_log("namco: connect to the terminal's relay made to %u.%u.%u.%u:%u -> %d %d", b[0], b[1], b[2], b[3], ntohs(redirect.sin_port), r, err);
+    }
+    if (r)
+        WSASetLastError(err);
+    return r;
 }
 
 static int(WSAAPI *owangan_WSAIoctl)(SOCKET, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
@@ -3424,7 +3573,8 @@ static const struct
     // Game will shutdown shortly." over the whole game; never due (setge al made xor al, al)
     {0x68F6D0, {0x0F, 0x9D, 0xC0}, {0x32, 0xC0, 0x90}, 3, "the offline uptime's warning not shown"},
 };
-static int g_wanganOnlineGame; // Wangan 6 (the others have no online part yet)
+static int g_wanganOnlineGame; // Wangan 6, 5 and 5 DX+ (online with AUTH_SERVER)
+static void wangan5_online_settings(unsigned char *exe);
 
 static int wangan_online(void)
 {
@@ -3436,7 +3586,7 @@ static void wangan_online_settings(void)
     if (!wangan_online())
         return;
     unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
-    for (int i = 0; i < (int)(sizeof g_wm6Offline / sizeof g_wm6Offline[0]); i++)
+    for (int i = 0; g_wanganOnlineGame == 6 && i < (int)(sizeof g_wm6Offline / sizeof g_wm6Offline[0]); i++)
     {
         // Online too, GAME SERVER CONNECT CHECK's object (+0x790) is never done after the server's
         // register_system_info and place_list answered (what it waits for not found yet): left
@@ -3446,13 +3596,15 @@ static void wangan_online_settings(void)
         snprintf(what, sizeof what, "online: undone, %s", g_wm6Offline[i].what);
         wl_patch_code(exe + g_wm6Offline[i].at, g_wm6Offline[i].made, g_wm6Offline[i].was, g_wm6Offline[i].size, what);
     }
+    if (g_wanganOnlineGame == 5)
+        wangan5_online_settings(exe);
     // Its game server, ALL.Net's uri (OpenSSL on the game's own sockets): reachable
     IN_ADDR a;
     if (inet_pton(AF_INET, auth_server(), &a) == 1)
-        wl_system_allow_address(a.s_addr, "Wangan Midnight 6's server (AUTH_SERVER)");
+        wl_system_allow_address(a.s_addr, "Wangan Midnight's server (AUTH_SERVER)");
     else
         wl_log("namco: AUTH_SERVER \"%s\" is not an address: give the server's IP", auth_server());
-    wl_log("game: Wangan Midnight 6 online, ALL.Net and its game server at %s (AMAuthd to be started from AMCUS)", auth_server());
+    wl_log("game: Wangan Midnight online, ALL.Net and its game server at %s (AMAuthd to be started from AMCUS)", auth_server());
 }
 
 // The Wangan Midnight Maximum Tune versions: what differs between them. Their boards, the key's
@@ -3469,20 +3621,36 @@ struct Wangan
     DWORD terminalJump; // the terminal's link: its waiting step's jmp, sent to its complete step
     unsigned char toEnd[5], toComplete[5];
     DWORD readByte; // setting.lua's reader of a byte (mPcbId's: the reader, the byte, its name)
+    // Online (5 and 5 DX+): setting.lua's reader of a flag (mIcCardRw's, as the byte's), and the
+    // Banapass reader's library, bngrw 1.3.7 built into the program (6: bngrw.dll), its functions
+    // in the order of g_bngStatic: Init, Fin, IsCmdExec, ReqCancel, ReqWaitTouch, ReqSendUrlTo,
+    // ReqLed, ReqBeep, ReqAction, Attach (found by the calls of device::IcCard's methods, each
+    // before its log line)
+    DWORD readBool;
+    DWORD bng[10];
+    // The game's software revision, which the terminal's packets must carry (g_terminalRevisionAt;
+    // its getter called by the terminal's waiting step, before the jump above)
+    DWORD revisionAt;
+    // Online: GAME SERVER CONNECT CHECK, as the 6's (g_wm6Offline's +0x6a0df3): it waits for the
+    // game server's answer from the ALL.Net auth (message 3 or 4), which never comes, or for its
+    // object to be done; its jne over the wait made jmp, the server's answers given
+    DWORD serverCheck;
 };
 
 static const Wangan g_wangans[] = {
     // State +0x660: waiting +0x58e705, complete +0x58e694 (OpenParrot does it for WMMT6R, the same
     // transition and offsets); the key's ID check compares with 2722 at +0x71ae4d
     {"wmmt5", "Wangan Midnight Maximum Tune 5", "hasp_windows_x64_109906.dll", "272213990002", "272211990002", 0x58C6CA, {0x41, 0xB4, 0x01},
-     0x58E70F, {0xE9, 0x76, 0x06, 0x00, 0x00}, {0xE9, 0x80, 0xFF, 0xFF, 0xFF}, 0x94F5A0},
+     0x58E70F, {0xE9, 0x76, 0x06, 0x00, 0x00}, {0xE9, 0x80, 0xFF, 0xFF, 0xFF}, 0x94F5A0, 0x94F280,
+     {0xACB3A0, 0xACB430, 0xACB500, 0xACB570, 0xACB640, 0xACB750, 0xACBA00, 0xACBAF0, 0xACBBF0, 0xACBCE0}, 0x1948DBC, 0x58E750},
     // Its object's fields 0xf0 further (state +0x750): waiting +0x708685, complete +0x708809; 2783
     // compared at +0x89db0d
     {"wmmt5dxp", "Wangan Midnight Maximum Tune 5 DX+", "hasp_windows_x64_106482.dll", "278313042069", "278311042069", 0x706354,
-     {0x40, 0xB6, 0x01}, 0x708691, {0xE9, 0x9D, 0x0C, 0x00, 0x00}, {0xE9, 0x73, 0x01, 0x00, 0x00}, 0xAFE320},
+     {0x40, 0xB6, 0x01}, 0x708691, {0xE9, 0x9D, 0x0C, 0x00, 0x00}, {0xE9, 0x73, 0x01, 0x00, 0x00}, 0xAFE320, 0xAFE000,
+     {0xCA7F80, 0xCA8010, 0xCA80E0, 0xCA8150, 0xCA8220, 0xCA8330, 0xCA85E0, 0xCA86D0, 0xCA87D0, 0xCA88C0}, 0x1F7D28C, 0x7088AD},
     // State +0x738: waiting +0x6a0c7c, complete +0x6a0d5c; 2808 compared at +0x8bbbc2
     {"wmmt6", "Wangan Midnight Maximum Tune 6", "hasp_windows_x64_28756.dll", "280813990002", "280811990002", 0x69E928, {0x41, 0xB4, 0x01},
-     0x6A0C86, {0xE9, 0x4E, 0x0B, 0x00, 0x00}, {0xE9, 0xD1, 0x00, 0x00, 0x00}, 0xAFB5A0},
+     0x6A0C86, {0xE9, 0x4E, 0x0B, 0x00, 0x00}, {0xE9, 0xD1, 0x00, 0x00, 0x00}, 0xAFB5A0, 0, {0}, 0x1E18114, 0},
 };
 
 static const char *wangan_cabinet_id(const char *name)
@@ -3491,6 +3659,175 @@ static const char *wangan_cabinet_id(const char *name)
         if (!strcmp(g_wangans[i].name, name))
             return g_wangans[i].cabinetId;
     return "";
+}
+
+// ------------------------------------------------------------------------------
+// Wangan Midnight 5 and 5 DX+ online ([Game.wmmt5] AUTH_SERVER): AMAuthd's IAuth as the 6's (AMAuthd
+// started beside it, from AMCUS: the 5 DX+'s, the same program, for the 5 which has none), the game
+// server's connections through the terminal made to the server (wangan_ConnectEx), and the Banapass
+// card. The card reader is the 6's (bngrw), but built into the program (device::IcCard calls its
+// functions, at the places of g_wangans): those functions are windowsloader's bng_* (above), the
+// emulated card (Insert, BANAPASS_ACCESS_CODE) or the PC's reader (CARD_READER). The game uses it
+// only when setting.lua says it has one (mIcCardRw, 0 in the copies): read as 1 when online; the
+// card dispenser (mIcCardVender, 1 in the 5's) read as none.
+// Offline (no AUTH_SERVER) nothing of this is done: the game as before.
+// ------------------------------------------------------------------------------
+
+static const Wangan *g_wangan; // the version running
+
+static void(__fastcall *oread_bool)(void *, unsigned char *, const char *);
+static void __fastcall wangan_read_bool(void *reader, unsigned char *value, const char *name)
+{
+    oread_bool(reader, value, name);
+    if (!value || !name || !wangan_online())
+        return;
+    if (!strcmp(name, "mIcCardVender"))
+    {
+        // The Banapass card dispenser: none here (the 5's setting.lua says one, E2301 at boot)
+        static volatile LONG vlogged;
+        if (*value && !InterlockedExchange(&vlogged, 1))
+            wl_log("namco: online: no Banapass card dispenser (setting.lua's mIcCardVender %d read as 0)", *value);
+        *value = 0;
+        return;
+    }
+    if (strcmp(name, "mIcCardRw"))
+        return;
+    unsigned char was = *value;
+    *value = 1;
+    static volatile LONG logged;
+    if (!InterlockedExchange(&logged, 1))
+        wl_log("namco: online: the Banapass reader taken as present (setting.lua's mIcCardRw %d read as 1)", was);
+}
+
+static void wangan5_online_settings(unsigned char *exe)
+{
+    const Wangan *w = g_wangan;
+    if (!w || !w->readBool)
+        return;
+    char amcus[MAX_PATH] = "";
+    wl_game_option("AMCUS", amcus, sizeof amcus);
+    if (!amcus[0])
+    {
+        // Empty: the 5 DX+'s AMCUS beside the game's folder (wmmt5dxp\AMCUS), when the game has none
+        char self[MAX_PATH], own[MAX_PATH + 32];
+        DWORD sn = GetModuleFileNameA(NULL, self, MAX_PATH);
+        char *s1 = sn && sn < MAX_PATH ? strrchr(self, '\\') : NULL;
+        if (s1)
+        {
+            *s1 = 0;
+            snprintf(own, sizeof own, "%s\\AMCUS\\iauthdll.dll", self);
+            char *s2 = strrchr(self, '\\');
+            if (s2 && GetFileAttributesA(own) == INVALID_FILE_ATTRIBUTES)
+            {
+                snprintf(amcus, sizeof amcus, "%.*s\\wmmt5dxp\\AMCUS", (int)(s2 - self), self);
+                snprintf(own, sizeof own, "%s\\iauthdll.dll", amcus);
+                if (GetFileAttributesA(own) == INVALID_FILE_ATTRIBUTES)
+                    amcus[0] = 0;
+            }
+        }
+    }
+    if (amcus[0])
+    {
+        MultiByteToWideChar(CP_ACP, 0, amcus, -1, g_authProxyDir, MAX_PATH);
+        wl_log("namco: online: AMAuthd's IAuth proxy taken from %s when the game has none", amcus);
+    }
+    // The server's certificate: the game's TLS checks it against data_jp\network\certs\
+    // v388-ca-cert.pem (the closing of its connection after the server's hello, E0553 Inconsistent
+    // server error). The server's is the 6's (its copy's own CA and key: the 5's key has a password),
+    // so the 5 is given the 6's file: SERVER_CA, else the wmmt6 folder beside the game's
+    char ca[MAX_PATH] = "", dir[MAX_PATH], from[MAX_PATH + 64];
+    wl_game_option("SERVER_CA", ca, sizeof ca);
+    DWORD dn = GetModuleFileNameA(NULL, dir, MAX_PATH);
+    char *slash = dn && dn < MAX_PATH ? strrchr(dir, '\\') : NULL;
+    if (slash)
+        *slash = 0;
+    if (!ca[0] && slash)
+    {
+        char *up = strrchr(dir, '\\');
+        if (up)
+        {
+            snprintf(ca, sizeof ca, "%.*s\\wmmt6\\data_jp\\network\\certs\\v388-ca-cert.pem", (int)(up - dir), dir);
+            if (GetFileAttributesA(ca) == INVALID_FILE_ATTRIBUTES)
+                ca[0] = 0;
+        }
+    }
+    if (ca[0] && GetFileAttributesA(ca) != INVALID_FILE_ATTRIBUTES)
+    {
+        // The game's sim:data\ is data_jp\ (5 DX+) or data\ (the 5, its own copy of the files there)
+        static const char *const names[] = {"data_jp\\network\\certs\\v388-ca-cert.pem", "data\\network\\certs\\v388-ca-cert.pem"};
+        for (const char *name : names)
+        {
+            wl_files_redirect(name, ca);
+            snprintf(from, sizeof from, ".\\%s", name);
+            wl_files_redirect(from, ca);
+            if (slash)
+            {
+                snprintf(from, sizeof from, "%s\\%s", dir, name);
+                wl_files_redirect(from, ca);
+            }
+        }
+        wl_log("namco: online: the server's certificate checked against %s", ca);
+    }
+    // The 5's own certificate in data\network (terminal.wm4, expired since 2015: E0554 Certificate
+    // error at boot, the server never asked): data_jp\network's, the same with a later date (2037)
+    if (slash)
+    {
+        static const char *const own[] = {"network\\certs\\terminal-cert_v388.pem", "network\\private\\terminal-key_v388.pem"};
+        char to[MAX_PATH + 64];
+        for (const char *name : own)
+        {
+            snprintf(from, sizeof from, "%s\\data\\%s", dir, name);
+            snprintf(to, sizeof to, "%s\\data_jp\\%s", dir, name);
+            if (GetFileAttributesA(from) == INVALID_FILE_ATTRIBUTES || GetFileAttributesA(to) == INVALID_FILE_ATTRIBUTES)
+                continue;
+            wl_files_redirect(from, to);
+            char rel[MAX_PATH];
+            snprintf(rel, sizeof rel, "data\\%s", name);
+            wl_files_redirect(rel, to);
+            snprintf(rel, sizeof rel, ".\\data\\%s", name);
+            wl_files_redirect(rel, to);
+            wl_log("namco: online: the game's own %s taken from data_jp (data's has expired)", name);
+        }
+    }
+    else
+        wl_log("namco: online: the server's certificate checked against the game's own CA (SERVER_CA \"%s\" not found): its "
+               "connections refused unless the server has a certificate of that CA",
+               ca);
+    if (w->serverCheck)
+    {
+        static const unsigned char was[2] = {0x75, 0x0D}, made[2] = {0xEB, 0x0D};
+        wl_patch_code(exe + w->serverCheck, was, made, 2, "online: the game server's check left (GAME SERVER CONNECT CHECK)");
+    }
+    static const unsigned char start[3] = {0x4D, 0x85, 0xC0}; // test r8, r8
+    if (!memcmp(exe + w->readBool, start, 3))
+        wl_hook_code(exe + w->readBool, (void *)wangan_read_bool, (void **)&oread_bool, "online: setting.lua's flags read (mIcCardRw)");
+    else
+        wl_log("namco: online: setting.lua's flag reader not found: the card reader as setting.lua says (mIcCardRw)");
+    // Each function's first bytes, the same in both versions
+    static const struct
+    {
+        void *fn;
+        unsigned char start[4];
+        const char *what;
+    } bng[10] = {
+        {(void *)bng_init, {0x48, 0x83, 0xEC, 0x28}, "online: bngrw's Init (the Banapass reader)"},
+        {(void *)bng_fin, {0x48, 0x83, 0xEC, 0x28}, "online: bngrw's Fin"},
+        {(void *)bng_is_cmd_exec, {0x40, 0x57, 0x48, 0x83}, "online: bngrw's IsCmdExec"},
+        {(void *)bng_cancel, {0x40, 0x53, 0x48, 0x83}, "online: bngrw's ReqCancel"},
+        {(void *)bng_wait_touch, {0x48, 0x89, 0x6C, 0x24}, "online: bngrw's ReqWaitTouch (the card)"},
+        {(void *)bng_send_url, {0x89, 0x4C, 0x24, 0x08}, "online: bngrw's ReqSendUrlTo"},
+        {(void *)bng_request, {0x48, 0x89, 0x6C, 0x24}, "online: bngrw's ReqLed"},
+        {(void *)bng_request, {0x48, 0x89, 0x6C, 0x24}, "online: bngrw's ReqBeep"},
+        {(void *)bng_action, {0x48, 0x89, 0x6C, 0x24}, "online: bngrw's ReqAction"},
+        {(void *)bng_attach, {0x40, 0x55, 0x57, 0x41}, "online: bngrw's Attach"},
+    };
+    static void *original[10];
+    int n = 0;
+    for (int i = 0; i < 10; i++)
+        if (w->bng[i] && !memcmp(exe + w->bng[i], bng[i].start, 4))
+            n += wl_hook_code(exe + w->bng[i], bng[i].fn, &original[i], bng[i].what) ? 1 : 0;
+    wl_log("namco: online: the Banapass reader's library, %d of its 10 functions windowsloader's%s", n, n == 10 ? "" : " (the program is not the one known)");
+    g_cardInput = &g_wmmt5Inputs[W_CARD];
 }
 
 // The dongle's ID of v1.05 and v1.06.35, as JVSEmuMK.dll gives it: its function (the device in eax,
@@ -3554,6 +3891,7 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
     {
         // 5 DX+ (2016) has the same program's name as the 5, its own key's library beside it
         const Wangan *w = &g_wangans[wmmt6 ? 2 : exists(dir, L"hasp_windows_x64_106482.dll") ? 1 : 0];
+        g_wangan = w;
         *name = w->name;
         *title = w->title;
         g_wanganReadByte = w->readByte;
@@ -3595,8 +3933,9 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
         // The arcade's terminal (above): its packets on port 50765, shown from its address. Without
         // it, E0505 "Network disconnection error" (+0x5814cc: the link's state 4, 35 s after boot)
         terminal_packets(w->terminalSerial); // its thread started with the settings (wangan_link_settings)
-        if (!strcmp(w->name, "wmmt6"))
-            g_terminalRevisionAt = (volatile int *)(exe + 0x1E18114);
+        if (w->revisionAt)
+            g_terminalRevisionAt = (volatile int *)(exe + w->revisionAt);
+        g_terminalFeature6 = !strcmp(w->name, "wmmt6");
         if (!wl_patch_iat((HMODULE)exe, "WS2_32.dll", "WSARecvFrom", (void *)terminal_WSARecvFrom, (void **)&oWSARecvFrom) ||
             !wl_patch_iat((HMODULE)exe, "KERNEL32.dll", "GetQueuedCompletionStatus", (void *)terminal_GetQueuedCompletionStatus,
                           (void **)&oGetQueuedCompletionStatus))
@@ -3605,6 +3944,8 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
             wl_log("namco: WSASendTo not in the import table: the game's packets may reach the network");
         wl_patch_iat((HMODULE)exe, "WS2_32.dll", "getaddrinfo", (void *)wangan_getaddrinfo, (void **)&ogetaddrinfo);
         wl_patch_iat((HMODULE)exe, "WS2_32.dll", "WSAIoctl", (void *)wangan_WSAIoctl, (void **)&owangan_WSAIoctl);
+        if (!wl_patch_iat((HMODULE)exe, "WS2_32.dll", MAKEINTRESOURCEA(4), (void *)wangan_connect, (void **)&owangan_connect))
+            wl_patch_iat((HMODULE)exe, "WS2_32.dll", "connect", (void *)wangan_connect, (void **)&owangan_connect);
         if (!wl_patch_iat((HMODULE)exe, "WS2_32.dll", MAKEINTRESOURCEA(21), (void *)wangan_setsockopt, (void **)&osetsockopt) && // by its number
             !wl_patch_iat((HMODULE)exe, "WS2_32.dll", "setsockopt", (void *)wangan_setsockopt, (void **)&osetsockopt))
             wl_log("namco: setsockopt not in the import table: a refused join of its group stops the game");
@@ -3623,12 +3964,23 @@ int wl_game_namco(const wchar_t *exePath, const char **name, const char **title)
                 wl_patch_code(exe + g_wm6Offline[i].at, g_wm6Offline[i].was, g_wm6Offline[i].made, g_wm6Offline[i].size, g_wm6Offline[i].what);
             // Online ([Game.wmmt6] AUTH_SERVER): AMAuthd's IAuth, as Mario Kart DX's (AMAuthd started
             // beside it from AMCUS, under windowsloader), and those changes undone with the settings
-            g_wanganOnlineGame = 1;
+            g_wanganOnlineGame = 6;
             g_authWanted = wangan_online;
             InitializeCriticalSection(&g_authLock);
             auth_build_vtbl();
             if (!wl_patch_iat((HMODULE)exe, "ole32.dll", "CoCreateInstance", (void *)mkdx_CoCreateInstance, (void **)&omkdx_CoCreateInstance))
                 wl_log("namco: CoCreateInstance not in the import table: Wangan 6 stays offline");
+        }
+        else
+        {
+            // 5 and 5 DX+ online ([Game.wmmt5] AUTH_SERVER): AMAuthd's IAuth as the 6's, the rest with
+            // the settings (wangan5_online_settings); offline, nothing changes
+            g_wanganOnlineGame = 5;
+            g_authWanted = wangan_online;
+            InitializeCriticalSection(&g_authLock);
+            auth_build_vtbl();
+            if (!wl_patch_iat((HMODULE)exe, "ole32.dll", "CoCreateInstance", (void *)mkdx_CoCreateInstance, (void **)&omkdx_CoCreateInstance))
+                wl_log("namco: CoCreateInstance not in the import table: Wangan 5 stays offline");
         }
         return 1;
     }
