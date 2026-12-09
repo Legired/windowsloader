@@ -83,6 +83,6 @@ void wl_nfc_access_digits(const WlNfcCard *card, char out[21]);
 void wl_nfc_chip_hex(const WlNfcCard *card, char out[33]);
 
 // The colour the game gives the reader's LEDs (its LED board, address 8, colour 81): sent to a Sega
-// reader or an AIC Pico from then on, in place of the loader's own colours (blue waiting, green a
-// card read, red a card not read)
+// reader or an AIC Pico from then on, in place of the loader's own colours (blue waiting, green while a
+// card read is on it, red while a card not read is)
 void wl_nfc_led(unsigned char r, unsigned char g, unsigned char b);
