@@ -25,12 +25,20 @@
 // - a Sega Aime reader on a serial port (the frames alls.cpp emulates: E0, the length, the address,
 //   a sequence number, the command, the payload's length and the payload, an 8-bit sum, D0 escaping
 //   D0 and E0): reset 62, radio on 40, poll 42, then for a MIFARE select 43, the key 50 (Aime) or 54
-//   (Banapass), authenticate 51 / 55 and read 52.
+//   (Banapass), authenticate 51 / 55 and read 52;
+// - an AIC Pico (whowechina/aic_pico, GPL v3, read for its protocol only): a Raspberry Pi Pico with a
+//   PN532 or a PN5180, two USB serial ports, its "AIC Pico AIME Port" (interface 5, VID CAFF) taking the
+//   Sega reader's frames (it chooses its protocol from the first frame: E0 then a length under 10).
+//   Read as the Sega reader, but: its port found by itself (SetupAPI) when CARD_READER_DEVICE is empty;
+//   its authentications always answered done (status 0) and a refused key's reads 16 zeros, so a
+//   block 0 of zeros is a refused key (a card's block 0 holds its UID, never zeros); and a refused
+//   key leaves the card halted, so the card is polled again (42) before the next key.
 // The keys of sector 0: the Aime's "WCCFv2" (57 43 43 46 76 32) and the Banapass's
 // (60 90 D0 06 32 F5), as segatools and the community's readers know them.
 
 #include <windows.h>
 #include <winscard.h>
+#include <setupapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,6 +81,8 @@ int wl_nfc_mode(void)
         mode = WL_NFC_PN532;
     else if (!_stricmp(v, "SEGA"))
         mode = WL_NFC_SEGA;
+    else if (!_stricmp(v, "PICO") || !_stricmp(v, "AIC_PICO"))
+        mode = WL_NFC_PICO;
     if (mode != WL_NFC_EMULATED)
         wl_log("nfc: real card reader [%s] CARD_READER = %s, CARD_READER_DEVICE = \"%s\"", section, v, g_device);
     g_mode = mode;
@@ -990,6 +1000,15 @@ static int sega_request(HANDLE h, unsigned char cmd, const unsigned char *payloa
     }
 }
 
+// Whether 16 bytes are all zeros
+static int all_zeros(const unsigned char *b, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (b[i])
+            return 0;
+    return 1;
+}
+
 static int sega_mifare_sector0(HANDLE h, const WlNfcCard *c, int bana, unsigned char blocks[3][16])
 {
     unsigned char p[8], a[32];
@@ -1011,6 +1030,8 @@ static int sega_mifare_sector0(HANDLE h, const WlNfcCard *c, int bana, unsigned 
         if (sega_request(h, 0x52, p, 5, a, &an, 300) != 0 || an != 16)
             return 0;
         memcpy(blocks[b], a, 16);
+        if (b == 0 && all_zeros(blocks[0], 16)) // the key refused (an AIC Pico answers its reads with zeros)
+            return 0;
     }
     return 1;
 }
@@ -1026,7 +1047,7 @@ static void sega_loop(HANDLE h)
     }
     an = sizeof a;
     if (sega_request(h, 0x32, NULL, 0, a, &an, 500) >= 0)
-        wl_log("nfc: Sega reader, hardware %.*s", an, (const char *)a);
+        wl_log("nfc: %s reader, hardware %.*s", g_mode == WL_NFC_PICO ? "AIC Pico (Sega protocol)" : "Sega", an, (const char *)a);
     for (;;)
     {
         static const unsigned char both = 0x03; // MIFARE and FeliCa
@@ -1057,11 +1078,22 @@ static void sega_loop(HANDLE h)
                 memcpy(c.uid, a + 3, c.uidLength);
                 if (!still_there(c.uid, c.uidLength))
                     for (int bana = 0; bana < 2 && !c.blocksRead; bana++)
+                    {
+                        if (bana && g_mode == WL_NFC_PICO) // the card halted by the refused key: polled again
+                        {
+                            unsigned char again[64];
+                            int againLength = sizeof again;
+                            if (sega_request(h, 0x42, NULL, 0, again, &againLength, 300) != 0 || againLength < 1 || again[0] < 1)
+                                break;
+                        }
                         if (sega_mifare_sector0(h, &c, bana, c.blocks))
                         {
                             c.blocksRead = 1;
                             c.banapass = bana;
                         }
+                    }
+                if (!c.blocksRead)
+                    memset(c.blocks, 0, sizeof c.blocks);
             }
             publish(&c);
         }
@@ -1073,11 +1105,77 @@ static void sega_loop(HANDLE h)
     }
 }
 
+// ---- AIC Pico ----
+
+// The AIC Pico's AIME port among the PC's serial ports (SetupAPI, the Ports class): a USB device of
+// vendor CAFF, its interface 5 (MI_05), its "AIC Pico AIME Port" (the bus's description) when the
+// interface number says nothing. Its name (COM7) in port, 1; 0 when no Pico is plugged in
+static int pico_find_port(char *port, int room)
+{
+    static const GUID ports = {0x4D36E978, 0xE325, 0x11CE, {0xBF, 0xC1, 0x08, 0x00, 0x2B, 0xE1, 0x03, 0x18}}; // GUID_DEVCLASS_PORTS
+    static const DEVPROPKEY busDesc = {{0x540B947E, 0x8B40, 0x45BC, {0xA8, 0xA2, 0x6A, 0x0B, 0x89, 0x4C, 0xBD, 0xA2}}, 4}; // DEVPKEY_Device_BusReportedDeviceDesc
+    HDEVINFO set = SetupDiGetClassDevsA(&ports, NULL, NULL, DIGCF_PRESENT);
+    if (set == INVALID_HANDLE_VALUE)
+        return 0;
+    int found = 0, best = 0;
+    SP_DEVINFO_DATA info;
+    for (DWORD i = 0; info.cbSize = sizeof info, SetupDiEnumDeviceInfo(set, i, &info); i++)
+    {
+        char ids[1024] = {0};
+        if (!SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_HARDWAREID, NULL, (BYTE *)ids, sizeof ids - 2, NULL))
+            continue;
+        _strupr_s(ids, sizeof ids);
+        if (!strstr(ids, "VID_CAFF"))
+            continue;
+        int score = strstr(ids, "MI_05") ? 1 : 0;
+        WCHAR desc[256] = {0};
+        DEVPROPTYPE type;
+        if (SetupDiGetDevicePropertyW(set, &info, &busDesc, &type, (BYTE *)desc, sizeof desc - sizeof(WCHAR), NULL, 0))
+        {
+            char d[256];
+            WideCharToMultiByte(CP_ACP, 0, desc, -1, d, sizeof d, NULL, NULL);
+            if (contains_i(d, "AIME"))
+                score = 2;
+            else if (contains_i(d, "CLI"))
+                continue; // the Pico's command line, never its reader's port
+        }
+        if (!score || score <= best)
+            continue;
+        HKEY key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+        if (key == INVALID_HANDLE_VALUE)
+            continue;
+        char name[64] = {0};
+        DWORD size = sizeof name - 1, kind = 0;
+        if (RegQueryValueExA(key, "PortName", NULL, &kind, (BYTE *)name, &size) == ERROR_SUCCESS && kind == REG_SZ && !_strnicmp(name, "COM", 3))
+        {
+            snprintf(port, room, "%s", name);
+            found = 1;
+            best = score;
+        }
+        RegCloseKey(key);
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return found;
+}
+
 static DWORD WINAPI serial_thread(LPVOID)
 {
     int told = 0;
+    int findPico = g_mode == WL_NFC_PICO && !g_device[0]; // the Pico's port found again at each try
     for (;;)
     {
+        if (findPico)
+        {
+            g_device[0] = 0;
+            if (!pico_find_port(g_device, sizeof g_device))
+            {
+                if (!told++)
+                    wl_log("nfc: no AIC Pico plugged in (USB VID CAFF, its AIME port); looked for again");
+                Sleep(3000);
+                continue;
+            }
+            wl_log("nfc: AIC Pico found, its AIME port %s", g_device);
+        }
         HANDLE h = serial_open(115200);
         if (h == INVALID_HANDLE_VALUE)
         {

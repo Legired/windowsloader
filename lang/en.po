@@ -38,16 +38,16 @@ msgid "Lecteur de cartes"
 msgstr "Card reader"
 
 #: src/common/gameoptions.cpp:48
-msgid "Émulé : la carte des options du jeu, posée par Insert (ou P1_Card). Les autres : une vraie carte (Aime, Banapass, FeliCa) posée sur un vrai lecteur du PC : PC/SC (ACR122U, Sony RC-S300 ou RC-S380...), une carte PN532 sur un port série, ou un lecteur Aime de Sega (ou Arduino) sur un port série. Pris au prochain lancement."
-msgstr "Emulated: the card of the game's options, put on the reader by Insert (or P1_Card). The others: a real card (Aime, Banapass, FeliCa) held to a real reader of the PC: PC/SC (ACR122U, Sony RC-S300 or RC-S380...), a PN532 board on a serial port, or a Sega Aime reader (or an Arduino one) on a serial port. Taken at the next start."
+msgid "Émulé : la carte des options du jeu, posée par Insert (ou P1_Card). Les autres : une vraie carte (Aime, Banapass, FeliCa) posée sur un vrai lecteur du PC : PC/SC (ACR122U, Sony RC-S300 ou RC-S380...), une carte PN532 sur un port série, un lecteur Aime de Sega (ou Arduino) sur un port série, ou un AIC Pico (lecteur Raspberry Pi Pico de whowechina). Pris au prochain lancement."
+msgstr "Emulated: the card of the game's options, put on the reader by Insert (or P1_Card). The others: a real card (Aime, Banapass, FeliCa) held to a real reader of the PC: PC/SC (ACR122U, Sony RC-S300 or RC-S380...), a PN532 board on a serial port, a Sega Aime reader (or an Arduino one) on a serial port, or an AIC Pico (whowechina's Raspberry Pi Pico reader). Taken at the next start."
 
 #: src/common/gameoptions.cpp:51
 msgid "Nom du lecteur ou port série"
 msgstr "Reader's name or serial port"
 
 #: src/common/gameoptions.cpp:53
-msgid "PC/SC : une partie du nom du lecteur (ACR122), vide pour le premier trouvé. PN532 et lecteur Sega : son port, COM5 (COM5:38400 pour une autre vitesse que 115200). Pris au prochain lancement."
-msgstr "PC/SC: part of the reader's name (ACR122), empty for the first one found. PN532 and Sega reader: its port, COM5 (COM5:38400 for a speed other than 115200). Taken at the next start."
+msgid "PC/SC : une partie du nom du lecteur (ACR122), vide pour le premier trouvé. PN532 et lecteur Sega : son port, COM5 (COM5:38400 pour une autre vitesse que 115200). AIC Pico : vide pour trouver tout seul son port « AIC Pico AIME Port », ou ce port. Pris au prochain lancement."
+msgstr "PC/SC: part of the reader's name (ACR122), empty for the first one found. PN532 and Sega reader: its port, COM5 (COM5:38400 for a speed other than 115200). AIC Pico: empty to find its \"AIC Pico AIME Port\" by itself, or that port. Taken at the next start."
 
 #: src/common/gameoptions.cpp:56
 msgid "Carte émulée (Insert)"
@@ -64,6 +64,10 @@ msgstr "Real PN532 reader (serial port)"
 #: src/common/gameoptions.cpp:59
 msgid "Vrai lecteur Aime de Sega (port série)"
 msgstr "Real Sega Aime reader (serial port)"
+
+#: src/common/gameoptions.cpp:60
+msgid "Vrai lecteur AIC Pico (USB)"
+msgstr "Real AIC Pico reader (USB)"
 
 #: src/common/gameoptions.cpp:64
 msgid "Écran annoncé au jeu"
