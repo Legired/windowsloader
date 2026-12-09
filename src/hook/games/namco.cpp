@@ -1428,22 +1428,37 @@ static void mkdx_settings_read(unsigned char *d, DWORD size, unsigned long long 
 // announcements carry (+0x319372) and the one it compares the others' with
 static unsigned char *g_mkdxExe; // 1.18's base, 0 for the other versions
 
+// The rest of the game has its own: the test menu's (its settings' +0x70, [[[+0xac2a08]+0x190]+0x34]),
+// copied to +0x67af18 when linked (+0x31bc60, +0x31b25b; -1 alone), read by the selection screens and
+// the race's: kept too, or the second cabinet takes itself for the first there, waits for no one
+// and the first waits for it ("Waiting for other players") until its time is out
+static int mkdx_pcb_fix(volatile unsigned *id, unsigned want, const char *what, int *said)
+{
+    if (*id == want)
+        return 0;
+    if ((*said)++ < 9)
+        wl_log("namco: link: the PCB-ID (%s) was %d: %u (the link's number)", what, (int)*id + 1, want + 1);
+    *id = want;
+    return 1;
+}
+
 static DWORD WINAPI mkdx_pcb_keeper(void *)
 {
     volatile ULONG_PTR *object = (volatile ULONG_PTR *)(g_mkdxExe + 0xac373c);
+    volatile ULONG_PTR *settings = (volatile ULONG_PTR *)(g_mkdxExe + 0xac2a08);
+    volatile unsigned *index = (volatile unsigned *)(g_mkdxExe + 0x67af18);
     unsigned want = (unsigned)(g_cabinet - 1);
-    for (int said = 0;; Sleep(20))
+    int saidObject = 0, saidSettings = 0, saidIndex = 0;
+    for (;; Sleep(20))
     {
+        ULONG_PTR s = *settings;
+        if (s && (s = *(volatile ULONG_PTR *)(s + 0x190)) != 0 && (s = *(volatile ULONG_PTR *)(s + 0x34)) != 0)
+            mkdx_pcb_fix((volatile unsigned *)(s + 0x70), want, "test menu", &saidSettings);
+        if (*index != 0xFFFFFFFFu)
+            mkdx_pcb_fix(index, want, "game", &saidIndex);
         ULONG_PTR p = *object;
-        if (!p)
-            continue;
-        volatile unsigned *id = (volatile unsigned *)(p + 0xc);
-        if (*id != want)
-        {
-            if (said++ < 9)
-                wl_log("namco: link: the PCB-ID was %u: %u (the link's number)", *id + 1, want + 1);
-            *id = want;
-        }
+        if (p)
+            mkdx_pcb_fix((volatile unsigned *)(p + 0xc), want, "link", &saidObject);
     }
 }
 
