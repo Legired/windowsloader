@@ -70,6 +70,12 @@ int wl_link_address(int k, char *buf, size_t size);
 // its PC's, and a PC's made the game's; a datagram with PC pc counted and logged as the link's own
 // ("sent to", "received from")
 int wl_link_pc_of(ULONG ip);
+// Several cabinets on one PC (a test: LINK = 127.0.0.1,127.0.0.2, each game its CABINET): 1 when every
+// PC of LINK is on the loopback. Then each cabinet's own servers (pcp, ALL.Net's) and the game's
+// sockets are on its own address of LINK (127.0.0.<k>), wl_link_local, not 127.0.0.1 for all
+int wl_link_one_pc(void);
+// This cabinet's loopback address, network order: 127.0.0.1, or its LINK address on one PC
+ULONG wl_link_local(void);
 ULONG wl_link_to_real(ULONG ip);
 void wl_link_to_game(sockaddr_in *a);
 void wl_link_traffic(const char *what, int pc, const sockaddr_in *peer, SOCKET s, const char *data, int n);

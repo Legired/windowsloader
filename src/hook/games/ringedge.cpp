@@ -311,6 +311,19 @@ static void eeprom_system(HANDLE file)
         record_write(file, r, 0);
         wl_log("eeprom: AM_SYSDATA_STATIC written (region export, serial AAMN-01A00000001)");
     }
+    // Linked cabinets (LINK, Initial D's shop battle): each its own main board serial, AAMN-01A0000000<k>
+    // for cabinet k. The games tell the cabinets of the shop apart by it (Initial D 8's WatchReport
+    // carries it): with the same made-up one everywhere, the twin seat is never found (timeout(pair))
+    if (wl_link_count() > 0 && wl_link_cabinet() >= 1 && wl_link_cabinet() <= 9 && !memcmp(r + 0x0F, "AAMN-01A0000000", 15))
+    {
+        char own = (char)('0' + wl_link_cabinet());
+        if (r[0x0F + 15] != own)
+        {
+            r[0x0F + 15] = (unsigned char)own;
+            record_write(file, r, 0);
+            wl_log("eeprom: main board serial AAMN-01A0000000%c, cabinet %d of LINK", own, wl_link_cabinet());
+        }
+    }
     if (!g_game->freePlayOption)
         return;
     int free = wl_game_option_bool("FREE_PLAY");
@@ -1260,8 +1273,13 @@ static int pcp_answer(const char *request, char *response, size_t size)
     command[n] = 0;
     char value[256];
     wl_pcp_value(request, command, value, sizeof value);
+    // Initial D 7 and 8 started by the launcher: its handover below, the game started again with the
+    // same settings (--set LINK and CABINET, the write folder); the helper's launch had the log alone
+    wchar_t agent[4] = L"";
+    int byLauncher = !GetEnvironmentVariableW(L"WINDOWSLOADER_AGENT", agent, 4) || wcscmp(agent, L"1");
     if (!strcmp(command, "mxmaster.foreground.next") && value[0] >= '0' && value[0] <= '9' &&
-        (!strcmp(g_game->name, "initiald8") || !strcmp(g_game->name, "initiald7") || !strcmp(g_game->name, "initiald6")))
+        (!strcmp(g_game->name, "initiald8") || !strcmp(g_game->name, "initiald7") || !strcmp(g_game->name, "initiald6")) &&
+        !(byLauncher && strcmp(g_game->name, "initiald6")))
         relaunch_after_exit(atoi(value));
     // The program the cabinet runs next, the game then ending itself: Initial D 7 sends
     // "mxmaster.foreground.next=3" both when Test is held in the game and at its test mode's EXIT,

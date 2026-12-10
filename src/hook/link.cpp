@@ -798,6 +798,8 @@ static int WSAAPI p_recvfrom(SOCKET s, char *buf, int n, int flags, sockaddr *fr
     int r = o_peerRecvfrom(s, buf, n, flags, from, fromLen);
     if (r < 0 || !g_count || !from || !fromLen || !is_inet(from, *fromLen))
         return r;
+    if (wl_system_one_pc_from((sockaddr_in *)from)) // the shop's server's, by the cabinet's way out
+        return r;
     int pc = pc_of(((const sockaddr_in *)from)->sin_addr.s_addr);
     if (pc)
     {
@@ -1213,6 +1215,21 @@ static int WSAAPI l_closesocket(SOCKET s)
 static ULONG own(void)
 {
     return g_count ? g_address[g_cabinet - 1] : 0;
+}
+
+int wl_link_one_pc(void)
+{
+    if (!g_count)
+        return 0;
+    for (int i = 0; i < g_count; i++)
+        if ((g_address[i] & 0xFF) != 127)
+            return 0;
+    return 1;
+}
+
+ULONG wl_link_local(void)
+{
+    return wl_link_one_pc() ? own() : htonl(INADDR_LOOPBACK);
 }
 
 // The PC's own name: its LINK address alone. GRID advertises the first address of
