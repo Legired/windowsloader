@@ -877,6 +877,27 @@ static int companion_of(const wchar_t *gamePath, const wchar_t *gameDir, int *ne
         wchar_t temp[MAX_PATH] = L"";
         GetTempPathW(MAX_PATH, temp);
         for (const wchar_t *a = g_companions[i].args; *a && n + MAX_PATH < CMDLINE_MAX;)
+        {
+            // A settings file of the list (a bare word ending in .json) the copy does not have left out:
+            // amdaemon stops at a file it cannot read (segatools' config_hook.json, not in a cabinet's
+            // copy of Initial D THE ARCADE 1.70). Only for a companion started in its own folder, its files'
+            // paths from there
+            if (g_companions[i].inExeDir && (a == g_companions[i].args || a[-1] == L' '))
+            {
+                size_t w = wcscspn(a, L" ");
+                if (w > 5 && w < MAX_PATH - 1 && *a != L'"' && *a != L'-' && !_wcsnicmp(a + w - 5, L".json", 5))
+                {
+                    wchar_t file[MAX_PATH * 2];
+                    swprintf(file, MAX_PATH * 2, L"%s\\%.*s", dir, (int)w, a);
+                    if (GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES)
+                    {
+                        a += w;
+                        while (*a == L' ')
+                            a++;
+                        continue;
+                    }
+                }
+            }
             if (!wcsncmp(a, L"{temp}", 6))
             {
                 wcscpy_s(cmd + n, CMDLINE_MAX - n, temp);
@@ -885,6 +906,7 @@ static int companion_of(const wchar_t *gamePath, const wchar_t *gameDir, int *ne
             }
             else
                 cmd[n++] = *a++;
+        }
         cmd[n] = 0;
         // WINDOWSLOADER_COMPANION_ARGS: more of them, for tests (another amdaemon config)
         wchar_t more[1024];

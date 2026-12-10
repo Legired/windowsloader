@@ -1782,6 +1782,9 @@ static void amdaemon_settings(void)
     if (!n || n + 32 > MAX_PATH)
         return;
     swprintf(path + n, MAX_PATH - n, L"windowsloader-%S-amdaemon.json", g_game->name);
+    // Initial D THE ARCADE: its card set by DHCP, as segatools' config_hook.json has it (a cabinet's
+    // copy has no such file): else amdaemon sets the seat's fixed address with netsh (refused here),
+    // "Error 0032 Main board Malfunctioning"
     char json[768];
     int len = snprintf(json, sizeof json,
                        "{\r\n"
@@ -1790,9 +1793,9 @@ static void amdaemon_settings(void)
                        "    \"net_delivery\" : { \"enable\" : false },\r\n"
                        "    \"emoney\" : { \"enable\" : false },\r\n"
                        "    \"abaas_log\" : { \"enable\" : true, \"root_path\" : \"log\" },\r\n"
-                       "    \"lan_install\" : { \"enable\" : false }\r\n"
+                       "    \"lan_install\" : { \"enable\" : false }%s\r\n"
                        "}\r\n",
-                       name);
+                       name, IS_IDAC ? ",\r\n    \"network\" : { \"property\" : { \"dhcp\" : true } }" : "");
     HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     DWORD written = 0;
     if (f == INVALID_HANDLE_VALUE || !WriteFile(f, json, (DWORD)len, &written, NULL) || (int)written != len)
@@ -2134,10 +2137,11 @@ static unsigned idac_crc32(const unsigned char *p, size_t n)
 // (on: SWDC's), 3 a single seat (on), 4 and 5 the seat's number. amdaemon makes the file at its first
 // start: written from the next one
 #define SYSFILE_BLOCK 512
+static const wchar_t *idac_amfs(void);
 static void idac_sysfile(void)
 {
     wchar_t path[MAX_PATH];
-    swprintf(path, MAX_PATH, L"%s\\AMDaemon\\amfs\\sysfile.dat", g_root);
+    swprintf(path, MAX_PATH, L"%s\\%s\\sysfile.dat", g_root, idac_amfs());
     HANDLE f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE)
     {
@@ -2576,10 +2580,17 @@ static void idac_game_settings(void)
                             wl_game_option_int("FFB_DAMPER") / 100.0, wl_game_option_int("FFB_CENTERING") / 100.0);
 }
 
+// THE ARCADE's AMFS: segatools' in AMDaemon (its [vfs]), else a cabinet's copy's beside App\ (the
+// game in App\App\DAC: 1.70's, amfs and Option at the copy's root)
+static const wchar_t *idac_amfs(void)
+{
+    return !has_icf(L"AMDaemon\\amfs") && has_icf(L"..\\..\\..\\amfs") ? L"..\\..\\..\\amfs" : L"AMDaemon\\amfs";
+}
+
 static void idac_setup(int daemon)
 {
     // The copy's drives as segatools' [vfs] has them in AMDaemon: E: amfs, Y: AppData
-    drive("E:", L"AMDaemon\\amfs");
+    drive("E:", idac_amfs());
     drive("Y:", L"AMDaemon\\AppData");
     wl_hooks_add(g_driveHooks, sizeof g_driveHooks / sizeof g_driveHooks[0]);
     static const unsigned char mac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, 0x05};
