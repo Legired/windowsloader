@@ -2800,6 +2800,38 @@ static void kod_settings(void)
            k == 1 ? " (it leads the race)" : "");
 }
 
+// Initial D 6, 7 and 8's battle in the shop ([Game.initiald6/7/8] LINK and CABINET, link.h): each
+// cabinet its own card, 192.168.1.(10 + k) and a MAC address ending 08 + k - 1 (cabinet 1 keeps the
+// card it has alone, 192.168.1.11), translated to LINK's PCs both ways. The game finds the shop's
+// server box by a broadcast on 192.168.37.255 (STORE_SERVER_PORT + 10: 51457 for Initial D 8) and its
+// twin seat (the pair link) on that broadcast too: it goes to the server (TITLE_HOST) and to each
+// other cabinet's PC, the port as it is. Its sockets stay system.cpp's (the server's ports mapped,
+// allnet.cpp's routes): only LINK's PCs are let in (wl_link_settings_peers). The cabinet's number is
+// its test menu's SEAT NUMBER, which the game keeps in its backup: CABINET must be the same.
+static void id_link_settings(void)
+{
+    int n = wl_link_settings_peers(GetModuleHandleW(NULL), "192.168.1", 11);
+    if (!n)
+    {
+        wl_log("%s: no LINK: the cabinet plays alone, off the local network (192.168.1.11)", g_game->name);
+        return;
+    }
+    int k = wl_link_cabinet();
+    unsigned char mac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, (unsigned char)(0x08 + k - 1)};
+    wl_netenv_fake(0xC0A8010Au + (unsigned)k, 0xC0A80101, mac);
+    snprintf(g_linkAddress, sizeof g_linkAddress, "ip_address=192.168.1.%d", 10 + k);
+    char pcs[200];
+    int at = 0;
+    for (int i = 1; i <= n && at < (int)sizeof pcs - 24; i++)
+    {
+        char t[20];
+        ULONG ip = wl_link_ip(i);
+        at += snprintf(pcs + at, sizeof pcs - at, "%s%d=%s", i > 1 ? ", " : "", i, ip ? wl_ip_text(ip, t, sizeof t) : "?");
+    }
+    wl_log("%s: shop battle, cabinet %d of %d (%s): its card 192.168.1.%d, MAC 00:D0:F1:01:02:%02X; its test menu's SEAT NUMBER must be %d",
+           g_game->name, k, n, pcs, 10 + k, mac[5], k);
+}
+
 static const RingGame g_games[] = {
     {{L"id6_dump_.exe", L"InitialD6_GLW_RE_SBUU.exe"}, NULL, NULL, "initiald6", "Initial D Arcade Stage 6 AA", "SBUU",
      L"SBUU_Table.dat", "AAL", "NEC", "RingEdge", 1, "COM4", NULL, g_id6Inputs, ID6_COUNT, g_id6Switches, COUNT(g_id6Switches), 0, 1, NULL, 2},
@@ -2918,6 +2950,8 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
         wl_allnet_allow_artemis();
         // Store box + title: both on TITLE_HOST (ArcServer.Id8 answers UDP 51457, ALL.Net on :80)
         wl_system_broadcast_to(wl_allnet_artemis_ip);
+        // The shop's battle with the other cabinets of LINK, once the options are read (its card then)
+        wl_game_on_settings(id_link_settings);
         if (id7)
         {
             // Initial D 7's servers on Initial D 8's ports of the title host (open already; ArcServer

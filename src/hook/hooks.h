@@ -184,6 +184,11 @@ void wl_system_loopback_broadcast(int on);
 // The game's broadcasts sent to the address target gives (network order, 0 for none), the same port:
 // a shop's server found by broadcast, on the user's server
 void wl_system_broadcast_to(unsigned long (*target)(void));
+// The other cabinets of [Game.<name>] LINK reachable by the game's own sockets (link.cpp's
+// wl_link_settings_peers: Initial D 6 to 8): a datagram to a cabinet's address (the game's or its
+// PC's) goes to its PC, the port as it is; a broadcast goes to each of the others' PCs too (besides
+// broadcast_to's server); a bind on the cabinet's own address is on any of this PC's
+void wl_system_lan_peers(int on);
 // A port the game dials (UDP or TCP) taken to another on the same address, for a game whose servers
 // share another game's ports on the title host (Initial D 7 on Initial D 8's, opened already)
 void wl_system_port_map(unsigned short from, unsigned short to);

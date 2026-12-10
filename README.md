@@ -417,6 +417,14 @@ Speed, SnoCross (one cabinet starts, the other joins: "JOIN IN NOW!"); H2Overdri
 find each other. All of them race linked (Batman linked, its
 rival not seen yet). SuperCars, Super Bikes 2 and SnoCross read their machine ID (their prefs)
 from `CABINET`.
+Initial D's in-store battle (Initial D 6, 7, 8: `[Game.initiald6]`, `[Game.initiald7]`,
+`[Game.initiald8]`; Initial D Zero `[Game.idz]`; THE ARCADE `[Game.idac]`): `LINK` and `CABINET` on
+each cabinet, `CABINET` its seat (the game's test menu SEAT NUMBER, THE ARCADE's `SEAT`, which
+follows `CABINET` when left alone). Initial D 6 to 8: each cabinet its own card, 192.168.1.(10 + k),
+translated to `LINK`'s PCs both ways; its broadcasts (the shop's server box, the twin seat) go to
+`TITLE_HOST` and to the other PCs of `LINK`, its servers' routes unchanged. Initial D Zero and THE
+ARCADE: as SWDC, 192.168.172.(10 + k); Initial D Zero's server box runs on cabinet 1 only. Not
+tried on real cabinets yet. In French, with a two-cabinet example: [COMBAT-MAGASIN.md](COMBAT-MAGASIN.md).
 Sega World Drivers Championship (`[Game.swdc]`) plays as a cabinet alone: the launcher starts
 amdaemon (the ALLS platform's service) 5 s before the game, with the game's `config.json` and
 windowsloader's settings for a cabinet alone (written in the temporary folder: ALL.Net's

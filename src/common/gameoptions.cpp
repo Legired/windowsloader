@@ -147,6 +147,14 @@ static const WlGameOption g_swdcOptions[] = {
     VSCREEN_OPTION,
 };
 
+// Initial D's battle in the shop (Initial D 6, 7, 8, Zero, THE ARCADE): the PCs of the cabinets, the
+// same line on each, and this one's number, which is its seat (link.cpp; ringedge.cpp and alls.cpp)
+#define ID_LINK_OPTIONS(linkHelp, cabinetHelp)                                                                \
+    {"LINK", WL_N("Combat en magasin (adresses des PC)"), linkHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL}, \
+    {                                                                                                         \
+        "CABINET", WL_N("Numéro de la borne (siège)"), cabinetHelp, WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL   \
+    }
+
 // Initial D Zero's: amdaemon's language, its server (ALL.Net, Aime and the UserDB, all on the same host) and
 // its Aime card, as SWDC's
 static const WlGameOption g_idzOptions[] = {
@@ -170,6 +178,11 @@ static const WlGameOption g_idzOptions[] = {
           "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
     WL_SERVOBOARD_OPTIONS("100"),
+    ID_LINK_OPTIONS(WL_N("Les adresses réelles des PC des bornes, la borne 1 d'abord (elle garde le server box du magasin), la même "
+                         "ligne sur chacun : 192.168.1.21,192.168.1.22. Vide : la borne reste seule. Pas AUTO pour ce jeu. Pris au "
+                         "prochain lancement."),
+                    WL_N("Sa place dans LINK ; 0 : trouvée par l'adresse du PC dans LINK. Le SEAT NUMBER du menu de test du jeu doit "
+                         "être le même. Pris au prochain lancement.")),
 };
 
 // Initial D THE ARCADE's: the game's language, its cabinet (the DIP switches), its server, its card,
@@ -236,6 +249,11 @@ static const WlGameOption g_idacOptions[] = {
      WL_N("Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. "
           "Pris au prochain lancement."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
+    ID_LINK_OPTIONS(WL_N("Les adresses réelles des PC des bornes, la borne 1 d'abord, la même ligne sur chacun : "
+                         "192.168.1.21,192.168.1.22. AUTO : les bornes se trouvent seules sur le réseau. Vide : la borne reste seule. "
+                         "Pris au prochain lancement."),
+                    WL_N("Sa place dans LINK ; 0 : trouvée par l'adresse du PC dans LINK. Siège laissé sur Seul : le siège est ce "
+                         "numéro (1 à 4). Pris au prochain lancement.")),
 };
 // codemasters.cpp's
 static const WlGameOption g_showdownOptions[] = {
@@ -411,6 +429,12 @@ static const WlGameOption g_id8Options[] = {
           "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
     WL_SERVOBOARD_OPTIONS("100"),
+    ID_LINK_OPTIONS(WL_N("Les adresses réelles des PC des bornes, la borne 1 d'abord, la même ligne sur chacun : "
+                         "192.168.1.21,192.168.1.22. Chaque borne a alors sa carte réseau (192.168.1.11, .12...) et parle aux autres ; "
+                         "la server box reste sur le serveur (hôte ci-dessus). AUTO : les bornes se trouvent seules. Vide : la borne "
+                         "reste seule. Pris au prochain lancement."),
+                    WL_N("Sa place dans LINK ; 0 : trouvée par l'adresse du PC dans LINK. Le SEAT NUMBER du menu de test du jeu doit "
+                         "être le même. Pris au prochain lancement.")),
 };
 // ringedge.cpp's
 static const WlGameOption g_creditOptions[] = {
