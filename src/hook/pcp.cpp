@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "hooks.h"
+#include "link.h"
 #include "log.h"
 #include "pcp.h"
 
@@ -165,13 +166,14 @@ static DWORD WINAPI server_thread(LPVOID arg)
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_port = htons(srv->port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_addr.s_addr = wl_link_local(); // 127.0.0.1; on one PC of several cabinets, its own (127.0.0.<k>)
+    const unsigned char *ip = (const unsigned char *)&a.sin_addr;
     if (l == INVALID_SOCKET || bind(l, (const sockaddr *)&a, sizeof a) || listen(l, 4))
     {
-        wl_log("pcp %s: cannot listen on 127.0.0.1:%u (error %d)", srv->name, srv->port, WSAGetLastError());
+        wl_log("pcp %s: cannot listen on %u.%u.%u.%u:%u (error %d)", srv->name, ip[0], ip[1], ip[2], ip[3], srv->port, WSAGetLastError());
         return 0;
     }
-    wl_log("pcp %s: listening on 127.0.0.1:%u", srv->name, srv->port);
+    wl_log("pcp %s: listening on %u.%u.%u.%u:%u", srv->name, ip[0], ip[1], ip[2], ip[3], srv->port);
     for (;;)
     {
         SOCKET s = accept(l, NULL, NULL);

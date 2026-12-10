@@ -22,12 +22,17 @@ Le numéro de la borne est son siège. Il doit être le même que le siège rég
 |:--|:--|:--|
 | Initial D 6 AA | `[Game.initiald6]` | menu de test du jeu, SEAT NUMBER |
 | Initial D 7 AAX | `[Game.initiald7]` | menu de test du jeu, SEAT NUMBER |
-| Initial D 8 Infinity | `[Game.initiald8]` | menu de test du jeu, SEAT NUMBER |
+| Initial D 8 Infinity | `[Game.initiald8]` | menu de test du jeu, GAME ASSIGNMENTS → SEAT : `A1 (LEFT)` pour la borne 1, `A2 (RIGHT)` pour la borne 2 |
 | Initial D Zero | `[Game.idz]` | menu de test du jeu, SEAT NUMBER |
 | Initial D THE ARCADE | `[Game.idac]` | option `SEAT` (laissée sur `S`, le siège est pris dans `CABINET`) |
 
 Le siège des menus de test est gardé dans la sauvegarde du jeu (`wl_sram.bin`, `wl_eeprom.bin`). Il se
-règle une fois par PC ; IDSeatLauncher garde une sauvegarde par siège.
+règle une fois par PC ; IDSeatLauncher garde une sauvegarde par siège. Sur Initial D 8, le `SEAT_NUMBER`
+de `initialD.ini` est sans effet. La lettre est la paire : deux bornes d'une même paire ont la même
+(`A1` et `A2`) ; `Z` joue seule, sans chercher de jumelle.
+
+Le menu de test (touche Test) relance le jeu : windowsloader le relance lui-même, avec les mêmes options
+(`LINK`, `CABINET`, `--write-dir`, `--set`).
 
 ## Exemple : deux bornes
 
@@ -71,6 +76,11 @@ adresses. Initial D Zero refuse `AUTO` (son server box doit tourner sur la borne
 - Ses diffusions (la recherche du server box et du siège jumeau, sur 192.168.37.255, port
   STORE_SERVER_PORT + 10 : 51457 pour Initial D 8) vont au serveur (`TITLE_HOST`, comme avant) **et**
   aux autres PC de `LINK`, sur le même port.
+- Les paquets de la paire envoyés au server box (lien de paire, commande 4 et ses réponses) vont aussi
+  aux autres bornes de `LINK`, avec l'adresse de la borne qui les envoie (à +0x24), comme les ferait
+  passer un vrai server box ; celui d'ArcServer ne les fait pas passer. Sans cela : « timeout(pair) »
+  et STORE_NETWORK_NG. La recherche du server box (0x0E) et le signe de vie (0x10) restent à lui.
+- Chaque borne a son propre numéro de carte mère (`AAMN-01A0000000n`), écrit dans l'eeprom.
 - Ses connexions aux serveurs (ports d'Initial D 7 et 6 renvoyés vers ceux d'Initial D 8) ne changent pas.
 
 ### Initial D Zero
@@ -108,4 +118,19 @@ et leur compte toutes les 10 s. Sans `LINK` : « no LINK: the cabinet plays alon
   l'authentification et au signe de vie des bornes, pas encore au reste : le combat
   entre les deux sièges d'une même paire passe par leur lien direct ; celui entre paires et le combat en
   tag ont besoin d'une server box plus complète.
-- Non essayé sur de vraies bornes au moment de l'écriture : à vérifier avec deux PC.
+- Essayé avec deux Initial D 8 sur un PC (voir plus bas) : paire A reconnue des deux côtés, ALL.Net et
+  écran de démo. Pas encore de course entre les deux, ni sur deux PC.
+
+## Essayer sur un seul PC
+
+Quand toutes les adresses de `LINK` sont en 127.x, les bornes sont sur le même PC : chacune prend la
+sienne (127.0.0.1, 127.0.0.2…) pour ses serveurs et ses sockets, et un relais garde l'accès des sockets
+du jeu aux serveurs (ArcServer). Chaque borne a son dossier d'écriture, donc sa sauvegarde et son siège.
+Depuis `bin\Release`, une fois avec K = 1, une fois avec K = 2 :
+
+```
+windowsloader.exe -c H:\windowsloader\windowsloader.ini --write-dir H:\windowsloader	est-2bornesK --log H:\windowsloader	est-2bornesK.log --set Display.DISPLAY_MODE=WINDOW --set Game.LINK=127.0.0.1,127.0.0.2 --set Game.CABINET=K "<exe d'Initial D 8>"
+```
+
+Puis régler le siège de chacune dans son menu de test (`A1 (LEFT)`, `A2 (RIGHT)`). Les touches ne
+vont qu'à la fenêtre qui a le focus.
