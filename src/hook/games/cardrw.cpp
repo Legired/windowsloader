@@ -143,7 +143,7 @@ static void access_code(char *out, size_t size)
     {
         char text[64];
         wl_settings_get(SECTION, "AIME_ACCESS_CODE", "", text, sizeof text);
-        // none set, or the old default test card (game.h): no card, a guest
+        // none set: no card, a guest
         wl_card_access_digits(text, raw);
     }
     size_t n = 0;

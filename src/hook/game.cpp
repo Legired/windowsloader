@@ -284,18 +284,6 @@ int wl_card_access_digits(const char *text, char out[21])
         if (*p >= '0' && *p <= '9')
             out[n++] = *p;
     out[n] = 0;
-    // The old default's FNV-1a hash (the number itself kept out of the sources)
-    unsigned h = 0x811c9dc5u;
-    for (int i = 0; i < n; i++)
-        h = (h ^ (unsigned char)out[i]) * 0x01000193u;
-    if (n == 20 && h == 0xe0e7aa07u)
-    {
-        static LONG told;
-        if (!InterlockedExchange(&told, 1))
-            wl_log("game: the card number set is the old default test card: taken as no card (guest play)");
-        out[0] = 0;
-        return 0;
-    }
     return n;
 }
 
