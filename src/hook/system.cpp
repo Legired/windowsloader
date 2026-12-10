@@ -784,6 +784,43 @@ static LSTATUS WINAPI hRegQueryValueExW(HKEY key, LPCWSTR name, LPDWORD reserved
     return vkey_query(k, name ? wl_u8(name, n, sizeof n) : NULL, type, data, size, 1);
 }
 
+// RegGetValue: a key and one of its values in one call (Initial D THE ARCADE reads its platform,
+// PlatformName, so: else "Platform: Unknown", Microsoft Edge opened and no main cabinet in the shop)
+static LSTATUS vkey_get(int k, const char *name, DWORD flags, LPDWORD type, PVOID data, LPDWORD size, int wide)
+{
+    DWORD t = 0;
+    LSTATUS r = vkey_query(k, name, &t, (LPBYTE)data, size, wide);
+    if (r == ERROR_SUCCESS || r == ERROR_MORE_DATA)
+    {
+        DWORD allowed = t == REG_SZ ? RRF_RT_REG_SZ : t == REG_DWORD ? RRF_RT_REG_DWORD : t == REG_BINARY ? RRF_RT_REG_BINARY
+                        : t == REG_QWORD ? RRF_RT_REG_QWORD : t == REG_MULTI_SZ ? RRF_RT_REG_MULTI_SZ : t == REG_EXPAND_SZ ? RRF_RT_REG_EXPAND_SZ : RRF_RT_ANY;
+        if (!(flags & allowed & RRF_RT_ANY))
+            return ERROR_UNSUPPORTED_TYPE;
+        if (type)
+            *type = t;
+    }
+    return r;
+}
+
+static LSTATUS(WINAPI *oRegGetValueA)(HKEY, LPCSTR, LPCSTR, DWORD, LPDWORD, PVOID, LPDWORD);
+static LSTATUS WINAPI hRegGetValueA(HKEY key, LPCSTR sub, LPCSTR name, DWORD flags, LPDWORD type, PVOID data, LPDWORD size)
+{
+    int k = vkey_find(key, sub);
+    if (k < 0)
+        return oRegGetValueA(key, sub, name, flags, type, data, size);
+    return vkey_get(k, name, flags, type, data, size, 0);
+}
+
+static LSTATUS(WINAPI *oRegGetValueW)(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID, LPDWORD);
+static LSTATUS WINAPI hRegGetValueW(HKEY key, LPCWSTR sub, LPCWSTR name, DWORD flags, LPDWORD type, PVOID data, LPDWORD size)
+{
+    char s[256], n[64];
+    int k = vkey_find(key, sub ? wl_u8(sub, s, sizeof s) : NULL);
+    if (k < 0)
+        return oRegGetValueW(key, sub, name, flags, type, data, size);
+    return vkey_get(k, name ? wl_u8(name, n, sizeof n) : NULL, flags, type, data, size, 1);
+}
+
 static LSTATUS(WINAPI *oRegSetValueExA)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD);
 static LSTATUS WINAPI hRegSetValueExA(HKEY key, LPCSTR name, DWORD reserved, DWORD type, const BYTE *data, DWORD size)
 {
@@ -2356,6 +2393,8 @@ static WlHook g_hooks[] = {
     WL_HOOK(L"advapi32.dll", RegCloseKey),
     WL_HOOK(L"advapi32.dll", RegQueryValueExA),
     WL_HOOK(L"advapi32.dll", RegQueryValueExW),
+    WL_HOOK(L"advapi32.dll", RegGetValueA),
+    WL_HOOK(L"advapi32.dll", RegGetValueW),
     WL_HOOK(L"advapi32.dll", RegSetValueExA),
     WL_HOOK(L"advapi32.dll", RegSetValueExW),
     WL_HOOK(L"advapi32.dll", RegEnumValueA),
