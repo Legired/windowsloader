@@ -41,13 +41,13 @@ PC de la borne 1 (192.168.1.21), `windowsloader.ini` :
 ```ini
 [Game.initiald8]
 TITLE_SERVER = ARTEMIS
-TITLE_HOST = 192.168.10.3
+TITLE_HOST = 192.168.1.5
 LINK = 192.168.1.21,192.168.1.22
 CABINET = 1
 
 [Game.idz]
 TITLE_SERVER = ARTEMIS
-TITLE_HOST = 192.168.10.3
+TITLE_HOST = 192.168.1.5
 LINK = 192.168.1.21,192.168.1.22
 CABINET = 1
 
@@ -126,10 +126,10 @@ et leur compte toutes les 10 s. Sans `LINK` : « no LINK: the cabinet plays alon
 Quand toutes les adresses de `LINK` sont en 127.x, les bornes sont sur le même PC : chacune prend la
 sienne (127.0.0.1, 127.0.0.2…) pour ses serveurs et ses sockets, et un relais garde l'accès des sockets
 du jeu aux serveurs (ArcServer). Chaque borne a son dossier d'écriture, donc sa sauvegarde et son siège.
-Depuis `bin\Release`, une fois avec K = 1, une fois avec K = 2 :
+Depuis le dossier de windowsloader, une fois avec K = 1, une fois avec K = 2 :
 
 ```
-windowsloader.exe -c H:\windowsloader\windowsloader.ini --write-dir H:\windowsloader	est-2bornesK --log H:\windowsloader	est-2bornesK.log --set Display.DISPLAY_MODE=WINDOW --set Game.LINK=127.0.0.1,127.0.0.2 --set Game.CABINET=K "<exe d'Initial D 8>"
+windowsloader.exe -c windowsloader.ini --write-dir essai\bK --log essai\bK.log --set Display.DISPLAY_MODE=WINDOW --set Game.LINK=127.0.0.1,127.0.0.2 --set Game.CABINET=K "<exe d'Initial D 8>"
 ```
 
 Puis régler le siège de chacune dans son menu de test (`A1 (LEFT)`, `A2 (RIGHT)`). Les touches ne
