@@ -33,7 +33,7 @@ msgstr "Auto (the PC's camera, else the still picture)"
 msgid "Image fixe"
 msgstr "Still picture"
 
-#: src/common/gameoptions.cpp:46 src/hook/games/namco.cpp:3739 src/hook/games/namco.cpp:3764 src/hook/games/namco.cpp:3775
+#: src/common/gameoptions.cpp:46 src/hook/games/namco.cpp:4117 src/hook/games/namco.cpp:4142 src/hook/games/namco.cpp:4153
 msgid "Lecteur de cartes"
 msgstr "Card reader"
 
@@ -41,608 +41,632 @@ msgstr "Card reader"
 msgid "Émulé : la carte des options du jeu, posée par Insert (ou P1_Card). Les autres : une vraie carte (Aime, Banapass, FeliCa) posée sur un vrai lecteur du PC : PC/SC (ACR122U, Sony RC-S300 ou RC-S380...), une carte PN532 sur un port série, un lecteur Aime de Sega (ou Arduino) sur un port série, ou un AIC Pico (lecteur Raspberry Pi Pico de whowechina). Pris au prochain lancement."
 msgstr "Emulated: the card of the game's options, put on the reader by Insert (or P1_Card). The others: a real card (Aime, Banapass, FeliCa) held to a real reader of the PC: PC/SC (ACR122U, Sony RC-S300 or RC-S380...), a PN532 board on a serial port, a Sega Aime reader (or an Arduino one) on a serial port, or an AIC Pico (whowechina's Raspberry Pi Pico reader). Taken at the next start."
 
-#: src/common/gameoptions.cpp:51
+#: src/common/gameoptions.cpp:52
 msgid "Nom du lecteur ou port série"
 msgstr "Reader's name or serial port"
 
-#: src/common/gameoptions.cpp:53
+#: src/common/gameoptions.cpp:54
 msgid "PC/SC : une partie du nom du lecteur (ACR122), vide pour le premier trouvé. PN532 et lecteur Sega : son port, COM5 (COM5:38400 pour une autre vitesse que 115200). AIC Pico : vide pour trouver tout seul son port « AIC Pico AIME Port », ou ce port. Pris au prochain lancement."
 msgstr "PC/SC: part of the reader's name (ACR122), empty for the first one found. PN532 and Sega reader: its port, COM5 (COM5:38400 for a speed other than 115200). AIC Pico: empty to find its \"AIC Pico AIME Port\" by itself, or that port. Taken at the next start."
 
-#: src/common/gameoptions.cpp:56
+#: src/common/gameoptions.cpp:58
 msgid "Carte émulée (Insert)"
 msgstr "Emulated card (Insert)"
 
-#: src/common/gameoptions.cpp:57
+#: src/common/gameoptions.cpp:59
 msgid "Vrai lecteur PC/SC"
 msgstr "Real PC/SC reader"
 
-#: src/common/gameoptions.cpp:58
+#: src/common/gameoptions.cpp:60
 msgid "Vrai lecteur PN532 (port série)"
 msgstr "Real PN532 reader (serial port)"
 
-#: src/common/gameoptions.cpp:59
+#: src/common/gameoptions.cpp:61
 msgid "Vrai lecteur Aime de Sega (port série)"
 msgstr "Real Sega Aime reader (serial port)"
 
-#: src/common/gameoptions.cpp:60
+#: src/common/gameoptions.cpp:62
 msgid "Vrai lecteur AIC Pico (USB)"
 msgstr "Real AIC Pico reader (USB)"
 
-#: src/common/gameoptions.cpp:64
+#: src/common/gameoptions.cpp:67
 msgid "Écran annoncé au jeu"
 msgstr "Screen the game is told"
 
-#: src/common/gameoptions.cpp:66
+#: src/common/gameoptions.cpp:69
 msgid "La taille d'écran que le jeu croit avoir, pour un écran plus petit qu'il ne l'accepte (un CRT en 512x384 ou 1024x384 : « The current resolution is too low »). AUTO : sa taille minimale, seulement quand l'écran est plus petit ; une taille (1280x720) : toujours elle ; OFF : l'écran réel. Son image est mise ensuite sur l'écran réel selon les réglages d'affichage."
 msgstr "The screen size the game believes it has, for a screen smaller than it accepts (a CRT at 512x384 or 1024x384: \"The current resolution is too low\"). AUTO: its minimum size, only when the screen is smaller; a size (1280x720): always that one; OFF: the real screen. Its picture is then put on the real screen by the display settings."
 
-#: src/common/gameoptions.cpp:71
+#: src/common/gameoptions.cpp:74
 msgid "Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : quand le jeu laisse le joueur se connecter, il ouvre ou crée le profil de la carte sans taper son code PIN. Un numéro différent = un autre profil."
 msgstr ""
 
-#: src/common/gameoptions.cpp:74 src/common/gameoptions.cpp:604
+#: src/common/gameoptions.cpp:77 src/common/gameoptions.cpp:623
 msgid "hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les profils restent sur ce PC. Pris au prochain lancement."
 msgstr "ArcServer's host:port, which keeps the profiles under the card's number: found again on every cabinet. Empty: the profiles stay on this PC. Taken at the next start."
 
-#: src/common/gameoptions.cpp:81
+#: src/common/gameoptions.cpp:84
 msgid "English"
 msgstr "English"
 
-#: src/common/gameoptions.cpp:82
+#: src/common/gameoptions.cpp:85
 msgid "Japanese"
 msgstr "Japanese"
 
-#: src/common/gameoptions.cpp:83
+#: src/common/gameoptions.cpp:86
 msgid "Chinese"
 msgstr "Chinese"
 
-#: src/common/gameoptions.cpp:87
+#: src/common/gameoptions.cpp:90
 msgid "Cabinet"
 msgstr "Cabinet"
 
-#: src/common/gameoptions.cpp:88
+#: src/common/gameoptions.cpp:91
 msgid "MiniCabinet"
 msgstr "MiniCabinet"
 
-#: src/common/gameoptions.cpp:93
+#: src/common/gameoptions.cpp:96
 msgid "Local (windowsloader)"
 msgstr "Local (windowsloader)"
 
-#: src/common/gameoptions.cpp:94
+#: src/common/gameoptions.cpp:97
 msgid "Artemis"
 msgstr "Artemis"
 
-#: src/common/gameoptions.cpp:100
+#: src/common/gameoptions.cpp:103
 msgid "Carte moteur à pleine force"
 msgstr "Motor board at full strength"
 
-#: src/common/gameoptions.cpp:101
+#: src/common/gameoptions.cpp:104
 msgid "Coché : la carte moteur émulée donne toute sa force, quel que soit le plafond que le jeu lui règle (la moitié sur une vraie borne récente, trop peu pour une carte Model 2/3 par BackForceFeeder ou un volant du commerce). Décoché : comme njz3. Pris au prochain lancement."
 msgstr "Ticked: the emulated motor board gives its full strength, whatever cap the game sets it (half on a real recent cabinet, too little for a Model 2/3 drive board through BackForceFeeder or a shop wheel). Unticked: as njz3. Taken at the next start."
 
-#: src/common/gameoptions.cpp:104
+#: src/common/gameoptions.cpp:107
 msgid "Force du volant (couple et vibrations)"
 msgstr "Wheel force (torque and vibrations)"
 
-#: src/common/gameoptions.cpp:105
+#: src/common/gameoptions.cpp:108
 #, c-format
 msgid "La force du couple et des vibrations de la carte moteur pour ce jeu, en %, avant les gains de [ForceFeedback] et la Force de controls.ini (le ressort et l'amortissement n'en dépendent pas). Le journal note le couple le plus fort que le jeu demande. Pris au prochain lancement."
 msgstr "The strength of the motor board's torque and vibrations for this game, in %, before [ForceFeedback]'s gains and controls.ini's Force (the spring and the damper do not depend on it). The log notes the strongest torque the game asks. Taken at the next start."
 
-#: src/common/gameoptions.cpp:113
+#: src/common/gameoptions.cpp:116
 msgid "Type de borne"
 msgstr "Cabinet type"
 
-#: src/common/gameoptions.cpp:114
+#: src/common/gameoptions.cpp:117
 msgid "Cabinet : la borne complète, avec son tableau de bord (les boutons du volant, la vitesse) et sa carte LED, et leurs sorties réseau. MiniCabinet : la petite borne, comme sous TeknoParrot, sans eux. Pris au prochain lancement du jeu."
 msgstr "Cabinet: the full cabinet, with its dashboard (the wheel's buttons, the speed) and its LED board, and their network outputs. MiniCabinet: the small cabinet, as under TeknoParrot, without them. Taken at the next start of the game."
 
-#: src/common/gameoptions.cpp:117 src/common/gameoptions.cpp:150 src/common/gameoptions.cpp:198
+#: src/common/gameoptions.cpp:120 src/common/gameoptions.cpp:153 src/common/gameoptions.cpp:201
 msgid "Langue des messages d'amdaemon"
 msgstr "Language of amdaemon's messages"
 
-#: src/common/gameoptions.cpp:118
+#: src/common/gameoptions.cpp:121
 msgid "Les écrans d'erreur et d'avertissement de la plateforme (Error 4103...). Les textes du jeu restent en japonais."
 msgstr "The platform's error and warning screens (Error 4103...). The game's texts stay in Japanese."
 
-#: src/common/gameoptions.cpp:120
+#: src/common/gameoptions.cpp:123
 msgid "Serveur titre"
 msgstr "Title server"
 
-#: src/common/gameoptions.cpp:121
+#: src/common/gameoptions.cpp:124
 msgid "LOCAL : ABaaS dans windowsloader. ARTEMIS : le jeu et Aime parlent à ton serveur (hôte et port ci-dessous, Aimedb :22345). ALL.Net d'amdaemon reste local. Pris au prochain lancement."
 msgstr "LOCAL: ABaaS inside windowsloader. ARTEMIS: the game and Aime talk to your server (host and port below, Aimedb :22345). amdaemon's ALL.Net stays local. Taken at the next launch."
 
-#: src/common/gameoptions.cpp:124 src/common/gameoptions.cpp:156 src/common/gameoptions.cpp:213 src/common/gameoptions.cpp:394
+#: src/common/gameoptions.cpp:127 src/common/gameoptions.cpp:159 src/common/gameoptions.cpp:216 src/common/gameoptions.cpp:413
 msgid "Hôte du serveur"
 msgstr "Server host"
 
-#: src/common/gameoptions.cpp:125
+#: src/common/gameoptions.cpp:128
 msgid "IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."
 msgstr "Artemis's IP or host name (no http:// nor port). Example: 192.168.10.3 or srv.idac.legitech.ovh. Taken at the next launch."
 
-#: src/common/gameoptions.cpp:127 src/common/gameoptions.cpp:159 src/common/gameoptions.cpp:216 src/common/gameoptions.cpp:397
+#: src/common/gameoptions.cpp:130 src/common/gameoptions.cpp:162 src/common/gameoptions.cpp:219 src/common/gameoptions.cpp:416
 msgid "Port du serveur"
 msgstr "Server port"
 
-#: src/common/gameoptions.cpp:128
+#: src/common/gameoptions.cpp:131
 msgid "Port HTTP du titre ABaaS, 80 en général. Pris au prochain lancement."
 msgstr "HTTP port of the ABaaS title, usually 80. Taken at the next launch."
 
-#: src/common/gameoptions.cpp:130 src/common/gameoptions.cpp:161 src/common/gameoptions.cpp:218 src/common/gameoptions.cpp:400 src/common/gameoptions.cpp:540 src/common/gameoptions.cpp:637 src/common/gameoptions.cpp:645 src/common/gameoptions.cpp:653
+#: src/common/gameoptions.cpp:133 src/common/gameoptions.cpp:164 src/common/gameoptions.cpp:221 src/common/gameoptions.cpp:419 src/common/gameoptions.cpp:559 src/common/gameoptions.cpp:656 src/common/gameoptions.cpp:664 src/common/gameoptions.cpp:672
 msgid "Numéro de carte Aime"
 msgstr "Aime card number"
 
-#: src/common/gameoptions.cpp:131
+#: src/common/gameoptions.cpp:134
 msgid "Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."
 msgstr "The 20 digits of your virtual card. Insert (or P1_Card) puts it on the reader. Another number = another account."
 
-#: src/common/gameoptions.cpp:134 src/common/gameoptions.cpp:165 src/common/gameoptions.cpp:207 src/common/gameoptions.cpp:406 src/common/gameoptions.cpp:414 src/common/gameoptions.cpp:419
+#: src/common/gameoptions.cpp:137 src/common/gameoptions.cpp:168 src/common/gameoptions.cpp:210 src/common/gameoptions.cpp:425 src/common/gameoptions.cpp:433 src/common/gameoptions.cpp:438
 msgid "Jeu gratuit"
 msgstr "Free play"
 
-#: src/common/gameoptions.cpp:135 src/common/gameoptions.cpp:166 src/common/gameoptions.cpp:407
+#: src/common/gameoptions.cpp:138 src/common/gameoptions.cpp:169 src/common/gameoptions.cpp:426
 msgid "Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met (COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."
 msgstr "Unticked: one game per coin. Written at the start into the cabinet's memory, where the system test menu puts it (COIN ASSIGNMENTS). The very first time, taken at the next start."
 
-#: src/common/gameoptions.cpp:139
+#: src/common/gameoptions.cpp:142
 msgid "Link en LAN (adresses des PC)"
 msgstr "LAN link (the PCs' addresses)"
 
-#: src/common/gameoptions.cpp:140
+#: src/common/gameoptions.cpp:143
 msgid "AUTO : les bornes qui lancent le jeu se trouvent seules sur le réseau ; la première lancée est la principale. Sinon les adresses réelles des PC des bornes, la principale d'abord, la même ligne sur chacun : 192.168.10.118,192.168.10.119. Vide : la borne reste seule. Pris au prochain lancement."
 msgstr "AUTO: the cabinets running the game find each other on the network; the first one started is the main one. Otherwise the cabinets' PCs' real addresses, the main one first, the same line on each: 192.168.10.118,192.168.10.119. Empty: the cabinet stays alone. Taken at the next start."
 
-#: src/common/gameoptions.cpp:150 src/common/gameoptions.cpp:198
+#: src/common/gameoptions.cpp:153 src/common/gameoptions.cpp:201
 msgid "Les écrans d'erreur et d'avertissement de la plateforme."
 msgstr "The platform's error and warning screens."
 
-#: src/common/gameoptions.cpp:152 src/common/gameoptions.cpp:209 src/common/gameoptions.cpp:390
+#: src/common/gameoptions.cpp:155 src/common/gameoptions.cpp:212 src/common/gameoptions.cpp:409
 msgid "Serveur"
 msgstr "Server"
 
-#: src/common/gameoptions.cpp:153
+#: src/common/gameoptions.cpp:156
 msgid "ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : ALL.Net, Aime :22345 et la UserDB :10000 sur l'hôte ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."
 msgstr "ARTEMIS: the game plays online on your server (ArcServer or ARTEMiS: ALL.Net, Aime :22345 and the UserDB :10000 on the host below). LOCAL: offline. Taken at the next launch."
 
-#: src/common/gameoptions.cpp:157 src/common/gameoptions.cpp:214
+#: src/common/gameoptions.cpp:160 src/common/gameoptions.cpp:217
 msgid "IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."
 msgstr "The server's IP or host name (no http:// nor port). Example: 192.168.10.3 or srv.idac.legitech.ovh. Taken at the next launch."
 
-#: src/common/gameoptions.cpp:159 src/common/gameoptions.cpp:216
+#: src/common/gameoptions.cpp:162 src/common/gameoptions.cpp:219
 msgid "Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."
 msgstr "ALL.Net's HTTP port on this server, usually 80. Taken at the next launch."
 
-#: src/common/gameoptions.cpp:162 src/common/gameoptions.cpp:219
+#: src/common/gameoptions.cpp:165 src/common/gameoptions.cpp:222
 msgid "Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."
 msgstr "The 20 digits of your virtual card. Insert (or P1_Card) puts it on the reader. Another number = another profile."
 
-#: src/common/gameoptions.cpp:175
+#: src/common/gameoptions.cpp:178
 msgid "Japonais"
 msgstr "Japanese"
 
-#: src/common/gameoptions.cpp:176
+#: src/common/gameoptions.cpp:179
 msgid "Anglais"
 msgstr "English"
 
-#: src/common/gameoptions.cpp:181
+#: src/common/gameoptions.cpp:184
 msgid "Borne Initial D Zero (lecteur Aime 837-15286)"
 msgstr "Initial D Zero cabinet (Aime reader 837-15286)"
 
-#: src/common/gameoptions.cpp:182
+#: src/common/gameoptions.cpp:185
 msgid "Borne SWDC (lecteur Aime 837-15396)"
 msgstr "SWDC cabinet (Aime reader 837-15396)"
 
-#: src/common/gameoptions.cpp:187
+#: src/common/gameoptions.cpp:190
 msgid "Seul (une borne)"
 msgstr "Alone (one cabinet)"
 
-#: src/common/gameoptions.cpp:188
+#: src/common/gameoptions.cpp:191
 msgid "Siège 1"
 msgstr "Seat 1"
 
-#: src/common/gameoptions.cpp:189
+#: src/common/gameoptions.cpp:192
 msgid "Siège 2"
 msgstr "Seat 2"
 
-#: src/common/gameoptions.cpp:190
+#: src/common/gameoptions.cpp:193
 msgid "Siège 3"
 msgstr "Seat 3"
 
-#: src/common/gameoptions.cpp:191
+#: src/common/gameoptions.cpp:194
 msgid "Siège 4"
 msgstr "Seat 4"
 
-#: src/common/gameoptions.cpp:196
+#: src/common/gameoptions.cpp:199
 msgid "Langue du jeu"
 msgstr "Game language"
 
-#: src/common/gameoptions.cpp:196
+#: src/common/gameoptions.cpp:199
 msgid "Les textes du jeu (-culture=ja ou en). Pris au prochain lancement."
 msgstr "The game's texts (-culture=ja or en). Taken at the next start."
 
-#: src/common/gameoptions.cpp:200
+#: src/common/gameoptions.cpp:203
 msgid "Type de borne (DIP 2)"
 msgstr "Cabinet type (DIP 2)"
 
-#: src/common/gameoptions.cpp:201
+#: src/common/gameoptions.cpp:204
 msgid "Le meuble que le jeu croit avoir, et son lecteur de cartes : celui d'Initial D Zero ou celui de SWDC. Pris au prochain lancement."
 msgstr "The cabinet the game believes it runs in, and its card reader: Initial D Zero's or SWDC's. Taken at the next start."
 
-#: src/common/gameoptions.cpp:203
+#: src/common/gameoptions.cpp:206
 msgid "Siège (DIP 1, 3, 4 et 5)"
 msgstr "Seat (DIP 1, 3, 4 and 5)"
 
-#: src/common/gameoptions.cpp:204
+#: src/common/gameoptions.cpp:207
 msgid "Seul : une borne sans les autres. 1 à 4 : sa place dans le magasin, chaque PC la sienne ; le siège 1 sert aussi de serveur de livraison. Écrit dans le sysfile.dat d'AMFS. Pris au prochain lancement."
 msgstr "Alone: a cabinet without the others. 1 to 4: its place in the shop, each PC its own; seat 1 is also the delivery server. Written in AMFS's sysfile.dat. Taken at the next start."
 
-#: src/common/gameoptions.cpp:207
+#: src/common/gameoptions.cpp:210
 msgid "Décoché : une partie par pièce. Écrit dans le sysfile.dat d'AMFS. Pris au prochain lancement."
 msgstr "Unchecked: one play per coin. Written in AMFS's sysfile.dat. Taken at the next start."
 
-#: src/common/gameoptions.cpp:210
+#: src/common/gameoptions.cpp:213
 msgid "ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : ALL.Net, Aime :22345, le titre et le matching sur l'hôte ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."
 msgstr "ARTEMIS: the game plays online on your server (ArcServer or ARTEMiS: ALL.Net, Aime :22345, the title and matching servers on the host below). LOCAL: offline. Taken at the next start."
 
-#: src/common/gameoptions.cpp:222
+#: src/common/gameoptions.cpp:225
 msgid "Force du volant (couple)"
 msgstr "Wheel force (torque)"
 
-#: src/common/gameoptions.cpp:223
+#: src/common/gameoptions.cpp:226
 #, c-format
 msgid "Le couple que la carte moteur demande, en % (100 : comme le jeu le demande). Pris au prochain lancement."
 msgstr "The torque the motor board asks for, in % (100: as the game asks). Taken at the next start."
 
-#: src/common/gameoptions.cpp:225
+#: src/common/gameoptions.cpp:228
 msgid "Vibrations"
 msgstr "Rumble"
 
-#: src/common/gameoptions.cpp:225
+#: src/common/gameoptions.cpp:228
 #, c-format
 msgid "Les vibrations de la route et des chocs, en %. Pris au prochain lancement."
 msgstr "The road's and the impacts' rumble, in %. Taken at the next start."
 
-#: src/common/gameoptions.cpp:227
+#: src/common/gameoptions.cpp:230
 msgid "Amortissement"
 msgstr "Damper"
 
-#: src/common/gameoptions.cpp:227
+#: src/common/gameoptions.cpp:230
 #, c-format
 msgid "La résistance du volant à sa rotation, en %. Pris au prochain lancement."
 msgstr "The wheel's resistance to turning, in %. Taken at the next start."
 
-#: src/common/gameoptions.cpp:229
+#: src/common/gameoptions.cpp:232
 msgid "Rappel au centre"
 msgstr "Centering"
 
-#: src/common/gameoptions.cpp:230
+#: src/common/gameoptions.cpp:233
 #, c-format
 msgid "Avec l'amortissement, le volant ramené au centre comme sur une borne, en %. 0 : pas de rappel. Pris au prochain lancement."
 msgstr "With the damper, the wheel pulled back to the centre as on a cabinet, in %. 0: no centering. Taken at the next start."
 
-#: src/common/gameoptions.cpp:232
-msgid "Patchs d'IndRun.dll (fichier spike)"
-msgstr "IndRun.dll patches (spike file)"
-
-#: src/common/gameoptions.cpp:233
-msgid "Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. Pris au prochain lancement."
-msgstr "segatools' patch file for your version (indrun-321.txt...). Empty: the first indrun*.txt of the AMDaemon folder. Taken at the next start."
-
-#: src/common/gameoptions.cpp:239 src/common/gameoptions.cpp:253 src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:286 src/common/gameoptions.cpp:302 src/common/gameoptions.cpp:422 src/common/gameoptions.cpp:435 src/common/gameoptions.cpp:446 src/common/gameoptions.cpp:463 src/common/gameoptions.cpp:488 src/common/gameoptions.cpp:508 src/common/gameoptions.cpp:562
+#: src/common/gameoptions.cpp:238 src/common/gameoptions.cpp:252 src/common/gameoptions.cpp:276 src/common/gameoptions.cpp:285 src/common/gameoptions.cpp:301 src/common/gameoptions.cpp:441 src/common/gameoptions.cpp:454 src/common/gameoptions.cpp:465 src/common/gameoptions.cpp:482 src/common/gameoptions.cpp:507 src/common/gameoptions.cpp:527 src/common/gameoptions.cpp:581
 msgid "Numéro de la borne (link)"
 msgstr "Cabinet number (link)"
 
-#: src/common/gameoptions.cpp:240 src/common/gameoptions.cpp:254 src/common/gameoptions.cpp:278 src/common/gameoptions.cpp:287 src/common/gameoptions.cpp:303 src/common/gameoptions.cpp:489 src/common/gameoptions.cpp:509 src/common/gameoptions.cpp:563
+#: src/common/gameoptions.cpp:239 src/common/gameoptions.cpp:253 src/common/gameoptions.cpp:277 src/common/gameoptions.cpp:286 src/common/gameoptions.cpp:302 src/common/gameoptions.cpp:508 src/common/gameoptions.cpp:528 src/common/gameoptions.cpp:582
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier)."
 msgstr "Its place in the link, each cabinet its own; 0: found from the PC's address in LINK (the list of the cabinets' addresses, in the file)."
 
-#: src/common/gameoptions.cpp:243 src/common/gameoptions.cpp:294 src/common/gameoptions.cpp:481 src/common/gameoptions.cpp:619
+#: src/common/gameoptions.cpp:242 src/common/gameoptions.cpp:293 src/common/gameoptions.cpp:500 src/common/gameoptions.cpp:638
 #, c-format
 msgid "Amortisseur du volant (%)"
 msgstr "Wheel damper (%)"
 
-#: src/common/gameoptions.cpp:244 src/common/gameoptions.cpp:295
+#: src/common/gameoptions.cpp:243 src/common/gameoptions.cpp:294
 msgid "Un amortisseur joué par le volant lui-même, contre sa vitesse : le volant d'une borne, lourd, ne se balance pas sous le ressort raide du jeu ; un volant rapide, si. 0 : aucun."
 msgstr "A damper the wheel plays by itself, against its speed: a cabinet's wheel, heavy, does not swing under the game's stiff spring; a quick wheel does. 0: none."
 
-#: src/common/gameoptions.cpp:247 src/common/gameoptions.cpp:290 src/common/gameoptions.cpp:613
+#: src/common/gameoptions.cpp:246 src/common/gameoptions.cpp:289 src/common/gameoptions.cpp:632
 #, c-format
 msgid "Force du jeu (%)"
 msgstr "Game force (%)"
 
-#: src/common/gameoptions.cpp:248 src/common/gameoptions.cpp:291
+#: src/common/gameoptions.cpp:247 src/common/gameoptions.cpp:290
 msgid "La force que le jeu envoie, réduite ou renforcée : son ressort de centrage est raide, un moteur fort pour son volant le fait osciller."
 msgstr "The force the game sends, lowered or raised: its centring spring is stiff, a motor strong for its wheel makes it swing."
 
-#: src/common/gameoptions.cpp:261
+#: src/common/gameoptions.cpp:260
 msgid "Carte moteur de la borne"
 msgstr "Cabinet's motor board"
 
-#: src/common/gameoptions.cpp:262
+#: src/common/gameoptions.cpp:261
 msgid "Octet du port parallèle"
 msgstr "Parallel port byte"
 
-#: src/common/gameoptions.cpp:266 src/hook/menu.cpp:2023 src/launcher/picker.cpp:880
+#: src/common/gameoptions.cpp:265 src/hook/menu.cpp:2023 src/launcher/picker.cpp:880
 msgid "Retour de force"
 msgstr "Force feedback"
 
-#: src/common/gameoptions.cpp:267
+#: src/common/gameoptions.cpp:266
 msgid "Carte moteur de la borne : la carte de Daytona USA jouée d'après les commandes du jeu et la position du volant, avec le ressort du panneau (comme sm2-emu). Octet du port parallèle : la force que le jeu envoie au moteur, son centrage fait de forces constantes d'une image à l'autre, qui peut faire osciller un volant puissant."
 msgstr "Cabinet's motor board: Daytona USA's board played from the game's commands and the wheel's position, with the panel spring (as sm2-emu does). Parallel port byte: the force the game sends to the motor, its centring made of constant forces from one frame to the next, which can make a strong wheel swing."
 
-#: src/common/gameoptions.cpp:271 src/common/gameoptions.cpp:429
+#: src/common/gameoptions.cpp:270 src/common/gameoptions.cpp:448
 msgid "Puissance de la carte (interrupteurs)"
 msgstr "Board power (DIP switches)"
 
-#: src/common/gameoptions.cpp:272 src/common/gameoptions.cpp:430
+#: src/common/gameoptions.cpp:271 src/common/gameoptions.cpp:449
 msgid "Les interrupteurs de la carte moteur : chaque cran ajoute 4 à la puissance des effets."
 msgstr "The motor board's DIP switches: each step adds 4 to the effects' power."
 
-#: src/common/gameoptions.cpp:274 src/common/gameoptions.cpp:432
+#: src/common/gameoptions.cpp:273 src/common/gameoptions.cpp:451
 #, c-format
 msgid "Ressort du panneau (%)"
 msgstr "Panel spring (%)"
 
-#: src/common/gameoptions.cpp:275 src/common/gameoptions.cpp:433
+#: src/common/gameoptions.cpp:274 src/common/gameoptions.cpp:452
 msgid "Le ressort mécanique du volant de la borne, qui le ramène au centre sans le moteur."
 msgstr "The cabinet wheel's mechanical spring, bringing it back to the centre without the motor."
 
-#: src/common/gameoptions.cpp:371
+#: src/common/gameoptions.cpp:357
+msgid "Dossier AMCUS (en ligne)"
+msgstr ""
+
+#: src/common/gameoptions.cpp:358
+msgid "Wangan 5 en ligne : le dossier AMCUS d'où AMAuthd est lancé, s'il n'est pas à côté du jeu (celui de 5 DX+ convient). Vide : AMCUS du jeu, sinon wmmt5dxp\\AMCUS à côté du dossier du jeu."
+msgstr ""
+
+#: src/common/gameoptions.cpp:361
+msgid "Port du serveur de jeu (en ligne)"
+msgstr ""
+
+#: src/common/gameoptions.cpp:362
+msgid "Le port du serveur Wangan d'ArcServer (wangan.yaml), pris si AMAuthd n'a pas encore donné son adresse."
+msgstr ""
+
+#: src/common/gameoptions.cpp:364
+msgid "Certificat du serveur (en ligne)"
+msgstr ""
+
+#: src/common/gameoptions.cpp:365
+msgid "Wangan 5 en ligne : le certificat (PEM) auquel le jeu fait confiance pour le serveur, celui dont ArcServer se sert (wangan.yaml ssl_cert : celui de Wangan 6). Vide : v388-ca-cert.pem du dossier wmmt6 à côté du jeu, s'il y est."
+msgstr ""
+
+#: src/common/gameoptions.cpp:383
+msgid "Wangan servi (AMAuthd)"
+msgstr ""
+
+#: src/common/gameoptions.cpp:384
+msgid "wmmt5, wmmt5dxp ou wmmt6 : le jeu dont AMAuthd donne le numéro de borne, quand son dossier AMCUS est celui d'un autre (Wangan 5 avec l'AMCUS de 5 DX+ : --set Game.WANGAN=wmmt5 au lancement d'AMAuthd). Vide : le jeu à côté d'AMCUS."
+msgstr ""
+
+#: src/common/gameoptions.cpp:390
 msgid "Caméra et retour de force activés"
 msgstr "Camera and force feedback on"
 
-#: src/common/gameoptions.cpp:372
+#: src/common/gameoptions.cpp:391
 msgid "Coché : NAMCAM et STEERING WHEEL REACTION (GAME OPTIONS du menu de test) mis à ON à chaque démarrage, sans changer le fichier des réglages du jeu. Décoché : les réglages du jeu tels qu'ils sont."
 msgstr "Checked: NAMCAM and STEERING WHEEL REACTION (GAME OPTIONS of the test menu) set ON at each start, without changing the game's settings file. Unchecked: the game's settings as they are."
 
-#: src/common/gameoptions.cpp:384
+#: src/common/gameoptions.cpp:403
 msgid "Hors ligne (windowsloader)"
 msgstr "Offline (windowsloader)"
 
-#: src/common/gameoptions.cpp:385
+#: src/common/gameoptions.cpp:404
 msgid "Artemis / ArcServer"
 msgstr "Artemis / ArcServer"
 
-#: src/common/gameoptions.cpp:391
+#: src/common/gameoptions.cpp:410
 msgid "LOCAL : la borne reste hors ligne (pas de server box). ARTEMIS : la borne trouve sa server box et ses serveurs sur ton serveur (hôte ci-dessous). Pris au prochain lancement."
 msgstr "LOCAL: the cabinet stays offline (no server box). ARTEMIS: the cabinet finds its server box and its servers on your server (host below). Taken at the next start."
 
-#: src/common/gameoptions.cpp:395
+#: src/common/gameoptions.cpp:414
 msgid "IP ou nom d'hôte d'ArcServer (sans http:// ni port). Exemple : srv.idac.legitech.ovh. Pris au prochain lancement."
 msgstr "ArcServer's IP or host name (no http://, no port). Example: srv.idac.legitech.ovh. Taken at the next start."
 
-#: src/common/gameoptions.cpp:398
+#: src/common/gameoptions.cpp:417
 msgid "Port HTTP d'ArcServer (8088 en swap, derrière le proxy ; 80 si Nginx route déjà). Pris au prochain lancement."
 msgstr "ArcServer's HTTP port (8088 in swap, behind the proxy; 80 if Nginx already routes). Taken at the next start."
 
-#: src/common/gameoptions.cpp:401
+#: src/common/gameoptions.cpp:420
 msgid "Les 20 chiffres de ta carte. Insert pose ta carte Initial D dans le lecteur : ses données sont sur ArcServer (copie dans le dossier du jeu, cards\\). Vide : pas de carte, on joue en invité (Insert ne fait rien) ; une carte achetée dans le jeu reçoit alors un numéro à elle, écrit ici."
 msgstr ""
 
-#: src/common/gameoptions.cpp:415 src/common/gameoptions.cpp:420
+#: src/common/gameoptions.cpp:434 src/common/gameoptions.cpp:439
 msgid "Décoché : une partie par pièce. Le menu de test du jeu n'a pas ce réglage (c'est celui du système de la borne qui l'a)."
 msgstr "Unchecked: one game per coin. The game's test menu does not have this setting (the cabinet's system has it)."
 
-#: src/common/gameoptions.cpp:423
+#: src/common/gameoptions.cpp:442
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). Le CABINET ID du menu de test du jeu doit être le même."
 msgstr "Its place in the link, each cabinet its own; 0: found from the PC's address in LINK (the list of the cabinets' addresses, in the file). The CABINET ID of the game's test menu must be the same."
 
-#: src/common/gameoptions.cpp:436
+#: src/common/gameoptions.cpp:455
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). Menu de test du jeu, GAME ASSIGNMENTS : la borne 1 en MAIN (TOTAL NODES : le nombre de bornes), la borne k en SUB, CAR NUMBER k."
 msgstr "Its place in the link, each cabinet its own; 0: found from the PC's address in LINK (the list of the cabinets' addresses, in the file). The game's test menu, GAME ASSIGNMENTS: cabinet 1 as MAIN (TOTAL NODES: the number of cabinets), cabinet k as SUB, CAR NUMBER k."
 
-#: src/common/gameoptions.cpp:440
+#: src/common/gameoptions.cpp:459
 msgid "Palette lue au milieu de ses texels"
 msgstr "Palette read in the middle of its texels"
 
-#: src/common/gameoptions.cpp:441
+#: src/common/gameoptions.cpp:460
 msgid "Le shader du jeu lit sa palette (la colour RAM) au bord d'un texel, qu'une carte autre qu'ATI arrondit autrement : windowsloader le remplace par le même, lisant au milieu du texel."
 msgstr "The game's shader reads its palette (the colour RAM) at a texel's edge, which a card other than ATI rounds differently: windowsloader replaces it with the same one, reading in the middle of the texel."
 
-#: src/common/gameoptions.cpp:447
+#: src/common/gameoptions.cpp:466
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). La borne 1 mène la course."
 msgstr "Its place in the link, each cabinet its own; 0: found from the PC's address in LINK (the list of the cabinets' addresses, in the file). Cabinet 1 leads the race."
 
-#: src/common/gameoptions.cpp:454 src/hook/menu.cpp:1524
+#: src/common/gameoptions.cpp:473 src/hook/menu.cpp:1524
 msgid "Celle du jeu"
 msgstr "The game's"
 
-#: src/common/gameoptions.cpp:454
+#: src/common/gameoptions.cpp:473
 msgid "Daytona"
 msgstr "Daytona"
 
-#: src/common/gameoptions.cpp:454
+#: src/common/gameoptions.cpp:473
 msgid "Poursuite"
 msgstr "Chase"
 
-#: src/common/gameoptions.cpp:455
+#: src/common/gameoptions.cpp:474
 msgid "Poursuite éloignée"
 msgstr "Far chase"
 
-#: src/common/gameoptions.cpp:455
+#: src/common/gameoptions.cpp:474
 msgid "Drone"
 msgstr "Drone"
 
-#: src/common/gameoptions.cpp:458 src/common/gameoptions.cpp:534
+#: src/common/gameoptions.cpp:477 src/common/gameoptions.cpp:553
 msgid "Link entre bornes (LAN)"
 msgstr "Link between cabinets (LAN)"
 
-#: src/common/gameoptions.cpp:459
+#: src/common/gameoptions.cpp:478
 msgid "AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 4 libres, dans n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule. Sinon la liste des adresses des bornes (192.168.1.4, 192.168.1.5), la même sur chacune."
 msgstr "AUTO: the cabinets that start the game in LAN find each other on the network and take the free numbers 1 to 4, in any order and in any number. Empty or OFF: the cabinet alone. Otherwise the list of the cabinets' addresses (192.168.1.4, 192.168.1.5), the same on each."
 
-#: src/common/gameoptions.cpp:464
+#: src/common/gameoptions.cpp:483
 msgid "Sa place dans le link, chaque borne la sienne ; 0 : trouvée par l'adresse du PC dans LINK (la liste des adresses des bornes, dans le fichier). Pas avec LINK = AUTO."
 msgstr "Its place in the link, each cabinet its own; 0: found from the PC's address in LINK (the list of the cabinets' addresses, in the file). Not with LINK = AUTO."
 
-#: src/common/gameoptions.cpp:467
+#: src/common/gameoptions.cpp:486
 msgid "Dossier de Sega Rally Revo"
 msgstr "Sega Rally Revo folder"
 
-#: src/common/gameoptions.cpp:468
+#: src/common/gameoptions.cpp:487
 msgid "Le dossier de Sega Rally Revo (PC) complet, avec Main_release\\tracks : ses circuits s'ajoutent à la course rapide, choisis par environnement puis par circuit. Relatif au dossier du jeu (Rally), ou complet. Vide : les circuits de Sega Rally 3 seulement. En link, toutes les bornes doivent avoir les mêmes circuits."
 msgstr "The complete Sega Rally Revo (PC) folder, with Main_release\\tracks: its tracks are added to Quick Race, chosen by environment then by track. Relative to the game's folder (Rally), or complete. Empty: Sega Rally 3's tracks only. Linked, every cabinet must have the same tracks."
 
-#: src/common/gameoptions.cpp:472
+#: src/common/gameoptions.cpp:491
 msgid "Caméra de poursuite"
 msgstr "Chase camera"
 
-#: src/common/gameoptions.cpp:473
+#: src/common/gameoptions.cpp:492
 msgid "Les réglages de la caméra derrière la voiture (d'après SR3CamLab, de Ninja Dynamics) : elle suit la trajectoire de la voiture plutôt que son capot, avec sa distance, sa hauteur et son champ de vision. Celle du jeu : inchangée. La caméra éloignée prend les mêmes réglages, plus loin et plus haut."
 msgstr "The settings of the camera behind the car (from SR3CamLab, by Ninja Dynamics): it follows the car's path rather than its nose, with its distance, height and field of view. The game's: unchanged. The far camera takes the same settings, farther and higher."
 
-#: src/common/gameoptions.cpp:477
+#: src/common/gameoptions.cpp:496
 msgid "Caméras cachées"
 msgstr "Hidden cameras"
 
-#: src/common/gameoptions.cpp:478
+#: src/common/gameoptions.cpp:497
 msgid "Le bouton de changement de vue passe aussi par les caméras du jeu absentes de la version arcade : poursuite éloignée, cockpit (côté passager, comme le jeu la place), place du pilote, roue. Leur nom s'affiche à chaque changement."
 msgstr "The View Change button also goes through the game's cameras absent from the arcade version: far chase, cockpit (on the passenger's side, as the game places it), driver's seat, wheel. Their name is shown at each change."
 
-#: src/common/gameoptions.cpp:482 src/common/gameoptions.cpp:620
+#: src/common/gameoptions.cpp:501 src/common/gameoptions.cpp:639
 msgid "Un amortisseur joué par le volant lui-même, contre sa vitesse : un volant plus lourd à tourner. 0 : aucun."
 msgstr "A damper the wheel plays by itself, against its speed: a wheel heavier to turn. 0: none."
 
-#: src/common/gameoptions.cpp:517
+#: src/common/gameoptions.cpp:536
 msgid "2D"
 msgstr "2D"
 
-#: src/common/gameoptions.cpp:518
+#: src/common/gameoptions.cpp:537
 msgid "3D (écran polarisé)"
 msgstr "3D (polarized screen)"
 
-#: src/common/gameoptions.cpp:522
+#: src/common/gameoptions.cpp:541
 msgid "Vue au lancement"
 msgstr "View at the start"
 
-#: src/common/gameoptions.cpp:523
+#: src/common/gameoptions.cpp:542
 msgid "2D : l'image nette d'un écran ordinaire. 3D : les deux vues entrelacées ligne par ligne, pour l'écran polarisé de la borne et ses lunettes. Le bouton 2D/3D change la vue pendant la partie, jusqu'au lancement suivant."
 msgstr "2D: the sharp picture of an ordinary screen. 3D: the two views interlaced line by line, for the cabinet's polarized screen and its glasses. The 2D/3D button changes the view during the game, until the next start."
 
-#: src/common/gameoptions.cpp:535
+#: src/common/gameoptions.cpp:554
 msgid "AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 8 libres, son Network.MachineId, dans n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule, son réseau coupé. Sinon la liste des adresses des bornes (192.168.1.4, 192.168.1.5), la même sur chacune."
 msgstr "AUTO: the cabinets started in LAN find each other on the network and take the free numbers 1 to 8, their Network.MachineId, in any order and any number. Empty or OFF: the cabinet alone, its network off. Otherwise the list of the cabinets' addresses (192.168.1.4, 192.168.1.5), the same on each."
 
-#: src/common/gameoptions.cpp:542 src/common/gameoptions.cpp:603 src/common/gameoptions.cpp:639 src/common/gameoptions.cpp:647 src/common/gameoptions.cpp:655
+#: src/common/gameoptions.cpp:561 src/common/gameoptions.cpp:622 src/common/gameoptions.cpp:658 src/common/gameoptions.cpp:666 src/common/gameoptions.cpp:674
 msgid "Serveur des profils (ArcServer)"
 msgstr "Profile server (ArcServer)"
 
-#: src/common/gameoptions.cpp:547
+#: src/common/gameoptions.cpp:566
 msgid "Circuit"
 msgstr "Track"
 
-#: src/common/gameoptions.cpp:548
+#: src/common/gameoptions.cpp:567
 msgid "Le circuit de la course (-track), un dossier de GameData\\Tracks : daytona, talladega, bristol, atlanta, phoenix, richmond, dover, michigan, texas, indianapolis, infineon, watkinsglen..."
 msgstr "The race's track (-track), a folder of GameData\\Tracks: daytona, talladega, bristol, atlanta, phoenix, richmond, dover, michigan, texas, indianapolis, infineon, watkinsglen..."
 
-#: src/common/gameoptions.cpp:551
+#: src/common/gameoptions.cpp:570
 msgid "Voiture"
 msgstr "Car"
 
-#: src/common/gameoptions.cpp:551
+#: src/common/gameoptions.cpp:570
 msgid "Le numéro de la voiture (-car)."
 msgstr "The car's number (-car)."
 
-#: src/common/gameoptions.cpp:552
+#: src/common/gameoptions.cpp:571
 msgid "Choix du circuit"
 msgstr "Track choice"
 
-#: src/common/gameoptions.cpp:553
+#: src/common/gameoptions.cpp:572
 msgid "Avant chaque course, un écran de windowsloader fait choisir le circuit (volant ou levier, Start), comme le menu de la borne ; Circuit est celui choisi au départ."
 msgstr "Before each race, a windowsloader screen asks for the track (wheel or lever, Start), as the cabinet's menu does; Track is the one selected at first."
 
-#: src/common/gameoptions.cpp:556
+#: src/common/gameoptions.cpp:575
 msgid "Délai du choix du circuit"
 msgstr "Track choice time limit"
 
-#: src/common/gameoptions.cpp:557
+#: src/common/gameoptions.cpp:576
 msgid "Secondes après lesquelles le circuit sélectionné est pris sans Start ; 0 attend."
 msgstr "Seconds after which the selected track is taken without Start; 0 waits."
 
-#: src/common/gameoptions.cpp:570
+#: src/common/gameoptions.cpp:589
 msgid "Standard"
 msgstr "Standard"
 
-#: src/common/gameoptions.cpp:571
+#: src/common/gameoptions.cpp:590
 msgid "Pro"
 msgstr "Pro"
 
-#: src/common/gameoptions.cpp:575
+#: src/common/gameoptions.cpp:594
 msgid "Comme la borne (7.1)"
 msgstr "As the cabinet (7.1)"
 
-#: src/common/gameoptions.cpp:576
+#: src/common/gameoptions.cpp:595
 msgid "Stéréo"
 msgstr "Stereo"
 
-#: src/common/gameoptions.cpp:580
+#: src/common/gameoptions.cpp:599
 msgid "Borne"
 msgstr "Cabinet"
 
-#: src/common/gameoptions.cpp:581
+#: src/common/gameoptions.cpp:600
 msgid "Standard : 4:3, boîte AT ou MT séquentielle. Pro : écran large, embrayage et levier en H (une seconde carte d'E/S). Le jeu change ses propres réglages au lancement suivant et se ferme une fois : le relancer."
 msgstr "Standard: 4:3, AT or sequential MT gearbox. Pro: widescreen, clutch and H-shifter (a second I/O board). The game changes its own settings at the next start and closes once: start it again."
 
-#: src/common/gameoptions.cpp:584
+#: src/common/gameoptions.cpp:603
 msgid "Garder le rapport (borne Pro)"
 msgstr "Hold the gear (Pro cabinet)"
 
-#: src/common/gameoptions.cpp:585
+#: src/common/gameoptions.cpp:604
 msgid "Le rapport reste engagé quand le levier en H est lâché, pour un levier dont les positions ne tiennent pas."
 msgstr "The gear stays engaged when the H-shifter is let go, for a shifter whose positions do not hold."
 
-#: src/common/gameoptions.cpp:586
+#: src/common/gameoptions.cpp:605
 msgid "Haut-parleurs"
 msgstr "Speakers"
 
-#: src/common/gameoptions.cpp:587
+#: src/common/gameoptions.cpp:606
 msgid "Comme la borne : le jeu joue en 7.1, Windows ramène le son aux haut-parleurs du PC ; sa musique en dépend. Stéréo : l'ancien réglage, sans la musique."
 msgstr "As the cabinet: the game plays in 7.1, Windows brings the sound down to the PC's speakers; its music depends on it. Stereo: the former setting, without the music."
 
-#: src/common/gameoptions.cpp:590
+#: src/common/gameoptions.cpp:609
 msgid "Serveur NESYS"
 msgstr "NESYS server"
 
-#: src/common/gameoptions.cpp:591
+#: src/common/gameoptions.cpp:610
 msgid "Adresse[:port] du serveur NESYS (le jeu en ligne), le port 80 par défaut ; 124.146.156.106 par défaut. OFF : le jeu ne sort pas du PC, NESYS hors ligne."
 msgstr "Address[:port] of the NESYS server (the online game), port 80 by default; 124.146.156.106 by default. OFF: the game stays on the PC, NESYS offline."
 
-#: src/common/gameoptions.cpp:595
+#: src/common/gameoptions.cpp:614
 msgid "Identifiant de la clé NESYS"
 msgstr "NESYS key ID"
 
-#: src/common/gameoptions.cpp:596
+#: src/common/gameoptions.cpp:615
 msgid "Les 7 lettres ou chiffres de la clé (par exemple AAT1234), lus par le jeu à chaque lecture de la clé ; l'action « EntryKey » (K par défaut) met la clé ou la retire. Vide : ceux d'OpenParrot\\KeyId.txt du dossier du jeu (le fichier du KeyManager de NESYS Revival), sinon une clé créée par windowsloader."
 msgstr "The key's 7 letters or digits (for example AAT1234), read by the game each time it reads the key; the \"EntryKey\" action (K by default) puts the key in or takes it out. Empty: those of OpenParrot\\KeyId.txt in the game's folder (the file NESYS Revival's KeyManager keeps), else a key made by windowsloader."
 
-#: src/common/gameoptions.cpp:613
+#: src/common/gameoptions.cpp:632
 msgid "La force que le jeu envoie au moteur du volant, réduite ou renforcée."
 msgstr "The force the game sends to the wheel's motor, lowered or raised."
 
-#: src/common/gameoptions.cpp:615
+#: src/common/gameoptions.cpp:634
 msgid "Moyenne de la force (ms)"
 msgstr "Force averaging (ms)"
 
-#: src/common/gameoptions.cpp:616
+#: src/common/gameoptions.cpp:635
 msgid "La force du jeu moyennée sur cette durée : ses coups à pleine force une image sur deux deviennent leur force moyenne. 0 : telle quelle."
 msgstr "The game's force averaged over this time: its full-force hits every other frame become their mean force. 0: as it is."
 
-#: src/common/gameoptions.cpp:622
+#: src/common/gameoptions.cpp:641
 #, c-format
 msgid "Volume du jeu (%)"
 msgstr "Game volume (%)"
 
-#: src/common/gameoptions.cpp:623
+#: src/common/gameoptions.cpp:642
 msgid "Le volume du jeu dans le mélangeur de Windows ; le jeu y met lui-même celui de son menu de test, très bas sur une borne. 0 : celui du jeu."
 msgstr "The game's volume in Windows' mixer; the game itself puts its test menu's there, very low on a cabinet. 0: the game's."
 
-#: src/common/gameoptions.cpp:626
+#: src/common/gameoptions.cpp:645
 msgid "Gain du son (dB)"
 msgstr "Sound gain (dB)"
 
-#: src/common/gameoptions.cpp:627
+#: src/common/gameoptions.cpp:646
 msgid "Les sons du jeu plus forts d'autant (jusqu'au plein volume de DirectSound). Monter d'abord BGM et SE VOLUME dans le menu de test du jeu (plein volume à 18 ; 8 en usine, 17 dB en dessous). 0 : tels quels."
 msgstr "The game's sounds that much louder (up to DirectSound's full volume). Raise BGM and SE VOLUME in the game's test menu first (full volume at 18; 8 from the factory, 17 dB down). 0: as they are."
 
@@ -1773,78 +1797,78 @@ msgstr "Serial board"
 msgid "Start (semble-t-il)"
 msgstr "Start (it seems)"
 
-#: src/hook/games/alls.cpp:1315 src/hook/games/namco.cpp:184 src/hook/games/unis.cpp:437
+#: src/hook/games/alls.cpp:1326 src/hook/games/namco.cpp:185 src/hook/games/unis.cpp:437
 msgid "rouge"
 msgstr "red"
 
-#: src/hook/games/alls.cpp:1315 src/hook/games/namco.cpp:184 src/hook/games/unis.cpp:437
+#: src/hook/games/alls.cpp:1326 src/hook/games/namco.cpp:185 src/hook/games/unis.cpp:437
 msgid "vert"
 msgstr "green"
 
-#: src/hook/games/alls.cpp:1315 src/hook/games/namco.cpp:184 src/hook/games/unis.cpp:437
+#: src/hook/games/alls.cpp:1326 src/hook/games/namco.cpp:185 src/hook/games/unis.cpp:437
 msgid "bleu"
 msgstr "blue"
 
-#: src/hook/games/alls.cpp:1321
+#: src/hook/games/alls.cpp:1332
 #, c-format
 msgid "Carte LED 837-15070 (mode Cabinet) : LED %d, %s, 0 éteinte à 255"
 msgstr "LED board 837-15070 (Cabinet mode): LED %d, %s, 0 off to 255"
 
-#: src/hook/games/alls.cpp:1322 src/hook/games/alls.cpp:1331 src/hook/games/rawthrills.cpp:1569 src/hook/games/stormracer.cpp:656 src/hook/games/taito.cpp:267
+#: src/hook/games/alls.cpp:1333 src/hook/games/alls.cpp:1342 src/hook/games/rawthrills.cpp:1569 src/hook/games/stormracer.cpp:656 src/hook/games/taito.cpp:267
 msgid "intensité (0-255)"
 msgstr "intensity (0-255)"
 
-#: src/hook/games/alls.cpp:1330
+#: src/hook/games/alls.cpp:1341
 #, c-format
 msgid "Carte LED 837-15070 (mode Cabinet) : sortie de puissance %d (commande 39), 0 à 255"
 msgstr "LED board 837-15070 (Cabinet mode): power output %d (command 39), 0 to 255"
 
-#: src/hook/games/alls.cpp:1487
+#: src/hook/games/alls.cpp:1498
 msgid "nombre (0-999)"
 msgstr "number (0-999)"
 
-#: src/hook/games/alls.cpp:1487
+#: src/hook/games/alls.cpp:1498
 msgid "Tableau de bord (mode Cabinet) : la vitesse affichée, km/h"
 msgstr "Dashboard (Cabinet mode): the speed shown, km/h"
 
-#: src/hook/games/alls.cpp:1488 src/hook/games/alls.cpp:1489 src/hook/games/uniana.cpp:276 src/hook/games/unis.cpp:451
+#: src/hook/games/alls.cpp:1499 src/hook/games/alls.cpp:1500 src/hook/games/uniana.cpp:276 src/hook/games/unis.cpp:451
 msgid "nombre"
 msgstr "number"
 
-#: src/hook/games/alls.cpp:1488
+#: src/hook/games/alls.cpp:1499
 msgid "Tableau de bord (mode Cabinet) : le rapport affiché"
 msgstr "Dashboard (Cabinet mode): the gear shown"
 
-#: src/hook/games/alls.cpp:1489
+#: src/hook/games/alls.cpp:1500
 msgid "Tableau de bord (mode Cabinet) : le régime affiché (vide en course : 0)"
 msgstr "Dashboard (Cabinet mode): the rpm shown (none in a race: 0)"
 
-#: src/hook/games/alls.cpp:1495
+#: src/hook/games/alls.cpp:1506
 #, c-format
 msgid "Tableau de bord (mode Cabinet) : lampe %d de la barre (allumée de gauche à droite avec le régime, semble-t-il)"
 msgstr "Dashboard (Cabinet mode): lamp %d of the bar (lit from left to right with the rpm, it seems)"
 
-#: src/hook/games/alls.cpp:2499 src/hook/games/alls.cpp:2573 src/hook/games/alls.cpp:2756
+#: src/hook/games/alls.cpp:2601 src/hook/games/alls.cpp:2682 src/hook/games/alls.cpp:2865
 msgid "Lecteur de cartes Aime"
 msgstr "Aime card reader"
 
-#: src/hook/games/alls.cpp:2504
+#: src/hook/games/alls.cpp:2606
 msgid "Carte moteur du volant (838-15069)"
 msgstr "Wheel motor board (838-15069)"
 
-#: src/hook/games/alls.cpp:2507 src/hook/games/alls.cpp:2590 src/hook/games/alls.cpp:2765
+#: src/hook/games/alls.cpp:2609 src/hook/games/alls.cpp:2699 src/hook/games/alls.cpp:2874
 msgid "Carte des lampes (837-15070)"
 msgstr "Lamp board (837-15070)"
 
-#: src/hook/games/alls.cpp:2514 src/hook/games/alls.cpp:2780
+#: src/hook/games/alls.cpp:2621 src/hook/games/alls.cpp:2889
 msgid "la carte d'E/S IO4 837-15257, via amdaemon"
 msgstr "the IO4 I/O board 837-15257, through amdaemon"
 
-#: src/hook/games/alls.cpp:2753
+#: src/hook/games/alls.cpp:2862
 msgid "Afficheur du lecteur de paiement (VFD)"
 msgstr "Payment reader's display (VFD)"
 
-#: src/hook/games/alls.cpp:2768
+#: src/hook/games/alls.cpp:2877
 msgid "Tableau de bord (838-15415)"
 msgstr "Dashboard (838-15415)"
 
@@ -1873,16 +1897,16 @@ msgstr "Brightness of lamp %d, ac_io_hbhi_control_lamp_bright (libacio.dll), 0 t
 msgid "intensité (0-31)"
 msgstr "intensity (0-31)"
 
-#: src/hook/games/namco.cpp:190
+#: src/hook/games/namco.cpp:191
 #, c-format
 msgid "LED %d (commande JVS %02X, la %de), %s (ordre supposé), 0 éteint à 15"
 msgstr "LED %d (JVS command %02X, number %d), %s (order assumed), 0 off to 15"
 
-#: src/hook/games/namco.cpp:192
+#: src/hook/games/namco.cpp:193
 msgid "intensité (0-15)"
 msgstr "intensity (0-15)"
 
-#: src/hook/games/namco.cpp:3564 src/hook/games/namco.cpp:3650
+#: src/hook/games/namco.cpp:3928 src/hook/games/namco.cpp:4028
 msgid "Carte du moteur du volant"
 msgstr "Wheel's motor board"
 
@@ -2493,6 +2517,12 @@ msgstr "windowsloader %s %s — game selection"
 #: src/launcher/picker.cpp:1039
 msgid "Impossible d'ouvrir la fenêtre de choix du jeu (Direct3D 11)."
 msgstr "Cannot open the game selection window (Direct3D 11)."
+
+#~ msgid "Patchs d'IndRun.dll (fichier spike)"
+#~ msgstr "IndRun.dll patches (spike file)"
+
+#~ msgid "Le fichier de patchs de segatools pour ta version (indrun-321.txt...). Vide : le premier indrun*.txt du dossier AMDaemon. Pris au prochain lancement."
+#~ msgstr "segatools' patch file for your version (indrun-321.txt...). Empty: the first indrun*.txt of the AMDaemon folder. Taken at the next start."
 
 #~ msgid "Garder le rapport"
 #~ msgstr "Hold the gear"

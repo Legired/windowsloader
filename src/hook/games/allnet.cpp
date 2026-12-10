@@ -1908,6 +1908,14 @@ void wl_allnet_game_names(void)
     wl_log("allnet: the game's own name lookups taken: getaddrinfo %d, GetAddrInfoW %d, gethostbyname %d", gai, gaiw, ghn);
 }
 
+// In the game (Initial D THE ARCADE): the shop's router its own lookup finds (tenporouter.loc), a
+// cabinet's: 10.x.x.254, as its PC checks want it (2.10 and later)
+void wl_allnet_game_router(unsigned router)
+{
+    snprintf(g_router, sizeof g_router, "%u.%u.%u.%u", router >> 24, router >> 16 & 0xFF, router >> 8 & 0xFF, router & 0xFF);
+    wl_log("allnet: the game's shop router (tenporouter.loc) at %s", g_router);
+}
+
 void wl_allnet_start(unsigned gateway)
 {
     snprintf(g_router, sizeof g_router, "%u.%u.%u.%u", gateway >> 24, gateway >> 16 & 0xFF, gateway >> 8 & 0xFF, gateway & 0xFF);
