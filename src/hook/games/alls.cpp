@@ -30,7 +30,7 @@
 // DAC\WindowsNoEditor\GameProject\Binaries\Win64\GameProject-Win64-Shipping.exe; the IO4 board
 // with an H shifter, the Aime reader on COM3 (837-15286, or 837-15396 with DIP switch 2), the motor
 // board 838-15069 on COM1, the LED board 837-15070 on COM2; its DIP switches and free play in
-// AMFS\sysfile.dat; its IndRun.dll plugin given the cabinet's computer, user and Windows.
+// AMFS\sysfile.dat; the game and its IndRun.dll plugin given a cabinet's answers to their PC checks.
 
 #include <windows.h>
 #include <winioctl.h>
@@ -2251,11 +2251,28 @@ static void idac_daemon_settings(void)
     idac_sysfile();
 }
 
-// IndRun.dll (the game's plugin, GameProject\Plugins\IndRun) looks at the PC it runs on: answered as
-// a cabinet's, as segatools' games/idachook/indrun.c answers (its values): the computer
-// ACAE01A99999999, the user AppUser, Windows 10 1809, the current folder X, no mouse buttons, no other
-// process. Its version's own patches, segatools' spike file (patch_memory_nop module rva count,
-// patch_memory_data module rva hex), applied once it is loaded
+// IndRun.dll (the game's plugin, GameProject\Plugins\IndRun) and the game look at the PC they run on
+// (the PC checks of JP 1.60 and later): answered as a cabinet's, by what the game asks Windows and its
+// C library, without patching either. Their checks and what a failed one does:
+// - the computer, user and current folder's first letters, compared to "A", "A" and "X" by wcsncmp
+//   (IndRun: the race stuck at its start or over at once; the game: its network status frozen): the
+//   comparison of a single letter to "A" or "X" answered equal, in both. IndRun alone is also given a
+//   cabinet's computer (ACAE01A99999999), user (AppUser) and current folder (X); the game keeps the
+//   PC's user, which its amdaemon library (3.10 and later) looks up as an account of this PC;
+// - Windows 10 1607, 1809 or 21H2 (GetVersionExW, VerifyVersionInfoW): 1809;
+// - no mouse buttons (GetSystemMetrics(SM_CMOUSEBUTTONS)), no other program running (K32EnumProcesses);
+// - the date (2.50 and later): no race after a date written in each version (2.71: 2025-07-25), and a
+//   marker file (xiaomi.log) keeping that verdict: IndRun's local time given in 2022, the same month,
+//   day and hour, and the marker never found nor made;
+// - the game's size (3.10 and later): its file's size, 3 times, plus 22725417 written in
+//   GHOST\TEST_Akina_TR.gst; when the game's file differs (an unpacked copy), IndRun reads the value of
+//   the game it runs with;
+// - the shop's router (tenporouter.loc, 10.x.x.254: wl_allnet_game_router) and the server's address
+//   (sega-initiald.net, and a URL whose length and sum its checksum knows, 2.50 and later: the
+//   server's to give, ArcServer's server.allnet_hostname sdac-gm01.sega-initiald.net, found on the
+//   server by allnet.cpp);
+// - an ALLS board named in the registry (PlatformName): else the game opens Microsoft Edge again and
+//   again once its LAN service starts; the board named, and those commands not run.
 static BOOL(WINAPI *oidac_GetComputerNameW)(LPWSTR, LPDWORD);
 static BOOL WINAPI idac_GetComputerNameW(LPWSTR name, LPDWORD size)
 {
@@ -2333,109 +2350,186 @@ static int WINAPI idac_GetSystemMetrics(int index)
     return index == SM_CMOUSEBUTTONS ? 0 : oidac_GetSystemMetrics(index);
 }
 
-// The cabinet's answers in a module's imports (the game's, IndRun.dll's); the current folder in
-// IndRun.dll's only (the game's own paths stay its own)
-static void idac_cabinet_imports(HMODULE m, int indrun)
+// The first letter of the computer's, the user's or the current folder's name against "A" or "X"
+static int(__cdecl *oidac_wcsncmp)(const wchar_t *, const wchar_t *, size_t);
+static int __cdecl idac_wcsncmp(const wchar_t *a, const wchar_t *b, size_t n)
 {
-    void *was;
-    int n = 0;
-    n += wl_patch_iat(m, "kernel32.dll", "GetComputerNameW", (void *)idac_GetComputerNameW, oidac_GetComputerNameW ? &was : (void **)&oidac_GetComputerNameW);
-    n += wl_patch_iat(m, "kernel32.dll", "GetVersionExW", (void *)idac_GetVersionExW, oidac_GetVersionExW ? &was : (void **)&oidac_GetVersionExW);
-    n += wl_patch_iat(m, "kernel32.dll", "VerifyVersionInfoW", (void *)idac_VerifyVersionInfoW,
-                      oidac_VerifyVersionInfoW ? &was : (void **)&oidac_VerifyVersionInfoW);
-    n += wl_patch_iat(m, "kernel32.dll", "K32EnumProcesses", (void *)idac_K32EnumProcesses, oidac_K32EnumProcesses ? &was : (void **)&oidac_K32EnumProcesses);
-    n += wl_patch_iat(m, "advapi32.dll", "GetUserNameW", (void *)idac_GetUserNameW, oidac_GetUserNameW ? &was : (void **)&oidac_GetUserNameW);
-    n += wl_patch_iat(m, "user32.dll", "GetSystemMetrics", (void *)idac_GetSystemMetrics, oidac_GetSystemMetrics ? &was : (void **)&oidac_GetSystemMetrics);
-    if (indrun)
-        n += wl_patch_iat(m, "kernel32.dll", "GetCurrentDirectoryW", (void *)idac_GetCurrentDirectoryW,
-                          oidac_GetCurrentDirectoryW ? &was : (void **)&oidac_GetCurrentDirectoryW);
-    wl_log("idac: %s: %d of its imports given the cabinet's answers (computer, user, Windows%s)", indrun ? "IndRun.dll" : "the game", n,
-           indrun ? ", current folder" : "");
+    if (n == 1 && a && b && (b[0] == L'A' || b[0] == L'X' || b[0] == L'x') && !b[1])
+    {
+        if (a[0] != b[0])
+        {
+            static volatile LONG logged;
+            if (InterlockedIncrement(&logged) <= 6)
+                wl_log("idac: \"%lc...\" compared to \"%lc\": answered equal (a cabinet's)", a[0] ? a[0] : L'?', b[0]);
+        }
+        return 0;
+    }
+    return oidac_wcsncmp(a, b, n);
 }
 
-// The spike file's patches of IndRun.dll
-static void idac_spike(HMODULE indrun)
+// IndRun's local time: the year 2022, before every version's last allowed date
+static struct tm *(__cdecl *oidac_localtime64)(const __time64_t *);
+static struct tm *__cdecl idac_localtime64(const __time64_t *t)
 {
-    char file[WL_OPTION_VALUE_SIZE];
-    wl_game_option("INDRUN_PATCH", file, sizeof file);
-    wchar_t path[MAX_PATH] = L"";
-    if (file[0])
+    struct tm *r = oidac_localtime64(t);
+    if (r && r->tm_year > 122)
     {
-        wchar_t w[MAX_PATH];
-        MultiByteToWideChar(CP_UTF8, 0, file, -1, w, MAX_PATH);
-        if (w[0] && w[1] == L':')
-            wcscpy_s(path, MAX_PATH, w);
-        else
-            swprintf(path, MAX_PATH, L"%s\\AMDaemon\\%s", g_root, w);
+        static volatile LONG logged;
+        if (!InterlockedExchange(&logged, 1))
+            wl_log("idac: IndRun.dll's date %04d-%02d-%02d given in 2022 (its versions' last allowed date not passed)", r->tm_year + 1900,
+                   r->tm_mon + 1, r->tm_mday);
+        r->tm_year = 122;
+    }
+    return r;
+}
+
+// The game's size as IndRun expects it: 3 times its file's size, plus 22725417 (3.10 and later)
+static int idac_gst_path(wchar_t *out, size_t room)
+{
+    wchar_t exe[MAX_PATH];
+    if (!GetModuleFileNameW(NULL, exe, MAX_PATH))
+        return 0;
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExW(exe, GetFileExInfoStandard, &a))
+        return 0;
+    long long size = (long long)a.nFileSizeHigh << 32 | a.nFileSizeLow, want = 3 * size + 22725417;
+    wchar_t dir[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, dir);
+    if (!n || n >= MAX_PATH)
+        return 0;
+    swprintf(out, room, L"%swindowsloader-idac-%lld.gst", dir, size);
+    if (GetFileAttributesW(out) == INVALID_FILE_ATTRIBUTES)
+    {
+        FILE *f = _wfopen(out, L"w");
+        if (!f)
+            return 0;
+        fprintf(f, "%lld", want);
+        fclose(f);
+    }
+    return 1;
+}
+
+// IndRun's files: the marker of the date never there, the game's size read from the game it runs with
+static int idac_is_marker(const char *path)
+{
+    return path && strstr(path, "xiaomi.log") != NULL;
+}
+
+static int idac_is_gst(const char *path)
+{
+    size_t n = path ? strlen(path) : 0;
+    return n >= 17 && !_stricmp(path + n - 17, "TEST_Akina_TR.gst");
+}
+
+static int idac_gst_matches(const char *path, const wchar_t *ours, errno_t (__cdecl *open)(FILE **, const char *, const char *))
+{
+    FILE *f = NULL;
+    long long have = -1, want = -1;
+    if (!open(&f, path, "r") && f)
+    {
+        if (fscanf(f, "%lld", &have) != 1)
+            have = -1;
+        fclose(f);
+    }
+    FILE *g = _wfopen(ours, L"r");
+    if (g)
+    {
+        if (fscanf(g, "%lld", &want) != 1)
+            want = -1;
+        fclose(g);
+    }
+    return have >= 0 && have == want;
+}
+
+static errno_t(__cdecl *oidac_fopen_s)(FILE **, const char *, const char *);
+static errno_t __cdecl idac_fopen_s(FILE **f, const char *path, const char *mode)
+{
+    if (idac_is_marker(path))
+    {
+        static volatile LONG logged;
+        if (!InterlockedExchange(&logged, 1))
+            wl_log("idac: IndRun.dll's date marker %s: not there (mode %s)", path, mode ? mode : "");
+        if (f)
+            *f = NULL;
+        return ENOENT;
+    }
+    wchar_t ours[MAX_PATH];
+    if (idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours, oidac_fopen_s))
+    {
+        static volatile LONG logged;
+        if (!InterlockedExchange(&logged, 1))
+            wl_log("idac: IndRun.dll's %s does not give this game's size: read from %S", path, ours);
+        return _wfopen_s(f, ours, L"r");
+    }
+    return oidac_fopen_s(f, path, mode);
+}
+
+static FILE *(__cdecl *oidac_fopen)(const char *, const char *);
+static FILE *__cdecl idac_fopen(const char *path, const char *mode)
+{
+    if (idac_is_marker(path))
+        return NULL;
+    wchar_t ours[MAX_PATH];
+    if (idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours, oidac_fopen_s ? oidac_fopen_s : fopen_s))
+        return _wfopen(ours, L"r");
+    return oidac_fopen(path, mode);
+}
+
+// The game's commands: Microsoft Edge (opened when the registry names no ALLS board) not run
+static int(__cdecl *oidac_system)(const char *);
+static int __cdecl idac_system(const char *command)
+{
+    if (command && strstr(command, "msedge"))
+    {
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 3)
+            wl_log("idac: the game's command %s not run (a cabinet's ALLS board opens no browser)", command);
+        return 0;
+    }
+    return oidac_system(command);
+}
+
+static int idac_patch(HMODULE m, const char *dll, const char *func, void *replacement, void **original)
+{
+    void *was;
+    return wl_patch_iat(m, dll, func, replacement, *original ? &was : original);
+}
+
+// The C library's functions, under any of its names
+static int idac_patch_crt(HMODULE m, const char *const *dlls, const char *func, void *replacement, void **original)
+{
+    int n = 0;
+    for (int i = 0; dlls[i]; i++)
+        n += idac_patch(m, dlls[i], func, replacement, original);
+    return n;
+}
+
+// The cabinet's answers in a module's imports: the game's, IndRun.dll's (its own names, folder and date)
+static void idac_cabinet_imports(HMODULE m, int indrun)
+{
+    static const char *const string[] = {"ucrtbase.dll", "api-ms-win-crt-string-l1-1-0.dll", NULL};
+    static const char *const time[] = {"ucrtbase.dll", "api-ms-win-crt-time-l1-1-0.dll", NULL};
+    static const char *const stdio[] = {"ucrtbase.dll", "api-ms-win-crt-stdio-l1-1-0.dll", NULL};
+    static const char *const runtime[] = {"ucrtbase.dll", "api-ms-win-crt-runtime-l1-1-0.dll", NULL};
+    int n = 0;
+    n += idac_patch(m, "kernel32.dll", "GetComputerNameW", (void *)idac_GetComputerNameW, (void **)&oidac_GetComputerNameW);
+    n += idac_patch(m, "kernel32.dll", "GetVersionExW", (void *)idac_GetVersionExW, (void **)&oidac_GetVersionExW);
+    n += idac_patch(m, "kernel32.dll", "VerifyVersionInfoW", (void *)idac_VerifyVersionInfoW, (void **)&oidac_VerifyVersionInfoW);
+    n += idac_patch(m, "kernel32.dll", "K32EnumProcesses", (void *)idac_K32EnumProcesses, (void **)&oidac_K32EnumProcesses);
+    n += idac_patch(m, "user32.dll", "GetSystemMetrics", (void *)idac_GetSystemMetrics, (void **)&oidac_GetSystemMetrics);
+    n += idac_patch_crt(m, string, "wcsncmp", (void *)idac_wcsncmp, (void **)&oidac_wcsncmp);
+    if (indrun)
+    {
+        n += idac_patch(m, "advapi32.dll", "GetUserNameW", (void *)idac_GetUserNameW, (void **)&oidac_GetUserNameW);
+        n += idac_patch(m, "kernel32.dll", "GetCurrentDirectoryW", (void *)idac_GetCurrentDirectoryW, (void **)&oidac_GetCurrentDirectoryW);
+        n += idac_patch_crt(m, time, "_localtime64", (void *)idac_localtime64, (void **)&oidac_localtime64);
+        n += idac_patch_crt(m, stdio, "fopen_s", (void *)idac_fopen_s, (void **)&oidac_fopen_s);
+        n += idac_patch_crt(m, stdio, "fopen", (void *)idac_fopen, (void **)&oidac_fopen);
     }
     else
-    {
-        wchar_t pattern[MAX_PATH];
-        swprintf(pattern, MAX_PATH, L"%s\\AMDaemon\\indrun*.txt", g_root);
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW(pattern, &fd);
-        if (h != INVALID_HANDLE_VALUE)
-        {
-            swprintf(path, MAX_PATH, L"%s\\AMDaemon\\%s", g_root, fd.cFileName);
-            FindClose(h);
-        }
-    }
-    if (!path[0])
-    {
-        wl_log("idac: no IndRun.dll patches (no indrun*.txt beside amdaemon, INDRUN_PATCH empty)");
-        return;
-    }
-    FILE *f = _wfopen(path, L"r");
-    if (!f)
-    {
-        wl_log("idac: IndRun.dll's patches %S cannot be read", path);
-        return;
-    }
-    unsigned char *base = (unsigned char *)indrun;
-    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
-    unsigned long long size = nt->OptionalHeader.SizeOfImage;
-    char line[512];
-    int done = 0, skipped = 0;
-    while (fgets(line, sizeof line, f))
-    {
-        char module[256], hex[256];
-        long long rva = 0;
-        int count = 0;
-        unsigned char bytes[128];
-        int n = 0;
-        if (sscanf(line, "patch_memory_nop %255s %lli %i", module, &rva, &count) == 3)
-        {
-            if (count > 0 && count <= (int)sizeof bytes)
-                memset(bytes, 0x90, (n = count));
-        }
-        else if (sscanf(line, "patch_memory_data %255s %lli %255s", module, &rva, hex) == 3)
-        {
-            for (int i = 0; hex[i * 2] && hex[i * 2 + 1] && n < (int)sizeof bytes; i++)
-            {
-                unsigned v;
-                if (sscanf(hex + i * 2, "%2x", &v) != 1)
-                    break;
-                bytes[n++] = (unsigned char)v;
-            }
-        }
-        else
-            continue;
-        if (_stricmp(module, "indrun.dll") || n <= 0 || rva <= 0 || (unsigned long long)rva + n > size)
-        {
-            skipped++;
-            continue;
-        }
-        DWORD old;
-        if (VirtualProtect(base + rva, n, PAGE_EXECUTE_READWRITE, &old))
-        {
-            memcpy(base + rva, bytes, n);
-            VirtualProtect(base + rva, n, old, &old);
-            FlushInstructionCache(GetCurrentProcess(), base + rva, n);
-            done++;
-        }
-    }
-    fclose(f);
-    wl_log("idac: IndRun.dll patched from %S: %d patches applied, %d skipped", path, done, skipped);
+        n += idac_patch_crt(m, runtime, "system", (void *)idac_system, (void **)&oidac_system);
+    wl_log("idac: %s: %d of its imports given a cabinet's answers (computer, Windows, mouse, programs, names' first letters%s)",
+           indrun ? "IndRun.dll" : "the game", n, indrun ? ", user, current folder, date, files" : ", commands");
 }
 
 static void idac_indrun_loaded(HMODULE m)
@@ -2444,7 +2538,6 @@ static void idac_indrun_loaded(HMODULE m)
     if (!m || InterlockedExchange(&once, 1))
         return;
     idac_cabinet_imports(m, 1);
-    idac_spike(m);
 }
 
 // The game loads its plugins by LoadLibraryW / LoadLibraryExW (its own imports): IndRun.dll seen there
@@ -2516,12 +2609,17 @@ static void idac_setup(int daemon)
     static const WlRegValue ports[] = {{"\\Device\\Serial0", REG_SZ, "COM1", 0}, {"\\Device\\Serial1", REG_SZ, "COM2", 0}};
     wl_registry_add_key("HARDWARE\\DEVICEMAP", NULL, 0);
     wl_registry_add_key("HARDWARE\\DEVICEMAP\\SERIALCOMM", ports, 2);
+    // The ALLS board the game reads in the registry (its LAN service's IsPlatformTarget)
+    const WlRegValue platform[] = {{"PlatformId", REG_SZ, g_game->platformId, 0}, {"PlatformName", REG_SZ, g_game->platformName, 0}};
+    wl_registry_add_key("SYSTEM\\SEGA", NULL, 0);
+    wl_registry_add_key("SYSTEM\\SEGA\\SystemProperty", NULL, 0);
+    wl_registry_add_key("SYSTEM\\SEGA\\SystemProperty\\static", platform, 2);
     static const char *lampNames[IO4_LAMPS];
     for (int i = 0; i < IO4_LAMPS; i++)
         lampNames[i] = g_io4LampNames[i] ? wl_tr(g_io4LampNames[i]) : NULL;
     wl_outputs_name_lamps(WL_N("la carte d'E/S IO4 837-15257, via amdaemon"), lampNames, IO4_LAMPS);
     CloseHandle(CreateThread(NULL, 0, inputs_writer, NULL, 0, NULL));
-    // IndRun.dll: the cabinet's answers, its patches, once the game loads it
+    // The game and IndRun.dll: a cabinet's answers to their PC checks (IndRun.dll once the game loads it)
     HMODULE exe = GetModuleHandleW(NULL);
     idac_cabinet_imports(exe, 0);
     int a = wl_patch_iat(exe, "kernel32.dll", "LoadLibraryW", (void *)idac_LoadLibraryW, (void **)&oidac_LoadLibraryW);
@@ -2529,9 +2627,11 @@ static void idac_setup(int daemon)
     wl_log("idac: the game's plugin loads watched for IndRun.dll: LoadLibraryW %d, LoadLibraryExW %d", a, b);
     idac_indrun_loaded(GetModuleHandleW(L"IndRun.dll"));
     // ALL.Net's title server (allnet.cpp), and the names the game looks up itself (its echo and matching
-    // servers, *.sega-initiald.net) on the server
+    // servers, *.sega-initiald.net) on the server; the shop's router a cabinet's, 10.x.x.254 (the game
+    // checks its first and last numbers)
     wl_allnet_game();
     wl_allnet_game_names();
+    wl_allnet_game_router(0x0A00ACFE);
     wl_system_loopback_broadcast(1);
 }
 
