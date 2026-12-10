@@ -1692,6 +1692,10 @@ static const char *sockaddr_text(const struct sockaddr *a, int len, char *buf, s
 // other cabinets, its broadcast) is taken and dropped: the cabinet is alone on it.
 static volatile LONG g_cabinetNet; // its first three bytes, 0 for none
 static void probe_forget(UINT_PTR s);
+// The other cabinets of LINK reachable by the game's own sockets (wl_system_lan_peers, link.cpp's
+// wl_link_settings_peers: Initial D 6 to 8 in the shop's battle)
+static int g_lanPeers;
+
 static int(WINAPI *obind)(UINT_PTR, const struct sockaddr *, int);
 static int WINAPI hbind(UINT_PTR s, const struct sockaddr *a, int len)
 {
@@ -1699,7 +1703,17 @@ static int WINAPI hbind(UINT_PTR s, const struct sockaddr *a, int len)
     int game = !wl_busy() && !wl_is_system_caller(WL_CALLER);
     unsigned char local[16];
     const unsigned char *b = (const unsigned char *)a;
-    if (game && a && len >= 8 && len <= (int)sizeof local && ((const unsigned short *)a)[0] == 2 /* AF_INET */ && b[4] != 127 &&
+    if (game && g_lanPeers && a && len >= 8 && len <= (int)sizeof local && ((const unsigned short *)a)[0] == 2 /* AF_INET */ &&
+        wl_link_pc_of(wl_link_to_real(*(const ULONG *)(b + 4))) == wl_link_cabinet())
+    {
+        char t[32], where[128];
+        wl_log("bind %s: the cabinet's own address of LINK, on any address of this PC instead [%s]", sockaddr_text(a, len, t, sizeof t),
+               where_of(WL_CALLER, where, sizeof where));
+        memcpy(local, a, len);
+        local[4] = local[5] = local[6] = local[7] = 0;
+        a = (const struct sockaddr *)local;
+    }
+    else if (game && a && len >= 8 && len <= (int)sizeof local && ((const unsigned short *)a)[0] == 2 /* AF_INET */ && b[4] != 127 &&
         (b[4] || b[5] || b[6] || b[7]))
     {
         char t[32], where[128];
@@ -1950,6 +1964,22 @@ static int WINAPI hconnect(UINT_PTR s, const struct sockaddr *a, int len)
         if (wl_system_game_server_route(WL_CALLER, (struct sockaddr *)routed, 16))
             a = (const struct sockaddr *)routed, len = 16;
     }
+    struct sockaddr_in peer;
+    if (game && g_lanPeers && a && len >= (int)sizeof peer && ((const unsigned short *)a)[0] == 2 /* AF_INET */)
+    {
+        memcpy(&peer, a, sizeof peer);
+        peer.sin_addr.s_addr = wl_link_to_real(peer.sin_addr.s_addr);
+        if (wl_link_pc_of(peer.sin_addr.s_addr))
+        {
+            int r = oconnect(s, (const struct sockaddr *)&peer, sizeof peer);
+            DWORD err = GetLastError();
+            char t[32], where[128];
+            wl_log("connect %s (cabinet %d of LINK) -> %d [%s]", sockaddr_text((const struct sockaddr *)&peer, sizeof peer, t, sizeof t),
+                   wl_link_pc_of(peer.sin_addr.s_addr), r, where_of(WL_CALLER, where, sizeof where));
+            SetLastError(err);
+            return r;
+        }
+    }
     if (game && a != (const struct sockaddr *)routed && lan_refused(a, len, "connect", WL_CALLER))
         return -1; // SOCKET_ERROR
     int r = oconnect(s, a, len);
@@ -2019,7 +2049,59 @@ static const struct sockaddr *port_mapped(const struct sockaddr *a, int len, uns
     return (const struct sockaddr *)out;
 }
 
+void wl_system_lan_peers(int on)
+{
+    g_lanPeers = on;
+}
+
 static int(WINAPI *osendto)(UINT_PTR, const char *, int, int, const struct sockaddr *, int);
+
+// The game's datagram to the other cabinets (g_lanPeers): to a cabinet's address (the game's,
+// net.k, or its PC's) its PC, the port as it is (not mapped: the other cabinet runs the same game);
+// a broadcast (x.x.x.255) to each other cabinet's PC, then on as before (to broadcast_to's server).
+// 1 when it is done with (*r the game's result), 0 to go on
+static int peers_sendto(UINT_PTR s, const char *buf, int n, int flags, const struct sockaddr *a, int len, int *r)
+{
+    struct sockaddr_in to = {};
+    memcpy(&to, a, len < (int)sizeof to ? len : sizeof to);
+    ULONG ip = wl_link_to_real(to.sin_addr.s_addr);
+    if ((ip >> 24) == 255)
+    {
+        int own = wl_link_cabinet(), others = 0;
+        for (int k = 1; k <= wl_link_count(); k++)
+        {
+            ULONG pc = wl_link_ip(k);
+            if (k == own || !pc)
+                continue;
+            struct sockaddr_in peer = to;
+            peer.sin_addr.s_addr = pc;
+            int sent = osendto(s, buf, n, flags, (const struct sockaddr *)&peer, sizeof peer);
+            wl_link_peer_sent(k, &peer, (SOCKET)s, buf, sent);
+            others++;
+        }
+        static volatile LONG told;
+        if (others && InterlockedIncrement(&told) <= 4)
+        {
+            char t[32], where[128];
+            wl_log("sendto %s: to the %d other cabinet(s) of LINK too [%s]", sockaddr_text(a, len, t, sizeof t), others,
+                   where_of(WL_CALLER, where, sizeof where));
+        }
+        if (g_broadcastTarget && g_broadcastTarget())
+            return 0; // and to the shop's server
+        *r = n;       // no server: the others only
+        return 1;
+    }
+    int pc = wl_link_pc_of(ip);
+    if (!pc)
+        return 0;
+    to.sin_addr.s_addr = ip;
+    *r = osendto(s, buf, n, flags, (const struct sockaddr *)&to, sizeof to);
+    DWORD err = GetLastError();
+    wl_link_peer_sent(pc, &to, (SOCKET)s, buf, *r);
+    SetLastError(err);
+    return 1;
+}
+
 static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const struct sockaddr *a, int len)
 {
     static volatile LONG logged;
@@ -2040,6 +2122,12 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
                    where_of(WL_CALLER, where, sizeof where));
         }
         return osendto(s, buf, n, flags, (const struct sockaddr *)local, len);
+    }
+    if (g_lanPeers && a && len >= 8 && ((const unsigned short *)a)[0] == 2 /* AF_INET */ && !wl_busy() && !wl_is_system_caller(WL_CALLER))
+    {
+        int r;
+        if (peers_sendto(s, buf, n, flags, a, len, &r))
+            return r;
     }
     if (g_broadcastTarget && a && len >= 8 && ((const unsigned short *)a)[0] == 2 /* AF_INET */ && b[7] == 255 && !wl_busy() &&
         !wl_is_system_caller(WL_CALLER))

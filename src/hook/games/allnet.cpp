@@ -46,6 +46,7 @@
 #include "filecrc.h"
 #include "game.h"
 #include "hooks.h"
+#include "link.h"
 #include "log.h"
 #include "settings.h"
 
@@ -655,6 +656,22 @@ static int WSAAPI allnet_connect(SOCKET s, const sockaddr *a, int len)
     // never sends that hello, so certification times out and the cabinet shows 8303. The shop
     // database (initialD.ini STORE_DB_SERVER_PORT_TCP) is 51783. Other games keep port 80.
     sockaddr_in rewritten, mapped;
+    if (a && len >= (int)sizeof(sockaddr_in) && a->sa_family == AF_INET && wl_link_count())
+    {
+        // Another cabinet of [Game.<name>] LINK (Initial D's shop battle): its PC, the port as it is
+        // (the same game there, not the title host's servers)
+        sockaddr_in peer = *(const sockaddr_in *)a;
+        peer.sin_addr.s_addr = wl_link_to_real(peer.sin_addr.s_addr);
+        if (wl_link_pc_of(peer.sin_addr.s_addr))
+        {
+            static volatile LONG told;
+            char t[20];
+            if (InterlockedIncrement(&told) <= 20)
+                wl_log("allnet: connect cabinet %d of LINK (%s:%u)", wl_link_pc_of(peer.sin_addr.s_addr), wl_ip_text(peer.sin_addr.s_addr, t, sizeof t),
+                       ntohs(peer.sin_port));
+            return oconnect(s, (const sockaddr *)&peer, sizeof peer);
+        }
+    }
     if (a && len >= (int)sizeof(sockaddr_in) && a->sa_family == AF_INET)
     {
         const sockaddr_in *in = (const sockaddr_in *)a;
