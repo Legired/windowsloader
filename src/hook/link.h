@@ -22,6 +22,15 @@
 // sockets made the link's (its import table's: ws2_32 by number or by name, iphlpapi); alone, they
 // stay system.cpp's (off the local network). Returns the cabinets' count, 0 alone
 int wl_link_settings(HMODULE exe);
+// [Game.<name>] LINK and CABINET read for a game whose sockets must stay system.cpp's (Initial D
+// 6, 7 and 8: the shop's server box found by a broadcast on TITLE_HOST, its servers' ports mapped):
+// cabinet k is net.(first + k - 1) as with wl_link_virtual_net_from, what the game hears from LINK's
+// PCs comes from those addresses, and system.cpp lets the game's datagrams reach LINK's PCs (a
+// broadcast to each of them besides the shop's server: wl_system_lan_peers). Returns the cabinets'
+// count, 0 alone (the game then stays off the local network, as before)
+int wl_link_settings_peers(HMODULE exe, const char *net, int first);
+// system.cpp's datagram to LINK's PC pc, counted and logged as the link's own
+void wl_link_peer_sent(int pc, const sockaddr_in *to, SOCKET s, const char *data, int n);
 // LINK = AUTO for a game whose own module makes its sockets the link's (Mario Kart DX): the
 // cabinets found and this one's number (wl_link_cabinet, wl_link_count, wl_link_ip), the game's
 // sockets left as they are. Returns the cabinets' count (AUTO's maximum), 0 alone
