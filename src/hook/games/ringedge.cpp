@@ -324,6 +324,13 @@ static void eeprom_system(HANDLE file)
             wl_log("eeprom: main board serial AAMN-01A0000000%c, cabinet %d of LINK", own, wl_link_cabinet());
         }
     }
+    // Not linked any more: the made-up serial of a cabinet alone again (a cabinet's number left by LINK)
+    else if (wl_link_count() <= 0 && !memcmp(r + 0x0F, "AAMN-01A0000000", 15) && r[0x0F + 15] >= '2' && r[0x0F + 15] <= '9')
+    {
+        r[0x0F + 15] = '1';
+        record_write(file, r, 0);
+        wl_log("eeprom: main board serial AAMN-01A00000001 again (no LINK)");
+    }
     if (!g_game->freePlayOption)
         return;
     int free = wl_game_option_bool("FREE_PLAY");
@@ -1274,7 +1281,9 @@ static int pcp_answer(const char *request, char *response, size_t size)
     char value[256];
     wl_pcp_value(request, command, value, sizeof value);
     // Initial D 7 and 8 started by the launcher: its handover below, the game started again with the
-    // same settings (--set LINK and CABINET, the write folder); the helper's launch had the log alone
+    // same settings (--set LINK and CABINET, the write folder); the helper's launch had the log alone.
+    // Initial D 6 keeps the helper's (relaunch_after_exit), the one its test menu was tried with
+    // (id6 -t): the launcher's way is not tried with it yet, nor its link's options kept across
     wchar_t agent[4] = L"";
     int byLauncher = !GetEnvironmentVariableW(L"WINDOWSLOADER_AGENT", agent, 4) || wcscmp(agent, L"1");
     if (!strcmp(command, "mxmaster.foreground.next") && value[0] >= '0' && value[0] <= '9' &&

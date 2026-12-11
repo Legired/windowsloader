@@ -569,6 +569,44 @@ int wl_link_pc_of(ULONG ip)
     return pc_of(ip);
 }
 
+// The shop's server (TITLE_HOST, ArcServer) on the PC of one of LINK's cabinets: the same address
+// as that cabinet. The ports the game sent to or connected to there (wl_link_server_used) are the
+// server's: what comes from them stays the server's (p_recvfrom, p_getpeername), not the cabinet's
+static volatile LONG g_serverEnd[32]; // ports (network order), with their addresses
+static volatile LONG g_serverEndIp[32];
+static volatile LONG g_serverEnds;
+
+void wl_link_server_used(const sockaddr *a, int len)
+{
+    if (!g_count || !a || len < (int)sizeof(sockaddr_in) || a->sa_family != AF_INET)
+        return;
+    const sockaddr_in *in = (const sockaddr_in *)a;
+    if (!pc_of(in->sin_addr.s_addr) || !wl_system_is_server(in->sin_addr.s_addr))
+        return;
+    LONG n = g_serverEnds < 32 ? g_serverEnds : 32;
+    for (LONG i = 0; i < n; i++)
+        if (g_serverEndIp[i] == (LONG)in->sin_addr.s_addr && g_serverEnd[i] == (LONG)in->sin_port)
+            return;
+    LONG i = InterlockedIncrement(&g_serverEnds) - 1;
+    if (i >= 32)
+        return;
+    g_serverEnd[i] = in->sin_port;
+    g_serverEndIp[i] = (LONG)in->sin_addr.s_addr;
+    char t[20];
+    wl_log("link: %s:%u is the shop's server (on the PC of cabinet %d): its answers keep its address", wl_ip_text(in->sin_addr.s_addr, t, sizeof t),
+           ntohs(in->sin_port), pc_of(in->sin_addr.s_addr));
+}
+
+static int server_end(const sockaddr *a)
+{
+    const sockaddr_in *in = (const sockaddr_in *)a;
+    LONG n = g_serverEnds < 32 ? g_serverEnds : 32;
+    for (LONG i = 0; i < n; i++)
+        if (g_serverEndIp[i] == (LONG)in->sin_addr.s_addr && g_serverEnd[i] == (LONG)in->sin_port)
+            return 1;
+    return 0;
+}
+
 ULONG wl_link_to_real(ULONG ip)
 {
     return to_real(ip);
@@ -801,7 +839,7 @@ static int WSAAPI p_recvfrom(SOCKET s, char *buf, int n, int flags, sockaddr *fr
     if (wl_system_one_pc_from((sockaddr_in *)from)) // the shop's server's, by the cabinet's way out
         return r;
     int pc = pc_of(((const sockaddr_in *)from)->sin_addr.s_addr);
-    if (pc)
+    if (pc && !server_end(from))
     {
         DWORD err = WSAGetLastError();
         count(pc, 0, r);
@@ -833,7 +871,7 @@ static int(WSAAPI *o_peerGetpeername)(SOCKET, sockaddr *, int *);
 static int WSAAPI p_getpeername(SOCKET s, sockaddr *a, int *len)
 {
     int r = o_peerGetpeername(s, a, len);
-    if (!r && g_count && len && is_inet(a, *len))
+    if (!r && g_count && len && is_inet(a, *len) && !server_end(a))
         to_game(a);
     return r;
 }
