@@ -2359,11 +2359,12 @@ static int WINAPI idac_GetSystemMetrics(int index)
     return index == SM_CMOUSEBUTTONS ? 0 : oidac_GetSystemMetrics(index);
 }
 
-// The first letter of the computer's, the user's or the current folder's name against "A" or "X".
-// Answered equal only when a is one of those names, whole (the case aside; the folder with or without
-// its last backslash): the game's other comparisons of a letter to "A" or "X" (seat, pair...), a
-// shorter string or one that only starts as a name does keep their answer. The names are the PC's own
-// (this DLL's imports are not the game's) and the ones given above
+// The first letter of the computer's or the user's name against "A", of the current folder's against
+// "X". Answered equal only when a is one of those names, whole (the case aside; the folder with or
+// without its last backslash), against its own letter: the game's other comparisons of a letter to "A"
+// or "X" (seat, pair...), a shorter string, one that only starts as a name, or a name against the other
+// letter keep their answer. The names are the PC's own (this DLL's imports are not the game's) and the
+// ones given above
 static int idac_same_name(const wchar_t *a, const wchar_t *name)
 {
     size_t la = wcsnlen(a, MAX_PATH + 1), ln = wcslen(name);
@@ -2377,7 +2378,7 @@ static int idac_same_name(const wchar_t *a, const wchar_t *name)
     return la == ln && !_wcsnicmp(a, name, ln);
 }
 
-static int idac_is_pc_name(const wchar_t *a)
+static int idac_is_pc_name(const wchar_t *a, wchar_t letter)
 {
     static wchar_t computer[MAX_COMPUTERNAME_LENGTH + 1], user[257];
     static volatile LONG known;
@@ -2391,12 +2392,13 @@ static int idac_is_pc_name(const wchar_t *a)
             user[0] = 0;
         InterlockedExchange(&known, 1);
     }
+    if (letter == L'A')
+        return idac_same_name(a, computer) || idac_same_name(a, user) || idac_same_name(a, L"ACAE01A99999999") || idac_same_name(a, L"AppUser");
     wchar_t folder[MAX_PATH];
     DWORD f = GetCurrentDirectoryW(MAX_PATH, folder);
     if (!f || f >= MAX_PATH)
         folder[0] = 0;
-    return idac_same_name(a, computer) || idac_same_name(a, user) || idac_same_name(a, folder) || idac_same_name(a, L"ACAE01A99999999") ||
-           idac_same_name(a, L"AppUser") || idac_same_name(a, L"X");
+    return idac_same_name(a, folder) || idac_same_name(a, L"X");
 }
 
 static int(__cdecl *oidac_wcsncmp)(const wchar_t *, const wchar_t *, size_t);
@@ -2405,7 +2407,7 @@ static int __cdecl idac_wcsncmp(const wchar_t *a, const wchar_t *b, size_t n)
     if (n == 1 && a && b && (b[0] == L'A' || b[0] == L'X' || b[0] == L'x') && !b[1] && a[0] != b[0])
     {
         static volatile LONG logged;
-        if (idac_is_pc_name(a))
+        if (idac_is_pc_name(a, b[0] == L'A' ? L'A' : L'X'))
         {
             if (InterlockedIncrement(&logged) <= 6)
                 wl_log("idac: \"%lc...\" (this PC's name) compared to \"%lc\": answered equal (a cabinet's)", a[0] ? a[0] : L'?', b[0]);
