@@ -785,7 +785,9 @@ static LSTATUS WINAPI hRegQueryValueExW(HKEY key, LPCWSTR name, LPDWORD reserved
 }
 
 // RegGetValue: a key and one of its values in one call (Initial D THE ARCADE reads its platform,
-// PlatformName, so: else "Platform: Unknown", Microsoft Edge opened and no main cabinet in the shop)
+// PlatformName, so: else "Platform: Unknown", Microsoft Edge opened and no main cabinet in the shop).
+// Enough for that: the type filter (RRF_RT_*) only; RRF_NOEXPAND, RRF_ZEROONFAILURE and the final NUL
+// RegGetValue guarantees are not done: strings as vkey_query gives them
 static LSTATUS vkey_get(int k, const char *name, DWORD flags, LPDWORD type, PVOID data, LPDWORD size, int wide)
 {
     DWORD t = 0;

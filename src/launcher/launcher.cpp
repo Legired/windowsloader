@@ -891,6 +891,7 @@ static int companion_of(const wchar_t *gamePath, const wchar_t *gameDir, int *ne
                     swprintf(file, MAX_PATH * 2, L"%s\\%.*s", dir, (int)w, a);
                     if (GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES)
                     {
+                        say("  %s: %.*s not in the copy, left out of its settings\n", u8(g_companions[i].exe), (int)w, u8(a));
                         a += w;
                         while (*a == L' ')
                             a++;

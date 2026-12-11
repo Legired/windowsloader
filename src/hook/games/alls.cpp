@@ -36,6 +36,7 @@
 #include <winioctl.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <wchar.h>
 
 #include "display.h"
@@ -1779,9 +1780,13 @@ static void amdaemon_settings(void)
     if (!n || n + 32 > MAX_PATH)
         return;
     swprintf(path + n, MAX_PATH - n, L"windowsloader-%S-amdaemon.json", g_game->name);
-    // Initial D THE ARCADE: its card set by DHCP, as segatools' config_hook.json has it (a cabinet's
-    // copy has no such file): else amdaemon sets the seat's fixed address with netsh (refused here),
-    // "Error 0032 Main board Malfunctioning"
+    // Initial D THE ARCADE: its card set by DHCP, as segatools' config_hook.json has it, for a
+    // cabinet's copy without that file (amdaemon runs in AMDaemon, the launcher leaves the file out):
+    // else amdaemon sets the seat's fixed address with netsh (refused here), "Error 0032 Main board
+    // Malfunctioning". A copy with its own config_hook.json keeps its network settings
+    int dhcp = IS_IDAC && GetFileAttributesW(L"config_hook.json") == INVALID_FILE_ATTRIBUTES;
+    if (dhcp)
+        wl_log("alls: no config_hook.json in the copy (left out of amdaemon's settings): its card set by DHCP");
     char json[768];
     int len = snprintf(json, sizeof json,
                        "{\r\n"
@@ -1792,7 +1797,7 @@ static void amdaemon_settings(void)
                        "    \"abaas_log\" : { \"enable\" : true, \"root_path\" : \"log\" },\r\n"
                        "    \"lan_install\" : { \"enable\" : false }%s\r\n"
                        "}\r\n",
-                       name, IS_IDAC ? ",\r\n    \"network\" : { \"property\" : { \"dhcp\" : true } }" : "");
+                       name, dhcp ? ",\r\n    \"network\" : { \"property\" : { \"dhcp\" : true } }" : "");
     HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     DWORD written = 0;
     if (f == INVALID_HANDLE_VALUE || !WriteFile(f, json, (DWORD)len, &written, NULL) || (int)written != len)
@@ -2354,19 +2359,53 @@ static int WINAPI idac_GetSystemMetrics(int index)
     return index == SM_CMOUSEBUTTONS ? 0 : oidac_GetSystemMetrics(index);
 }
 
-// The first letter of the computer's, the user's or the current folder's name against "A" or "X"
+// The first letter of the computer's, the user's or the current folder's name against "A" or "X".
+// Answered equal only when a is one of those names (it starts as the name does, or the name as it
+// does): the game's other comparisons of a letter to "A" or "X" (seat, pair...) keep their answer.
+// The names are the PC's own (this DLL's imports are not the game's) and the ones given above
+static int idac_starts_as(const wchar_t *a, const wchar_t *name)
+{
+    size_t la = wcsnlen(a, MAX_PATH), ln = wcslen(name);
+    size_t k = la < ln ? la : ln;
+    return k && !_wcsnicmp(a, name, k);
+}
+
+static int idac_is_pc_name(const wchar_t *a)
+{
+    static wchar_t computer[MAX_COMPUTERNAME_LENGTH + 1], user[257];
+    static volatile LONG known;
+    if (!known)
+    {
+        DWORD n = MAX_COMPUTERNAME_LENGTH + 1;
+        if (!GetComputerNameW(computer, &n))
+            computer[0] = 0;
+        n = 257;
+        if (!GetUserNameW(user, &n))
+            user[0] = 0;
+        InterlockedExchange(&known, 1);
+    }
+    wchar_t folder[MAX_PATH];
+    DWORD f = GetCurrentDirectoryW(MAX_PATH, folder);
+    if (!f || f >= MAX_PATH)
+        folder[0] = 0;
+    return idac_starts_as(a, computer) || idac_starts_as(a, user) || idac_starts_as(a, folder) || idac_starts_as(a, L"ACAE01A99999999") ||
+           idac_starts_as(a, L"AppUser") || idac_starts_as(a, L"X");
+}
+
 static int(__cdecl *oidac_wcsncmp)(const wchar_t *, const wchar_t *, size_t);
 static int __cdecl idac_wcsncmp(const wchar_t *a, const wchar_t *b, size_t n)
 {
-    if (n == 1 && a && b && (b[0] == L'A' || b[0] == L'X' || b[0] == L'x') && !b[1])
+    if (n == 1 && a && b && (b[0] == L'A' || b[0] == L'X' || b[0] == L'x') && !b[1] && a[0] != b[0])
     {
-        if (a[0] != b[0])
+        static volatile LONG logged;
+        if (idac_is_pc_name(a))
         {
-            static volatile LONG logged;
             if (InterlockedIncrement(&logged) <= 6)
-                wl_log("idac: \"%lc...\" compared to \"%lc\": answered equal (a cabinet's)", a[0] ? a[0] : L'?', b[0]);
+                wl_log("idac: \"%lc...\" (this PC's name) compared to \"%lc\": answered equal (a cabinet's)", a[0] ? a[0] : L'?', b[0]);
+            return 0;
         }
-        return 0;
+        if (InterlockedIncrement(&logged) <= 6)
+            wl_log("idac: \"%lc...\" compared to \"%lc\": not one of this PC's names, left as it is", a[0] ? a[0] : L'?', b[0]);
     }
     return oidac_wcsncmp(a, b, n);
 }
@@ -2382,7 +2421,13 @@ static struct tm *__cdecl idac_localtime64(const __time64_t *t)
         if (!InterlockedExchange(&logged, 1))
             wl_log("idac: IndRun.dll's date %04d-%02d-%02d given in 2022 (its versions' last allowed date not passed)", r->tm_year + 1900,
                    r->tm_mon + 1, r->tm_mday);
+        // 2022 has no 29 February; the day of the week and of the year made 2022's again
         r->tm_year = 122;
+        if (r->tm_mon == 1 && r->tm_mday == 29)
+            r->tm_mday = 28;
+        struct tm c = *r;
+        if (_mkgmtime64(&c) != -1)
+            r->tm_wday = c.tm_wday, r->tm_yday = c.tm_yday;
     }
     return r;
 }
@@ -2417,6 +2462,12 @@ static int idac_gst_path(wchar_t *out, size_t room)
 static int idac_is_marker(const char *path)
 {
     return path && strstr(path, "xiaomi.log") != NULL;
+}
+
+// Opened for reading only: a write to the file goes to it as asked
+static int idac_reads(const char *mode)
+{
+    return mode && mode[0] == 'r' && !strchr(mode, '+');
 }
 
 static int idac_is_gst(const char *path)
@@ -2458,7 +2509,7 @@ static errno_t __cdecl idac_fopen_s(FILE **f, const char *path, const char *mode
         return ENOENT;
     }
     wchar_t ours[MAX_PATH];
-    if (idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours, oidac_fopen_s))
+    if (idac_reads(mode) && idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours, oidac_fopen_s))
     {
         static volatile LONG logged;
         if (!InterlockedExchange(&logged, 1))
@@ -2474,7 +2525,7 @@ static FILE *__cdecl idac_fopen(const char *path, const char *mode)
     if (idac_is_marker(path))
         return NULL;
     wchar_t ours[MAX_PATH];
-    if (idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours, oidac_fopen_s ? oidac_fopen_s : fopen_s))
+    if (idac_reads(mode) && idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours, oidac_fopen_s ? oidac_fopen_s : fopen_s))
         return _wfopen(ours, L"r");
     return oidac_fopen(path, mode);
 }
@@ -2536,12 +2587,93 @@ static void idac_cabinet_imports(HMODULE m, int indrun)
            indrun ? "IndRun.dll" : "the game", n, indrun ? ", user, current folder, date, files" : ", commands");
 }
 
+// The fallback for a version the answers above do not cover: segatools' spike file of IndRun.dll's
+// patches (patch_memory_nop module rva count, patch_memory_data module rva hex), named by INDRUN_PATCH
+// (empty: none; nothing looked for), applied once it is loaded. An indrun*.txt beside amdaemon is no
+// longer applied by itself: said in the log
+static void idac_spike(HMODULE indrun)
+{
+    char file[WL_OPTION_VALUE_SIZE];
+    wl_game_option("INDRUN_PATCH", file, sizeof file);
+    if (!file[0])
+    {
+        wchar_t pattern[MAX_PATH];
+        swprintf(pattern, MAX_PATH, L"%s\\AMDaemon\\indrun*.txt", g_root);
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pattern, &fd);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            wl_log("idac: %S beside amdaemon not applied (IndRun.dll answered without patches; INDRUN_PATCH = %S to apply it)", fd.cFileName, fd.cFileName);
+            FindClose(h);
+        }
+        return;
+    }
+    wchar_t w[MAX_PATH], path[MAX_PATH];
+    MultiByteToWideChar(CP_UTF8, 0, file, -1, w, MAX_PATH);
+    if (w[0] && w[1] == L':')
+        wcscpy_s(path, MAX_PATH, w);
+    else
+        swprintf(path, MAX_PATH, L"%s\\AMDaemon\\%s", g_root, w);
+    FILE *f = _wfopen(path, L"r");
+    if (!f)
+    {
+        wl_log("idac: IndRun.dll's patches %S cannot be read", path);
+        return;
+    }
+    unsigned char *base = (unsigned char *)indrun;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    unsigned long long size = nt->OptionalHeader.SizeOfImage;
+    char line[512];
+    int done = 0, skipped = 0;
+    while (fgets(line, sizeof line, f))
+    {
+        char module[256], hex[256];
+        long long rva = 0;
+        int count = 0;
+        unsigned char bytes[128];
+        int n = 0;
+        if (sscanf(line, "patch_memory_nop %255s %lli %i", module, &rva, &count) == 3)
+        {
+            if (count > 0 && count <= (int)sizeof bytes)
+                memset(bytes, 0x90, (n = count));
+        }
+        else if (sscanf(line, "patch_memory_data %255s %lli %255s", module, &rva, hex) == 3)
+        {
+            for (int i = 0; hex[i * 2] && hex[i * 2 + 1] && n < (int)sizeof bytes; i++)
+            {
+                unsigned v;
+                if (sscanf(hex + i * 2, "%2x", &v) != 1)
+                    break;
+                bytes[n++] = (unsigned char)v;
+            }
+        }
+        else
+            continue;
+        if (_stricmp(module, "indrun.dll") || n <= 0 || rva <= 0 || (unsigned long long)rva + n > size)
+        {
+            skipped++;
+            continue;
+        }
+        DWORD old;
+        if (VirtualProtect(base + rva, n, PAGE_EXECUTE_READWRITE, &old))
+        {
+            memcpy(base + rva, bytes, n);
+            VirtualProtect(base + rva, n, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), base + rva, n);
+            done++;
+        }
+    }
+    fclose(f);
+    wl_log("idac: IndRun.dll patched from %S (INDRUN_PATCH): %d patches applied, %d skipped", path, done, skipped);
+}
+
 static void idac_indrun_loaded(HMODULE m)
 {
     static volatile LONG once;
     if (!m || InterlockedExchange(&once, 1))
         return;
     idac_cabinet_imports(m, 1);
+    idac_spike(m);
 }
 
 // The game loads its plugins by LoadLibraryW / LoadLibraryExW (its own imports): IndRun.dll seen there
