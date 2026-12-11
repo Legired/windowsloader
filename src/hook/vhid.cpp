@@ -28,12 +28,29 @@ static const WlVirtualHid *g_device;
 static HANDLE g_handles[8];
 static SRWLOCK g_lock = SRWLOCK_INIT;
 
+// The board's reports must keep their pace when the process is not the one in front: amdaemon has no
+// window, and once the game's window loses the focus Windows 11 may slow it down (power throttling:
+// its threads' speed, and its 1 ms timer ignored, Sleep(1) back to 15.6 ms). The reports then come too
+// late, amdaemon finds no acknowledge and the game says the board is gone ("Error 6401, I/O board is
+// not connected", Initial D THE ARCADE a few seconds after the focus is lost). Both turned off
+static int keep_pace(void)
+{
+    typedef BOOL(WINAPI * SetInfo)(HANDLE, int, LPVOID, DWORD);
+    SetInfo set = (SetInfo)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+    struct
+    {
+        ULONG Version, ControlMask, StateMask;
+    } throttling = {1, 0x1 | 0x4 /* PROCESS_POWER_THROTTLING_EXECUTION_SPEED, _IGNORE_TIMER_RESOLUTION */, 0};
+    return set && set(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &throttling, sizeof throttling);
+}
+
 void wl_vhid_register(const WlVirtualHid *device)
 {
     g_device = device;
     timeBeginPeriod(1); // before the first read: Sleep(1) must be 1 ms, not Windows' 15.6 ms
-    wl_log("emulated HID device: VID_%04X PID_%04X, usage %04X:%04X, %u-byte input reports every %lu ms", device->vendorId, device->productId,
-           device->usagePage, device->usage, device->inputReportLength, device->periodMs);
+    int kept = keep_pace();
+    wl_log("emulated HID device: VID_%04X PID_%04X, usage %04X:%04X, %u-byte input reports every %lu ms (kept in the background: %s)",
+           device->vendorId, device->productId, device->usagePage, device->usage, device->inputReportLength, device->periodMs, kept ? "yes" : "no");
 }
 
 int wl_vhid_active(void)
