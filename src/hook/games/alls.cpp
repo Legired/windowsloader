@@ -2181,7 +2181,7 @@ static void idac_sysfile(void)
     if ((seat[0] < '1' || seat[0] > '4') && linked_cabinet())
     {
         snprintf(seat, sizeof seat, "%d", linked_cabinet());
-        wl_log("idac: SEAT alone but CABINET %s in LINK: seat %s", seat, seat);
+        wl_log("idac: SEAT alone, cabinet %s of LINK: its seat (DIP switches) taken from CABINET", seat);
     }
     unsigned char dip = seat[0] == '1' ? 0x01 : seat[0] == '2' ? 0x08 : seat[0] == '3' ? 0x10 : seat[0] == '4' ? 0x18 : 0x01 | 0x04;
     dip |= g_idacGen3 ? 0x02 : 0;

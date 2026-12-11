@@ -2000,7 +2000,7 @@ static int WINAPI hconnect(UINT_PTR s, const struct sockaddr *a, int len)
     {
         memcpy(&peer, a, sizeof peer);
         peer.sin_addr.s_addr = wl_link_to_real(peer.sin_addr.s_addr);
-        if (wl_link_pc_of(peer.sin_addr.s_addr))
+        if (wl_link_pc_of(peer.sin_addr.s_addr) && !wl_system_is_server(((const struct sockaddr_in *)a)->sin_addr.s_addr))
         {
             one_pc_bind(s);
             int r = oconnect(s, (const struct sockaddr *)&peer, sizeof peer);
@@ -2014,6 +2014,8 @@ static int WINAPI hconnect(UINT_PTR s, const struct sockaddr *a, int len)
     }
     if (game && a != (const struct sockaddr *)routed && lan_refused(a, len, "connect", WL_CALLER))
         return -1; // SOCKET_ERROR
+    if (game && g_lanPeers)
+        wl_link_server_used(a, len);
     int r = oconnect(s, a, len);
     DWORD err = GetLastError(); // WSAEWOULDBLOCK on a non-blocking socket: the game reads it
     if (game)
@@ -2042,6 +2044,17 @@ static unsigned long (*g_broadcastTarget)(void);
 void wl_system_broadcast_to(unsigned long (*target)(void))
 {
     g_broadcastTarget = target;
+}
+
+// The shop's server (TITLE_HOST: broadcast_to's, or an address allowed as a server's), which may be
+// on the PC of one of LINK's cabinets: what the game sends to that address itself goes the server's
+// way (ports mapped, allnet.cpp's routing), not the cabinet's. The cabinet stays reached by its
+// address of the game's network (net.k), which LINK's code makes its PC's
+int wl_system_is_server(unsigned long ip)
+{
+    if (!ip || (ip & 0xFF) == 127)
+        return 0;
+    return (g_broadcastTarget && g_broadcastTarget() == ip) || wl_system_address_allowed(ip);
 }
 
 static unsigned short g_portFrom[16], g_portTo[16]; // network order
@@ -2145,6 +2158,8 @@ static int peers_sendto(UINT_PTR s, const char *buf, int n, int flags, const str
         }
         return 0; // and to the box
     }
+    if (wl_system_is_server(to.sin_addr.s_addr)) // the server itself, on a PC of LINK: the server's way
+        return 0;
     if ((ip >> 24) == 255)
     {
         int own = wl_link_cabinet(), others = 0;
@@ -2189,7 +2204,9 @@ static int peers_sendto(UINT_PTR s, const char *buf, int n, int flags, const str
 // reach the network (the shop's server, ArcServer). What it sends there leaves by a socket of its
 // own on any address (one per game socket), and what comes back to that one is handed to the game's
 // socket by a thread, from this PC's 127.0.0.1 and that socket's port; the game's recvfrom
-// (link.cpp, wl_system_one_pc_from) shows it as the server's
+// (link.cpp, wl_system_one_pc_from) shows it as the server's. A test mode's limits: the relays (16 at
+// most) are never freed, their sockets never closed, each keeps a thread waiting; past 16 game
+// sockets the game no longer reaches the network
 struct OnePcRelay
 {
     UINT_PTR game;
@@ -2345,6 +2362,7 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
                 wl_log("sendto %s: to %s instead, the shop's server [%s]", sockaddr_text(a, len, t, sizeof t),
                        sockaddr_text((const struct sockaddr *)to, len, u, sizeof u), where_of(WL_CALLER, where, sizeof where));
             }
+            wl_link_server_used((const struct sockaddr *)to, len);
             return out_sendto(s, buf, n, flags, (const struct sockaddr *)to, len, 1);
         }
     }
@@ -2366,6 +2384,8 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
     }
     if (!wl_busy() && !wl_is_system_caller(WL_CALLER) && lan_refused(a, len, "sendto", WL_CALLER))
         return -1;
+    if (g_lanPeers)
+        wl_link_server_used(a, len);
     int r = out_sendto(s, buf, n, flags, a, len, !wl_busy() && !wl_is_system_caller(WL_CALLER));
     DWORD err = GetLastError();
     if (!wl_busy() && !wl_is_system_caller(WL_CALLER) && InterlockedIncrement(&logged) <= 30)

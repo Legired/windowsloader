@@ -661,9 +661,10 @@ static int WSAAPI allnet_connect(SOCKET s, const sockaddr *a, int len)
     {
         // Another cabinet of [Game.<name>] LINK (Initial D's shop battle): its PC, the port as it is
         // (the same game there, not the title host's servers)
+        // The shop's server on a cabinet's PC (its own address, TITLE_HOST) stays the server's: routed below
         sockaddr_in peer = *(const sockaddr_in *)a;
         peer.sin_addr.s_addr = wl_link_to_real(peer.sin_addr.s_addr);
-        if (wl_link_pc_of(peer.sin_addr.s_addr))
+        if (wl_link_pc_of(peer.sin_addr.s_addr) && !wl_system_is_server(((const sockaddr_in *)a)->sin_addr.s_addr))
         {
             static volatile LONG told;
             char t[20];
@@ -709,7 +710,11 @@ static int WSAAPI allnet_connect(SOCKET s, const sockaddr *a, int len)
     }
     sockaddr_in to;
     if (to_server(a, len, &to, "connect"))
+    {
+        wl_link_server_used((const sockaddr *)&to, sizeof to);
         return oconnect(s, (const sockaddr *)&to, sizeof to);
+    }
+    wl_link_server_used(a, len);
     if (wl_link_one_pc() && a && len >= (int)sizeof(sockaddr_in) && a->sa_family == AF_INET &&
         ((const sockaddr_in *)a)->sin_addr.s_addr == htonl(INADDR_LOOPBACK))
     {

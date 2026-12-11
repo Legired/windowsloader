@@ -58,6 +58,11 @@ CABINET = 1
 
 PC de la borne 2 (192.168.1.22) : les mêmes lignes, sauf `CABINET = 2`.
 
+Le serveur (ArcServer) peut aussi tourner sur le PC d'une borne : `TITLE_HOST = 192.168.1.21`.
+Ce que le jeu envoie à cette adresse va alors au serveur (ports d'Initial D 6 et 7 renvoyés, routage
+d'ALL.Net), et ses réponses gardent l'adresse du serveur. La borne 1 reste jointe par son adresse du
+réseau du jeu (192.168.1.11). Pas encore essayé sur deux PC.
+
 En ligne de commande, la même chose :
 `windowsloader.exe --set Game.LINK=192.168.1.21,192.168.1.22 --set Game.CABINET=2 <jeu>`.
 
