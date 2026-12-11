@@ -90,6 +90,7 @@ static CRITICAL_SECTION g_lock;
 static unsigned char g_card[CARD_SIZE];
 static int g_cardPlayer;          // the player's card, not the stocker's
 static int g_cardInside;          // the player's card is in the unit (R)
+static int g_stockerOut;          // the stocker's card is in the unit, being bought (until its eject)
 static int g_cardDirty;           // written since it was last saved
 static DWORD g_lastWrite;         // when the game last wrote a block
 static char g_cardCode[24];       // the access code the card belongs to
@@ -406,7 +407,11 @@ static DWORD WINAPI insert_thread(LPVOID)
     else
         found = local_read(code, card);
     EnterCriticalSection(&g_lock);
-    if (found)
+    if (found && (g_cardInside || g_stockerOut))
+        // A card is in the unit already (the player's, or the stocker's being bought): it stays, the
+        // game may be writing it
+        wl_log("card unit: card %s left out: a card is in the unit already%s", code, g_stockerOut ? " (being bought)" : "");
+    else if (found)
     {
         memcpy(g_card, card, CARD_SIZE);
         snprintf(g_cardCode, sizeof g_cardCode, "%s", code);
@@ -438,7 +443,7 @@ static DWORD WINAPI key_thread(LPVOID)
         {
             static unsigned last;
             WlNfcCard c;
-            if (wl_nfc_card(&c) && c.serial != last && !g_cardInside && InterlockedExchange(&g_insertHeld, 1) == 0)
+            if (wl_nfc_card(&c) && c.serial != last && !g_cardInside && !g_stockerOut && InterlockedExchange(&g_insertHeld, 1) == 0)
             {
                 last = c.serial;
                 char digits[21];
@@ -451,7 +456,7 @@ static DWORD WINAPI key_thread(LPVOID)
             continue;
         }
         int held = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
-        if (held && !was && !g_cardInside && InterlockedExchange(&g_insertHeld, 1) == 0)
+        if (held && !was && !g_cardInside && !g_stockerOut && InterlockedExchange(&g_insertHeld, 1) == 0)
             CloseHandle(CreateThread(NULL, 0, insert_thread, NULL, 0, NULL));
         was = held;
         Sleep(50);
@@ -481,6 +486,7 @@ static void eject(void)
     else
         wl_log("card unit: card ejected%s", g_cardPlayer ? " (nothing new to save)" : "");
     g_cardInside = 0;
+    g_stockerOut = 0;
     blank_card();
 }
 
@@ -625,6 +631,10 @@ static BOOL unit_write(const void *buffer, DWORD size, DWORD *written, LONGLONG 
             g_pending = 1;
             if (g_command == 0x80)
                 eject();
+            else if (g_command == 0x40 && !g_cardInside) // the stocker's card into the unit: a card bought
+                g_stockerOut = 1;
+            else if (g_command == 0x33) // a player's card asked for: no card being bought any more
+                g_stockerOut = 0;
             g_inLength = 0;
             unsigned char ack = ACK;
             queue(&ack, 1);
