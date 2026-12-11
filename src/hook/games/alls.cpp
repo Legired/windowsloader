@@ -2360,14 +2360,21 @@ static int WINAPI idac_GetSystemMetrics(int index)
 }
 
 // The first letter of the computer's, the user's or the current folder's name against "A" or "X".
-// Answered equal only when a is one of those names (it starts as the name does, or the name as it
-// does): the game's other comparisons of a letter to "A" or "X" (seat, pair...) keep their answer.
-// The names are the PC's own (this DLL's imports are not the game's) and the ones given above
-static int idac_starts_as(const wchar_t *a, const wchar_t *name)
+// Answered equal only when a is one of those names, whole (the case aside; the folder with or without
+// its last backslash): the game's other comparisons of a letter to "A" or "X" (seat, pair...), a
+// shorter string or one that only starts as a name does keep their answer. The names are the PC's own
+// (this DLL's imports are not the game's) and the ones given above
+static int idac_same_name(const wchar_t *a, const wchar_t *name)
 {
-    size_t la = wcsnlen(a, MAX_PATH), ln = wcslen(name);
-    size_t k = la < ln ? la : ln;
-    return k && !_wcsnicmp(a, name, k);
+    size_t la = wcsnlen(a, MAX_PATH + 1), ln = wcslen(name);
+    if (!ln || la > MAX_PATH)
+        return 0;
+    // a folder's last backslash, on either side ("C:\" stays as it is)
+    if (la == ln + 1 && a[ln] == L'\\')
+        la = ln;
+    else if (ln == la + 1 && name[la] == L'\\' && la > 2)
+        ln = la;
+    return la == ln && !_wcsnicmp(a, name, ln);
 }
 
 static int idac_is_pc_name(const wchar_t *a)
@@ -2388,8 +2395,8 @@ static int idac_is_pc_name(const wchar_t *a)
     DWORD f = GetCurrentDirectoryW(MAX_PATH, folder);
     if (!f || f >= MAX_PATH)
         folder[0] = 0;
-    return idac_starts_as(a, computer) || idac_starts_as(a, user) || idac_starts_as(a, folder) || idac_starts_as(a, L"ACAE01A99999999") ||
-           idac_starts_as(a, L"AppUser") || idac_starts_as(a, L"X");
+    return idac_same_name(a, computer) || idac_same_name(a, user) || idac_same_name(a, folder) || idac_same_name(a, L"ACAE01A99999999") ||
+           idac_same_name(a, L"AppUser") || idac_same_name(a, L"X");
 }
 
 static int(__cdecl *oidac_wcsncmp)(const wchar_t *, const wchar_t *, size_t);
