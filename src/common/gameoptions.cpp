@@ -661,8 +661,11 @@ static const WlGameOption g_chasehq2Options[] = {
 static const WlGameOption g_link8Options[] = {LINK_OPTION(8)};
 
 // rawthrills.cpp's Batman: its players' profiles opened by an Aime card (its PIN typed for the
-// player), kept on ArcServer
+// player), kept on ArcServer. It draws at 1360x768 whatever its buffers: in a window, its full
+// screen refused, it sized them at the screen's (640x480 on a 31 kHz screen) and only their top
+// left corner was shown. Always told a 1360x768 screen
 static const WlGameOption g_batmanOptions[] = {
+    {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "1360x768", 1, NULL},
     LINK_OPTION(8),
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,

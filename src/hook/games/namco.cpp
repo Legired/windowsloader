@@ -1428,22 +1428,64 @@ static void mkdx_settings_read(unsigned char *d, DWORD size, unsigned long long 
 // announcements carry (+0x319372) and the one it compares the others' with
 static unsigned char *g_mkdxExe; // 1.18's base, 0 for the other versions
 
+// The rest of the game has its own: the test menu's (its settings' +0x70, [[[+0xac2a08]+0x190]+0x34]),
+// copied to +0x67af18 when linked (+0x31bc60, +0x31b25b; -1 alone), read by the selection screens and
+// the race's: kept too, or the second cabinet takes itself for the first there, waits for no one
+// and the first waits for it ("Waiting for other players") until its time is out.
+// The test menu's is in the settings it saves: saved while linked (any change made in the test menu
+// then), testmode_*.bin keeps the link's number, which the cabinet then has alone too (set it back
+// in the test menu, unlinked). Its objects may be freed or remade as the game runs (test menu left,
+// settings reloaded): read under __try, and written only when what is there is a PCB-ID (0 to 3)
+static int mkdx_pcb_fix(volatile unsigned *id, unsigned want, const char *what, int *said)
+{
+    unsigned was;
+    __try
+    {
+        was = *id;
+        if (was == want || was > 3)
+            return 0;
+        *id = want;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0;
+    }
+    if ((*said)++ < 9)
+        wl_log("namco: link: the PCB-ID (%s) was %u: %u (the link's number)", what, was + 1, want + 1);
+    return 1;
+}
+
+// [[[+0xac2a08]+0x190]+0x34], 0 when any of them is not there (or not readable)
+static ULONG_PTR mkdx_test_settings(void)
+{
+    __try
+    {
+        ULONG_PTR s = *(volatile ULONG_PTR *)(g_mkdxExe + 0xac2a08);
+        if (s && (s = *(volatile ULONG_PTR *)(s + 0x190)) != 0)
+            s = *(volatile ULONG_PTR *)(s + 0x34);
+        return s;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0;
+    }
+}
+
 static DWORD WINAPI mkdx_pcb_keeper(void *)
 {
     volatile ULONG_PTR *object = (volatile ULONG_PTR *)(g_mkdxExe + 0xac373c);
+    volatile unsigned *index = (volatile unsigned *)(g_mkdxExe + 0x67af18);
     unsigned want = (unsigned)(g_cabinet - 1);
-    for (int said = 0;; Sleep(20))
+    int saidObject = 0, saidSettings = 0, saidIndex = 0;
+    for (;; Sleep(20))
     {
+        ULONG_PTR s = mkdx_test_settings();
+        if (s)
+            mkdx_pcb_fix((volatile unsigned *)(s + 0x70), want, "test menu", &saidSettings);
+        mkdx_pcb_fix(index, want, "game", &saidIndex); // -1 alone: left as it is
         ULONG_PTR p = *object;
-        if (!p)
-            continue;
-        volatile unsigned *id = (volatile unsigned *)(p + 0xc);
-        if (*id != want)
-        {
-            if (said++ < 9)
-                wl_log("namco: link: the PCB-ID was %u: %u (the link's number)", *id + 1, want + 1);
-            *id = want;
-        }
+        if (p)
+            mkdx_pcb_fix((volatile unsigned *)(p + 0xc), want, "link", &saidObject);
     }
 }
 
