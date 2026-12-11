@@ -35,6 +35,9 @@ void wl_link_peer_sent(int pc, const sockaddr_in *to, SOCKET s, const char *data
 // cabinets found and this one's number (wl_link_cabinet, wl_link_count, wl_link_ip), the game's
 // sockets left as they are. Returns the cabinets' count (AUTO's maximum), 0 alone
 int wl_link_auto_only(void);
+// LINK and CABINET read (fixed addresses, not AUTO's search), nothing of the network taken: this
+// cabinet's number, 0 alone (a process that only needs it: amdaemon)
+int wl_link_number(void);
 // LINK's PC k (1..), network order; 0 when there is none (AUTO: not started yet)
 ULONG wl_link_ip(int k);
 // A game that gives its cabinets addresses of its own, net.k for cabinet k (Sonic & Sega All-Stars

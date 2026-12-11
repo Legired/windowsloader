@@ -774,6 +774,18 @@ static BOOL ds_ioctl(DWORD code, const void *in, DWORD inSize, void *out, DWORD 
         memset(r, 0, 32);
         r[8] = 4; // the region: 1 Japan, 4 export (amdaemon's "EXP")
         memcpy(r + 9, "AAVE-01A99999999", 16); // segatools' default serial number
+        // Linked (LINK): cabinet k's own, its last digit k from cabinet 2 on. The shop's server box
+        // knows the cabinets by it: with the same one, it answers the first only (the other ones
+        // search for it forever, "Connection cannot confirm")
+        static int k = -1;
+        if (k < 0)
+        {
+            k = g_game && g_game->nu ? wl_link_number() : 0;
+            if (k > 1)
+                wl_log("idz: cabinet %d of LINK: its board's serial number AAVE-01A9999999%d", k, k % 10);
+        }
+        if (k > 1)
+            r[24] = (unsigned char)('0' + k % 10);
         *(unsigned *)r = wl_crc32(r + 4, 28);
         *returned = 32;
         return TRUE;
@@ -2855,6 +2867,28 @@ static void nu_link_settings(void)
         wl_log("idz server box: cabinet %d of LINK: the shop's server box is cabinet 1's, this one ends", k);
         TerminateProcess(GetCurrentProcess(), 0);
     }
+    // The game's own address, which it puts in its packets (+0x28) and its pair sends its 0x11 to
+    // directly (the cabinet is recognised after 10 of them, ERROR 8402 otherwise): the card of
+    // GetAdaptersInfo in 192.168.158.0, the shop's network (exe+0x4d09da), 0.0.0.0 without one.
+    // Linked, the card is LINK's 192.168.172.(10 + k): that network taken in its place
+    if (k && !g_nuBox)
+    {
+        unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+        static const unsigned char shop[6] = {0x81, 0xF9, 0x00, 0x9E, 0xA8, 0xC0}, link[6] = {0x81, 0xF9, 0x00, 0xAC, 0xA8, 0xC0};
+        wl_patch_code(exe + 0x4D09DA, shop, link, 6, "idz: its own address looked for in LINK's 192.168.172.0, not the shop's 192.168.158.0");
+    }
+}
+
+// amdaemon linked: the cabinet's card as the game's (alls_link), cabinet k's 192.168.172.(10 + k),
+// its MAC ending 04 + k - 1, as the game's own card (cabinet 1's on both otherwise)
+static void nu_daemon_link(void)
+{
+    int k = wl_link_number();
+    if (k < 2)
+        return;
+    unsigned char mac[6] = {0x00, 0xD0, 0xF1, 0x01, 0x02, (unsigned char)(0x04 + k - 1)};
+    wl_netenv_fake(0xC0A8AC00u | (unsigned)(10 + k), 0xC0A8AC01, mac);
+    wl_log("idz: amdaemon, cabinet %d of LINK: its card 192.168.172.%d, MAC 00:D0:F1:01:02:%02X", k, 10 + k, mac[5]);
 }
 
 // Sega Nu's Initial D Arcade Stage Zero: amdaemon with the JVS board, the game with its controls,
@@ -2901,6 +2935,7 @@ static void nu_setup(int daemon, int box)
         g_aime.name = g_game->aimePort;
         wl_vdev_register(&g_aime);
         wl_vdev_label(g_aime.name, WL_N("Lecteur de cartes Aime"));
+        wl_game_on_settings(nu_daemon_link);
         return;
     }
     // The game and the server box find each other by broadcasts: here, this PC's (linked, each PC of
