@@ -148,11 +148,14 @@ static const WlGameOption g_swdcOptions[] = {
 };
 
 // Initial D's battle in the shop (Initial D 6, 7, 8, Zero, THE ARCADE): the PCs of the cabinets, the
-// same line on each, and this one's number, which is its seat (link.cpp; ringedge.cpp and alls.cpp)
-#define ID_LINK_OPTIONS(linkHelp, cabinetHelp)                                                                \
-    {"LINK", WL_N("Combat en magasin (adresses des PC)"), linkHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL}, \
-    {                                                                                                         \
-        "CABINET", WL_N("Numéro de la borne (siège)"), cabinetHelp, WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL   \
+// same line on each, and this one's number, which is its seat (link.cpp; ringedge.cpp and alls.cpp).
+// The labels outside the macro: scripts/lang_update.py skips the preprocessor's lines
+static const char g_idLinkLabel[] = WL_N("Combat en magasin (adresses des PC)");
+static const char g_idCabinetLabel[] = WL_N("Numéro de la borne (siège)");
+#define ID_LINK_OPTIONS(linkHelp, cabinetHelp)                                                    \
+    {"LINK", g_idLinkLabel, linkHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},                   \
+    {                                                                                             \
+        "CABINET", g_idCabinetLabel, cabinetHelp, WL_OPTION_INT, NULL, 0, 8, "0", 1, NULL         \
     }
 
 // Initial D Zero's: amdaemon's language, its server (ALL.Net, Aime and the UserDB, all on the same host) and
@@ -433,8 +436,8 @@ static const WlGameOption g_id8Options[] = {
                          "192.168.1.21,192.168.1.22. Chaque borne a alors sa carte réseau (192.168.1.11, .12...) et parle aux autres ; "
                          "la server box reste sur le serveur (hôte ci-dessus). AUTO : les bornes se trouvent seules. Vide : la borne "
                          "reste seule. Pris au prochain lancement."),
-                    WL_N("Sa place dans LINK ; 0 : trouvée par l'adresse du PC dans LINK. Le SEAT NUMBER du menu de test du jeu doit "
-                         "être le même. Pris au prochain lancement.")),
+                    WL_N("Sa place dans LINK ; 0 : trouvée par l'adresse du PC dans LINK. Les bornes 1 et 2 sont réglées seules en "
+                         "paire A, sièges 1 et 2 (sur une sauvegarde neuve, au deuxième lancement). Pris au prochain lancement.")),
 };
 // ringedge.cpp's
 static const WlGameOption g_creditOptions[] = {
