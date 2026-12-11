@@ -72,6 +72,21 @@ ULONG wl_link_ip(int k)
 
 static int link_auto(void);
 
+static int link_read(void);
+
+int wl_link_number(void)
+{
+    // LINK = AUTO: no search here (it would make this process a cabinet of its own): 0
+    char list[16];
+    wl_game_option("LINK", list, sizeof list);
+    const char *word = list + strspn(list, " \t");
+    if (!_strnicmp(word, "AUTO", 4))
+        return 0;
+    if (g_count) // read already by this process (wl_link_settings): not read again under the link
+        return g_cabinet;
+    return link_read() ? g_cabinet : 0;
+}
+
 int wl_link_auto_only(void)
 {
     g_count = 0;
