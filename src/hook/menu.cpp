@@ -275,9 +275,19 @@ static int setup_imgui(HWND wnd)
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NoMouseCursorChange;
     io.MouseDrawCursor = true; // the game may hide the system cursor
 
-    float scale = g_bbH > 720 ? g_bbH / 720.0f : 1.0f;
+    // The font 21 pixels high on a screen up to 720 lines, more above, as the picture is seen: a
+    // picture reduced in a smaller window (a game's 1360x768 on a 640x480 screen) gets it larger
+    // in the picture's pixels, not smaller on the screen
+    RECT client = {};
+    float shown = GetClientRect(g_wnd, &client) && client.bottom > 0 ? (float)client.bottom : (float)g_bbH;
+    float reduced = g_bbH > 0 && shown < g_bbH ? shown / g_bbH : 1.0f;
+    float seen = g_bbH * reduced;
+    float scale = (seen > 720 ? seen / 720.0f : 1.0f) / reduced;
     ImGui::StyleColorsDark();
     ImGuiStyle &style = ImGui::GetStyle();
+    // Opaque: the game's picture behind (its white texts) no longer mixed with the menu's
+    style.Colors[ImGuiCol_WindowBg].w = 1.0f;
+    style.Colors[ImGuiCol_PopupBg].w = 1.0f;
     style.WindowRounding = 6;
     style.FrameRounding = 4;
     style.ScaleAllSizes(scale);
@@ -1442,6 +1452,13 @@ static void page_ffb(void)
     ImGui::TextDisabled("%s", wl_tr("Réglages enregistrés dans [Config] de controls.ini (FFB_Device, FFB_Strength, FFB_Invert)."));
 }
 
+// A list's width beside its name: more of the line on a narrow picture (512x384), its value whole
+static float list_width(void)
+{
+    float room = ImGui::GetContentRegionAvail().x;
+    return room * (room < ImGui::GetFontSize() * 30 ? 0.72f : 0.55f);
+}
+
 // Display: linuxloader's settings, applied at the next frame (the resolution at the next start)
 static void page_display(void)
 {
@@ -1465,7 +1482,7 @@ static void page_display(void)
     for (int i = 0; i < (int)(sizeof choices / sizeof choices[0]); i++)
         if (choices[i] == (aspect == WL_ASPECT_4_3_LETTERBOX ? WL_ASPECT_4_3 : aspect))
             choice = i;
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    ImGui::SetNextItemWidth(list_width());
     if (ImGui::Combo(wl_tr("Rapport d'aspect"), &choice, aspects, (int)(sizeof aspects / sizeof aspects[0])))
         wl_display_set(choices[choice], mode);
     aspect = wl_display_aspect();
@@ -1475,15 +1492,15 @@ static void page_display(void)
         int position, barrel, center, radius;
         wl_display_crop(&position, &barrel, &center, &radius);
         bool bend = barrel != 0;
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+        ImGui::SetNextItemWidth(list_width());
         ImGui::SliderInt(wl_tr("Position du recadrage"), &position, -100, 100);
         ImGui::TextDisabled("%s", wl_tr("-100 : à gauche ou en haut, 0 : au milieu, 100 : à droite ou en bas."));
         ImGui::Checkbox(wl_tr("Courber les parties coupées sur les bords"), &bend);
         if (bend)
         {
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+            ImGui::SetNextItemWidth(list_width());
             ImGui::SliderInt(wl_tr("Milieu non déformé"), &center, 0, 100, "%d %%");
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+            ImGui::SetNextItemWidth(list_width());
             ImGui::SliderInt(wl_tr("Rayon de courbure"), &radius, 10, 300, "%d %%");
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextDisabled("%s", wl_tr("Toute l'image reste visible : le milieu (en pourcentage du cadre) tel que recadré, les parties que le recadrage "
@@ -1501,7 +1518,7 @@ static void page_display(void)
                                     "dedans à sa forme. Étiré : l'image remplit le cadre, déformée. Recadré : l'image remplit le cadre à sa "
                                     "forme, coupée sur les côtés (ou en haut et en bas)."));
     ImGui::PopTextWrapPos();
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    ImGui::SetNextItemWidth(list_width());
     if (ImGui::Combo(wl_tr("Mode d'affichage"), &mode, modes, WL_MODE_COUNT))
         wl_display_set(aspect, mode);
     ImGui::PushTextWrapPos(0.0f);
@@ -1523,7 +1540,7 @@ static void page_display(void)
     ImGui::PopTextWrapPos();
     const char *vsyncs[WL_VSYNC_COUNT] = {wl_tr("Celle du jeu"), wl_tr("Toujours"), wl_tr("Jamais")};
     int vsync = wl_display_vsync();
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    ImGui::SetNextItemWidth(list_width());
     if (ImGui::Combo(wl_tr("Synchronisation verticale"), &vsync, vsyncs, WL_VSYNC_COUNT))
         wl_display_set_vsync(vsync);
     ImGui::PushTextWrapPos(0.0f);
@@ -1544,7 +1561,7 @@ static void page_display(void)
         if (sizes[i][0] == sw && sizes[i][1] == sh)
             current = i;
     ImGui::BeginDisabled(!wl_display_internal_supported());
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    ImGui::SetNextItemWidth(list_width());
     if (ImGui::BeginCombo(wl_tr("Résolution interne"), saved))
     {
         for (int i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); i++)
@@ -1628,7 +1645,26 @@ static void save_buttons(void)
     else
     {
         ImGui::SameLine();
-        ImGui::TextDisabled(wl_tr("Réglages : %s"), wl_u8(wl_settings_file(), u, sizeof u));
+        // The file's path cut at its start (…\Saves\windowsloader.ini) where the line is short
+        char line[MAX_PATH * 4];
+        const char *path = wl_u8(wl_settings_file(), u, sizeof u);
+        float room = ImGui::GetContentRegionAvail().x;
+        snprintf(line, sizeof line, wl_tr("Réglages : %s"), path);
+        for (const char *cut = strchr(path, '\\'); cut && ImGui::CalcTextSize(line).x > room; cut = strchr(cut + 1, '\\'))
+        {
+            char shorter[MAX_PATH * 4];
+            snprintf(shorter, sizeof shorter, "…%s", cut);
+            snprintf(line, sizeof line, wl_tr("Réglages : %s"), shorter);
+        }
+        // Still too long (a 512 pixels wide picture): the file's name alone, the path under the mouse
+        if (ImGui::CalcTextSize(line).x > room)
+        {
+            const char *name = strrchr(path, '\\');
+            snprintf(line, sizeof line, "%s", name ? name + 1 : path);
+        }
+        ImGui::TextDisabled("%s", line);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("%s", path);
     }
 }
 
@@ -1995,7 +2031,16 @@ static void draw_menu(void)
     float w = io.DisplaySize.x * 0.64f, least = ImGui::GetFontSize() * 56, most = io.DisplaySize.x * 0.96f;
     if (w < least)
         w = least < most ? least : most;
-    ImGui::SetNextWindowSize(ImVec2(w, io.DisplaySize.y * 0.74f), ImGuiCond_Always);
+    // Three quarters of the height, nearly all of it on a screen of few lines (512x384, 640x480:
+    // fewer than 30 of the font's lines); the pages scroll. The picture's
+    // height only: a 16:9 picture on a 4:3 screen leaves black bands the menu cannot reach
+    float h = io.DisplaySize.y * 0.74f;
+    if (io.DisplaySize.y < ImGui::GetFontSize() * 30)
+    {
+        w = io.DisplaySize.x * 0.96f;
+        h = io.DisplaySize.y * 0.96f;
+    }
+    ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
     char title[128];
     snprintf(title, sizeof title, "windowsloader — %s###menu", game_title());
     if (ImGui::Begin(title, NULL, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings))
@@ -2005,7 +2050,8 @@ static void draw_menu(void)
         int tab = InterlockedExchange(&g_tabRequest, -1);
         // The pages above, the settings file's buttons below
         ImGui::BeginChild("pages", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() - ImGui::GetStyle().ItemSpacing.y));
-        if (ImGui::BeginTabBar("pages"))
+        // Their names whole, the bar scrolled, where they do not fit (a 640x480 screen)
+        if (ImGui::BeginTabBar("pages", ImGuiTabBarFlags_FittingPolicyScroll))
         {
             // Each page's name in the language shown, its ID (###...) the same in all: the page
             // stays the one shown when the language changes

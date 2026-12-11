@@ -605,13 +605,50 @@ static const char *feature_text(int feature)
     return feature == WL_FEATURE_YES ? wl_tr("oui") : feature == WL_FEATURE_PARTLY ? wl_tr("en partie (voir BILAN.md)") : wl_tr("non");
 }
 
+// The whole text of a box too narrow for it (a 31 kHz screen's columns), under the mouse
+static void hover_text(const char *name, const char *value)
+{
+    // Inside the screen: a line longer than 90 % of it is broken, at a '\\' or a space when it has
+    // one (a folder's path has no space to break at), else where it reaches the edge
+    float most = ImGui::GetMainViewport()->Size.x * 0.9f - ImGui::GetStyle().WindowPadding.x * 2;
+    ImGui::BeginTooltip();
+    if (name)
+        ImGui::TextDisabled("%s", name);
+    const char *line = value;
+    while (*line)
+    {
+        const char *end = line, *lastBreak = NULL;
+        while (*end && *end != '\n')
+        {
+            const char *next = end + 1;
+            while ((*next & 0xC0) == 0x80) // a UTF-8 character whole
+                next++;
+            if (end > line && ImGui::CalcTextSize(line, next).x > most)
+                break;
+            if (*end == '\\' || *end == ' ')
+                lastBreak = next;
+            end = next;
+        }
+        if (*end && *end != '\n' && lastBreak && lastBreak > line)
+            end = lastBreak;
+        ImGui::TextUnformatted(line, end);
+        line = *end == '\n' ? end + 1 : end;
+    }
+    ImGui::EndTooltip();
+}
+
 static void field(const char *name, const char *value)
 {
     if (!value || !value[0])
         return;
     ImGui::TextDisabled("%s", name);
+    int nameCut = ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::CalcTextSize(name).x > ImGui::GetFontSize() * 9;
     ImGui::SameLine(ImGui::GetFontSize() * 9);
+    // A word longer than the column (a folder's path) is cut at its edge: the whole text under the mouse
+    int valueCut = ImGui::CalcTextSize(value).x > ImGui::GetContentRegionAvail().x;
     ImGui::TextWrapped("%s", value);
+    if (nameCut || (valueCut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)))
+        hover_text(name, value);
 }
 
 // The chosen game's own options ([Game.<short name>], gameoptions.h), shown and saved without
@@ -702,7 +739,12 @@ static int options_draw(void)
     ImGui::TextUnformatted(g_opt.title);
     char section[96];
     wl_utf8(g_opt.section, section, sizeof section);
-    ImGui::TextDisabled(wl_tr("[%s] de %s, pour ce jeu seulement"), section, g_opt.fileShown);
+    char where[MAX_PATH * 4];
+    snprintf(where, sizeof where, wl_tr("[%s] de %s, pour ce jeu seulement"), section, g_opt.fileShown);
+    int whereCut = ImGui::CalcTextSize(where).x > ImGui::GetContentRegionAvail().x;
+    ImGui::TextDisabled("%s", where);
+    if (whereCut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        hover_text(NULL, where);
     ImGui::Separator();
     float buttons = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetStyle().ItemSpacing.y;
     ImGui::BeginChild("options", ImVec2(0, -buttons), ImGuiChildFlags_NavFlattened); // the keyboard and the gamepad go on to the buttons
@@ -714,6 +756,15 @@ static int options_draw(void)
             ImGui::SetKeyboardFocusHere();
         if (wl_game_option_widget(o, g_opt.values[i], NULL))
             g_opt.status[0] = 0;
+        // Its name and value whole under the mouse (a list's box or its name cut on a narrow screen)
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        {
+            const char *shown = g_opt.values[i];
+            for (const WlOptionChoice *c = o->type == WL_OPTION_CHOICE ? o->choices : NULL; c && c->value; c++)
+                if (!_stricmp(c->value, g_opt.values[i]))
+                    shown = wl_tr(c->label);
+            hover_text(wl_tr(o->label), shown);
+        }
         if (o->help)
         {
             ImGui::Indent();
@@ -826,12 +877,15 @@ static int draw(int *selected, int *action)
                 ImGui::SetScrollHereY();
                 g_focusSelected = 0;
             }
+            int cut = ImGui::CalcTextSize(g_entries[i].label).x > ImGui::GetContentRegionAvail().x;
             if (ImGui::Selectable(g_entries[i].label, *selected == i, ImGuiSelectableFlags_AllowDoubleClick))
             {
                 *selected = i;
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                     *action = ACT_PLAY;
             }
+            if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                hover_text(NULL, g_entries[i].label);
             if (ImGui::IsItemFocused())
                 *selected = i;
             ImGui::PopID();
@@ -922,13 +976,20 @@ static int draw(int *selected, int *action)
     {
         char dir[MAX_PATH * 3];
         wl_utf8(g_logDir, dir, sizeof dir);
-        ImGui::SetTooltip(wl_tr("Le journal des jeux, %s\\windowsloader.log, refait à chaque lancement (pour le débogage) ;\n"
-                                "le précédent gardé dans windowsloader.old.log. Pris en compte au prochain lancement d'un jeu."),
-                          dir);
+        char help[MAX_PATH * 4];
+        snprintf(help, sizeof help,
+                 wl_tr("Le journal des jeux, %s\\windowsloader.log, refait à chaque lancement (pour le débogage) ;\n"
+                       "le précédent gardé dans windowsloader.old.log. Pris en compte au prochain lancement d'un jeu."),
+                 dir);
+        hover_text(NULL, help); // inside the screen, its path broken where it is too long
     }
     ImGui::PopItemFlag();
     ImGui::SameLine();
-    ImGui::TextDisabled("  %s", wl_tr("Entrée : jouer   Flèches : choisir   O : options du jeu"));
+    const char *keys = wl_tr("Entrée : jouer   Flèches : choisir   O : options du jeu");
+    int keysCut = ImGui::CalcTextSize(keys).x > ImGui::GetContentRegionAvail().x;
+    ImGui::TextDisabled("  %s", keys);
+    if (keysCut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        hover_text(NULL, keys);
 
     // A game that would not start: what the launcher said, until OK. Its title in the language
     // shown, its name (###failed) the same in all
@@ -1031,15 +1092,24 @@ int wl_picker_run(void)
     RegisterClassExW(&wc);
     float scale = ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
     wchar_t title[256];
-    HWND wnd = CreateWindowExW(0, wc.lpszClassName, window_title(title, 256), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, (int)(1280 * scale),
-                               (int)(760 * scale), NULL, NULL, wc.hInstance, NULL);
+    // 1280x760, or the whole desktop (maximized) on a smaller screen (a 31 kHz CRT at 512x384)
+    int width = (int)(1280 * scale), height = (int)(760 * scale), fitScreen = 0;
+    RECT work;
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0) && (width > work.right - work.left || height > work.bottom - work.top))
+    {
+        width = work.right - work.left;
+        height = work.bottom - work.top;
+        fitScreen = 1;
+    }
+    HWND wnd = CreateWindowExW(0, wc.lpszClassName, window_title(title, 256), WS_OVERLAPPEDWINDOW, fitScreen ? work.left : CW_USEDEFAULT,
+                               fitScreen ? work.top : CW_USEDEFAULT, width, height, NULL, NULL, wc.hInstance, NULL);
     if (!wnd || !create_device(wnd))
     {
         wchar_t text[256];
         MessageBoxW(NULL, wide(wl_tr("Impossible d'ouvrir la fenêtre de choix du jeu (Direct3D 11)."), text, 256), L"windowsloader", MB_ICONERROR);
         return 1;
     }
-    ShowWindow(wnd, SW_SHOWDEFAULT);
+    ShowWindow(wnd, fitScreen ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
     UpdateWindow(wnd);
 
     IMGUI_CHECKVERSION();
