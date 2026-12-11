@@ -300,6 +300,49 @@ static void record_write(HANDLE file, unsigned char *r, DWORD at)
 static const unsigned char g_creditDefault[RECORD] = {0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x01, 0x00, 0x01, 0x01, 0x00, 0x01, 0x01,
                                                       0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00};
 
+// Initial D 6 to 8's own settings record at 0x1000 (0x74 bytes, a CRC32 of its other bytes, its copy
+// right after, its game id twice at +4): its test menu's shop battle settings, +0x2B the SEAT NUMBER,
+// +0x32 and +0x37 the pair (2 and 1: pair A; 0 and 0 a cabinet alone, pair Z, which never looks for
+// its twin seat). Linked (LINK), cabinets 1 and 2 are seats 1 and 2 of pair A, as an Initial D 8 set
+// by hand in its test menu (a third cabinet keeps its own settings). Without LINK, pair A with seat 1
+// or 2 (what LINK writes; one set by hand in the test menu looks the same) is a cabinet alone again
+// (pair Z, seat 0, as the game writes it): without LINK, no twin seat can be reached. Written only once
+// the game has written its record (its first start): linked, the pair is then the next start's
+#define ID_SETTINGS 0x1000
+#define ID_SETTINGS_SIZE 0x74
+
+static void eeprom_pair(HANDLE file)
+{
+    int k = wl_link_count() > 0 ? wl_link_cabinet() : 0;
+    if (k < 0 || k > 2 || strncmp(g_game->name, "initiald", 8))
+        return;
+    unsigned char r[ID_SETTINGS_SIZE];
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    ov.Offset = ID_SETTINGS;
+    DWORD done = 0;
+    if (!ReadFile(file, r, sizeof r, &done, &ov) || done != sizeof r || *(const unsigned *)r != wl_crc32(r + 4, sizeof r - 4) ||
+        memcmp(r + 4, "SB", 2) || memcmp(r + 4, r + 8, 4))
+        return;
+    int pairA = r[0x32] == 2 && r[0x37] == 1;
+    if (k ? pairA && r[0x2B] == k : !pairA || r[0x2B] > 2)
+        return; // as it should be; alone, another pair or seat (set by hand) left as it is
+    r[0x2B] = (unsigned char)k;
+    r[0x32] = k ? 2 : 0;
+    r[0x37] = k ? 1 : 0;
+    *(unsigned *)r = wl_crc32(r + 4, sizeof r - 4);
+    for (DWORD copy = ID_SETTINGS; copy <= ID_SETTINGS + ID_SETTINGS_SIZE; copy += ID_SETTINGS_SIZE)
+    {
+        memset(&ov, 0, sizeof ov);
+        ov.Offset = copy;
+        WriteFile(file, r, sizeof r, &done, &ov);
+    }
+    if (k)
+        wl_log("eeprom: shop battle settings: pair A, SEAT NUMBER %d (cabinet %d of LINK)", k, k);
+    else
+        wl_log("eeprom: shop battle settings: a cabinet alone again (pair Z), as before LINK");
+}
+
 static void eeprom_system(HANDLE file)
 {
     unsigned char r[RECORD];
@@ -331,6 +374,7 @@ static void eeprom_system(HANDLE file)
         record_write(file, r, 0);
         wl_log("eeprom: main board serial AAMN-01A00000001 again (no LINK)");
     }
+    eeprom_pair(file);
     if (!g_game->freePlayOption)
         return;
     int free = wl_game_option_bool("FREE_PLAY");
@@ -2834,7 +2878,7 @@ static void kod_settings(void)
 // twin seat (the pair link) on that broadcast too: it goes to the server (TITLE_HOST) and to each
 // other cabinet's PC, the port as it is. Its sockets stay system.cpp's (the server's ports mapped,
 // allnet.cpp's routes): only LINK's PCs are let in (wl_link_settings_peers). The cabinet's number is
-// its test menu's SEAT NUMBER, which the game keeps in its backup: CABINET must be the same.
+// its test menu's SEAT NUMBER, which the game keeps in its backup: set to CABINET (eeprom_pair).
 static void id_link_settings(void)
 {
     int n = wl_link_settings_peers(GetModuleHandleW(NULL), "192.168.1", 11);
@@ -2855,8 +2899,27 @@ static void id_link_settings(void)
         ULONG ip = wl_link_ip(i);
         at += snprintf(pcs + at, sizeof pcs - at, "%s%d=%s", i > 1 ? ", " : "", i, ip ? wl_ip_text(ip, t, sizeof t) : "?");
     }
-    wl_log("%s: shop battle, cabinet %d of %d (%s): its card 192.168.1.%d, MAC 00:D0:F1:01:02:%02X; its test menu's SEAT NUMBER must be %d",
-           g_game->name, k, n, pcs, 10 + k, mac[5], k);
+    wl_log("%s: shop battle, cabinet %d of %d (%s): its card 192.168.1.%d, MAC 00:D0:F1:01:02:%02X",
+           g_game->name, k, n, pcs, 10 + k, mac[5]);
+    // The game's own address, which it puts in its pair packets and its twin seat sends to directly
+    // (the pair is not recognised otherwise: "Connect to the pair cabinet"): the card of
+    // GetAdaptersInfo in 192.168.37.0, the shop's network (and eax, edi; cmp eax, 0xC0A82500: Initial
+    // D 8 +0x3b9714, 7 +0x36d644, 6 +0x34d7b4), 0.0.0.0 without one. Linked, the card is 192.168.1.(10 + k):
+    // that network taken in its place
+    static const unsigned char shop[7] = {0x23, 0xC7, 0x3D, 0x00, 0x25, 0xA8, 0xC0}, link[7] = {0x23, 0xC7, 0x3D, 0x00, 0x01, 0xA8, 0xC0};
+    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    unsigned char *check = NULL, *end = base + nt->OptionalHeader.BaseOfCode + nt->OptionalHeader.SizeOfCode - sizeof shop;
+    for (unsigned char *p = base + nt->OptionalHeader.BaseOfCode; p < end; p++)
+        if (*p == 0x23 && !memcmp(p, shop, sizeof shop))
+        {
+            check = p;
+            break;
+        }
+    if (check)
+        wl_patch_code(check, shop, link, sizeof shop, "its own address looked for in LINK's 192.168.1.0, not the shop's 192.168.37.0");
+    else
+        wl_log("%s: the check of its own address (192.168.37.0) not found: its twin seat may not reach it", g_game->name);
 }
 
 static const RingGame g_games[] = {
