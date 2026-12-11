@@ -96,6 +96,19 @@ static char g_cardCode[24];       // the access code the card belongs to
 static unsigned g_pointer;        // the write pointer, in blocks
 static DWORD g_ejected;           // when the last eject was asked, 0 when none
 static volatile LONG g_insertHeld;
+// The RFID serial of the card at the reader, fixed when the card comes to it. picodaemon selects
+// the card by this serial: a serial that changes under it (a card bought, then saved under the
+// player's new number) is another card to it, and the game waits for its own one forever.
+static unsigned g_serial;
+
+// A card's serial, made of its access code ("": the stocker's blank card)
+static unsigned card_serial(const char *code)
+{
+    unsigned serial = 0x49443800;
+    for (int i = 0; code[i]; i++)
+        serial = serial * 31 + (unsigned char)code[i];
+    return serial;
+}
 
 static const char *SECTION = "Game.initiald8";
 static const char *ROUTE = "id8"; // ArcServer's /id8/card or /id7/card: Initial D 7 has its own save
@@ -121,6 +134,7 @@ static void blank_card(void)
     g_cardPlayer = 0;
     g_cardDirty = 0;
     g_pointer = 0;
+    g_serial = card_serial("");
 }
 
 // ------------------------------------------------------------------------------
@@ -396,6 +410,7 @@ static DWORD WINAPI insert_thread(LPVOID)
     {
         memcpy(g_card, card, CARD_SIZE);
         snprintf(g_cardCode, sizeof g_cardCode, "%s", code);
+        g_serial = card_serial(code);
         g_cardPlayer = 1;
         g_cardInside = 1;
         g_cardDirty = 0;
@@ -475,11 +490,9 @@ static int rfid(const unsigned char *d, int n, unsigned char *a)
     unsigned char cmd = n > 0 ? d[0] : 0;
     switch (cmd)
     {
-    case 0x4D: // request: the card's type, a word, its serial
+    case 0x4D: // request: the card's type, a word, its serial (the same while the card stays)
     {
-        unsigned serial = 0x49443800;
-        for (int i = 0; g_cardCode[i]; i++)
-            serial = serial * 31 + (unsigned char)g_cardCode[i];
+        unsigned serial = g_serial;
         a[0] = 0x2B;
         a[1] = 0x00;
         a[2] = 0x01;
