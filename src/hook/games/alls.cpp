@@ -2365,17 +2365,23 @@ static int WINAPI idac_GetSystemMetrics(int index)
 // or "X" (seat, pair...), a shorter string, one that only starts as a name, or a name against the other
 // letter keep their answer. The names are the PC's own (this DLL's imports are not the game's) and the
 // ones given above
+// a read one character at a time, never past its first difference with name (the game's call only promises
+// one readable character)
 static int idac_same_name(const wchar_t *a, const wchar_t *name)
 {
-    size_t la = wcsnlen(a, MAX_PATH + 1), ln = wcslen(name);
-    if (!ln || la > MAX_PATH)
+    size_t ln = wcslen(name), i = 0;
+    if (!ln)
         return 0;
-    // a folder's last backslash, on either side ("C:\" stays as it is)
-    if (la == ln + 1 && a[ln] == L'\\')
-        la = ln;
-    else if (ln == la + 1 && name[la] == L'\\' && la > 2)
-        ln = la;
-    return la == ln && !_wcsnicmp(a, name, ln);
+    for (; i < ln; i++)
+    {
+        if (!a[i])
+            // a without the folder's last backslash name has ("C:\" stays as it is)
+            return i == ln - 1 && name[i] == L'\\' && i > 2;
+        if (towlower(a[i]) != towlower(name[i]))
+            return 0;
+    }
+    // a whole, or with a folder's last backslash name has not
+    return !a[i] || (a[i] == L'\\' && !a[i + 1]);
 }
 
 static int idac_is_pc_name(const wchar_t *a, wchar_t letter)
@@ -2485,24 +2491,49 @@ static int idac_is_gst(const char *path)
     return n >= 17 && !_stricmp(path + n - 17, "TEST_Akina_TR.gst");
 }
 
-static int idac_gst_matches(const char *path, const wchar_t *ours, errno_t (__cdecl *open)(FILE **, const char *, const char *))
+// The number at the start of a file (the game's size), -1 without one. Read by Windows, not by a C library:
+// windowsloader's static one and IndRun.dll's ucrtbase.dll each have their own open files, a FILE * of one is
+// not the other's
+static long long idac_file_number(HANDLE h)
 {
-    FILE *f = NULL;
-    long long have = -1, want = -1;
-    if (!open(&f, path, "r") && f)
-    {
-        if (fscanf(f, "%lld", &have) != 1)
-            have = -1;
-        fclose(f);
-    }
-    FILE *g = _wfopen(ours, L"r");
-    if (g)
-    {
-        if (fscanf(g, "%lld", &want) != 1)
-            want = -1;
-        fclose(g);
-    }
+    char buf[64];
+    DWORD n = 0;
+    if (h == INVALID_HANDLE_VALUE)
+        return -1;
+    BOOL ok = ReadFile(h, buf, sizeof buf - 1, &n, NULL);
+    CloseHandle(h);
+    if (!ok)
+        return -1;
+    buf[n] = 0;
+    const char *c = buf;
+    while (*c == ' ' || *c == '\t' || *c == '\r' || *c == '\n')
+        c++;
+    if (*c < '0' || *c > '9')
+        return -1;
+    long long v = 0;
+    for (; *c >= '0' && *c <= '9' && v < 100000000000000LL; c++)
+        v = v * 10 + (*c - '0');
+    return v;
+}
+
+static int idac_gst_matches(const char *path, const wchar_t *ours)
+{
+    long long have = idac_file_number(CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL));
+    long long want = idac_file_number(CreateFileW(ours, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL));
     return have >= 0 && have == want;
+}
+
+// Our .gst's path in the ANSI code page, for IndRun.dll's own fopen / fopen_s (its FILE * then its C library's):
+// its short name when the long one has characters the code page lacks. 0 when neither fits
+static int idac_gst_ansi(const wchar_t *ours, char *out, int size)
+{
+    BOOL lossy = FALSE;
+    if (WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, ours, -1, out, size, NULL, &lossy) && !lossy)
+        return 1;
+    wchar_t shortPath[MAX_PATH];
+    DWORD n = GetShortPathNameW(ours, shortPath, MAX_PATH);
+    lossy = FALSE;
+    return n && n < MAX_PATH && WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, shortPath, -1, out, size, NULL, &lossy) && !lossy;
 }
 
 static errno_t(__cdecl *oidac_fopen_s)(FILE **, const char *, const char *);
@@ -2518,12 +2549,14 @@ static errno_t __cdecl idac_fopen_s(FILE **f, const char *path, const char *mode
         return ENOENT;
     }
     wchar_t ours[MAX_PATH];
-    if (idac_reads(mode) && idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours, oidac_fopen_s))
+    char oursAnsi[MAX_PATH * 2];
+    if (idac_reads(mode) && idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours) &&
+        idac_gst_ansi(ours, oursAnsi, sizeof oursAnsi))
     {
         static volatile LONG logged;
         if (!InterlockedExchange(&logged, 1))
             wl_log("idac: IndRun.dll's %s does not give this game's size: read from %S", path, ours);
-        return _wfopen_s(f, ours, L"r");
+        return oidac_fopen_s(f, oursAnsi, "r");
     }
     return oidac_fopen_s(f, path, mode);
 }
@@ -2534,8 +2567,10 @@ static FILE *__cdecl idac_fopen(const char *path, const char *mode)
     if (idac_is_marker(path))
         return NULL;
     wchar_t ours[MAX_PATH];
-    if (idac_reads(mode) && idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours, oidac_fopen_s ? oidac_fopen_s : fopen_s))
-        return _wfopen(ours, L"r");
+    char oursAnsi[MAX_PATH * 2];
+    if (idac_reads(mode) && idac_is_gst(path) && idac_gst_path(ours, MAX_PATH) && !idac_gst_matches(path, ours) &&
+        idac_gst_ansi(ours, oursAnsi, sizeof oursAnsi))
+        return oidac_fopen(oursAnsi, "r");
     return oidac_fopen(path, mode);
 }
 
