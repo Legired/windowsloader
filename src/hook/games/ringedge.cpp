@@ -2907,15 +2907,29 @@ static void id_link_settings(void)
     // D 8 +0x3b9714, 7 +0x36d644, 6 +0x34d7b4), 0.0.0.0 without one. Linked, the card is 192.168.1.(10 + k):
     // that network taken in its place
     static const unsigned char shop[7] = {0x23, 0xC7, 0x3D, 0x00, 0x25, 0xA8, 0xC0}, link[7] = {0x23, 0xC7, 0x3D, 0x00, 0x01, 0xA8, 0xC0};
-    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+    // Looked for in the exe's executable sections, each bounded by the image's size (a dumped exe's
+    // header may give a SizeOfCode past what is mapped)
+    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL), *check = NULL;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
-    unsigned char *check = NULL, *end = base + nt->OptionalHeader.BaseOfCode + nt->OptionalHeader.SizeOfCode - sizeof shop;
-    for (unsigned char *p = base + nt->OptionalHeader.BaseOfCode; p < end; p++)
-        if (*p == 0x23 && !memcmp(p, shop, sizeof shop))
-        {
-            check = p;
-            break;
-        }
+    DWORD image = nt->OptionalHeader.SizeOfImage;
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections && !check; i++, sec++)
+    {
+        if (!(sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) || sec->VirtualAddress >= image)
+            continue;
+        DWORD size = sec->Misc.VirtualSize ? sec->Misc.VirtualSize : sec->SizeOfRawData;
+        if (size > image - sec->VirtualAddress)
+            size = image - sec->VirtualAddress;
+        if (size < sizeof shop)
+            continue;
+        unsigned char *p = base + sec->VirtualAddress, *end = p + size - sizeof shop;
+        for (; p <= end; p++)
+            if (*p == 0x23 && !memcmp(p, shop, sizeof shop))
+            {
+                check = p;
+                break;
+            }
+    }
     if (check)
         wl_patch_code(check, shop, link, sizeof shop, "its own address looked for in LINK's 192.168.1.0, not the shop's 192.168.37.0");
     else
