@@ -2272,8 +2272,12 @@ static void nu_free_play(void)
     wl_log("idz: EEPROM credit record: free play %s", freePlay ? "on" : "off");
 }
 
+static void nu_daemon_link(void);
+
+// amdaemon's: its network card when linked (nu_daemon_link), its settings, the EEPROM's free play
 static void nu_daemon_settings(void)
 {
+    nu_daemon_link();
     amdaemon_settings();
     nu_free_play();
 }
@@ -2970,7 +2974,7 @@ static void nu_setup(int daemon, int box)
         g_aime.name = g_game->aimePort;
         wl_vdev_register(&g_aime);
         wl_vdev_label(g_aime.name, WL_N("Lecteur de cartes Aime"));
-        wl_game_on_settings(nu_daemon_link);
+        wl_game_on_settings(nu_daemon_settings);
         return;
     }
     // The game and the server box find each other by broadcasts: here, this PC's (linked, each PC of
