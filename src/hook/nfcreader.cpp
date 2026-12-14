@@ -1073,11 +1073,13 @@ static void sega_loop(HANDLE h)
         wl_log("nfc: no Sega reader answers on that port");
         return;
     }
+    if (g_mode == WL_NFC_SEGA) // a real reader starts again after its reset: half a second, as YataiDON waits
+        Sleep(500);
     an = sizeof a;
     if (sega_request(h, 0x32, NULL, 0, a, &an, 500) >= 0)
         wl_log("nfc: %s reader, hardware %.*s", g_mode == WL_NFC_PICO ? "AIC Pico (Sega protocol)" : "Sega", an, (const char *)a);
     LONG ledSent = -1, flash = 0;
-    int hadCard = 0;
+    int hadCard = 0, told = 0;
     for (;;)
     {
         static const unsigned char both = 0x03; // MIFARE and FeliCa
@@ -1089,12 +1091,24 @@ static void sega_loop(HANDLE h)
             ledSent = led;
         }
         an = sizeof a;
-        if (sega_request(h, 0x40, &both, 1, a, &an, 300) == -2)
+        int radio = sega_request(h, 0x40, &both, 1, a, &an, 300);
+        if (radio == -2)
             return;
+        // A real reader (837-15396, 837-15286) looks for a card once its field is on, and its 42 gives
+        // what it found: asked at once, it has found nothing yet. amdaemon waits about 300 ms between
+        // the two (its own log: 40, then 42 0.34 s later); an emulated reader or an AIC Pico answers
+        // either way
+        if (g_mode == WL_NFC_SEGA)
+            Sleep(300);
         an = sizeof a;
         int status = sega_request(h, 0x42, NULL, 0, a, &an, 300);
         if (status == -2)
             return;
+        if ((radio != 0 || status != 0) && told < 5) // the reader's refusals, the first five, in the log
+        {
+            told++;
+            wl_log("nfc: Sega reader: radio on (40) %d, poll (42) %d (0 is ok, -1 no answer)", radio, status);
+        }
         // count, then type (10 MIFARE, 20 FeliCa), the ID's length, the ID
         if (status == 0 && an >= 3 && a[0] >= 1)
         {
@@ -1144,7 +1158,7 @@ static void sega_loop(HANDLE h)
         }
         an = sizeof a;
         sega_request(h, 0x41, NULL, 0, a, &an, 300);
-        Sleep(200);
+        Sleep(g_mode == WL_NFC_SEGA ? 100 : 200); // a real reader's round: about half a second, as amdaemon's
     }
 }
 
