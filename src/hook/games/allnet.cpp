@@ -27,7 +27,7 @@
 //   ARTEMiS's core/allnet.py gives (its fields, not its code); with "Pragma: DFI" the body is zlib
 //   then base64, both ways. The title server it gives the game (uri, a host: the game's library
 //   makes "http://" uri ":80" of it, +0x2626f28) is 192.0.2.1 by default, or Artemis when
-//   TITLE_SERVER=ARTEMIS (uri/host = TITLE_HOST, default srv.idac.legitech.ovh; the game's
+//   TITLE_SERVER=ARTEMIS (uri/host = TITLE_HOST, no default: empty stays LOCAL; the game's
 //   connections to that host:80 go to TITLE_PORT, default 80). LOCAL keeps the in-process ABaaS on 127.0.0.1:40181;
 // - the title server, in the game's process (below), answers its startup's requests: the
 //   season's, events' and settings' data (/api/data/load), empty rankings, the rest acknowledged;
@@ -75,8 +75,13 @@ static BOOL CALLBACK title_load(PINIT_ONCE, PVOID, PVOID *)
     wl_game_option("TITLE_HOST", host, sizeof host);
     wl_game_option("TITLE_PORT", portStr, sizeof portStr);
     if (!host[0])
-        snprintf(host, sizeof host, "srv.idac.legitech.ovh");
-    // "192.168.10.3:8188": the port written with the host wins over TITLE_PORT
+    {
+        // No server built in: each player names their own. Without one the game stays offline (LOCAL)
+        wl_log("allnet: TITLE_SERVER=ARTEMIS but TITLE_HOST is empty: no server set, the game stays offline (LOCAL). "
+               "Set your server's address in the game's options (TITLE_HOST)");
+        return TRUE;
+    }
+    // "192.168.1.10:8188": the port written with the host wins over TITLE_PORT
     char *colon = strchr(host, ':');
     if (colon)
     {
@@ -598,7 +603,7 @@ static int to_server(const sockaddr *a, int len, sockaddr_in *to, const char *ho
                 port = AIME_PORT;
         }
         // Title host:80 (uri from PowerOn) -> TITLE_HOST:TITLE_PORT. ID8's AUTH client often writes
-        // the peer IP in host order into sin_addr (3.10.168.192 for 192.168.10.3), so match both.
+        // the peer IP in host order into sin_addr (10.1.168.192 for 192.168.1.10), so match both.
         int titleProxy = 0;
         if (titleIp && in->sin_port == htons(80))
         {

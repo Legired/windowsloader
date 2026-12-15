@@ -200,7 +200,20 @@ static int server_on(void)
 {
     char v[32];
     wl_settings_get(SECTION, "TITLE_SERVER", "ARTEMIS", v, sizeof v);
-    return _stricmp(v, "LOCAL") != 0;
+    if (!_stricmp(v, "LOCAL"))
+        return 0;
+    // No server built in: each player names their own (TITLE_HOST); none, the cards stay beside the game
+    char host[128];
+    wl_settings_get(SECTION, "TITLE_HOST", "", host, sizeof host);
+    if (!host[0])
+    {
+        static volatile LONG warned;
+        if (!InterlockedExchange(&warned, 1))
+            wl_log("card unit: TITLE_HOST is empty: no ArcServer set, the cards are kept beside the game. "
+                   "Set your server's address in the game's options (TITLE_HOST)");
+        return 0;
+    }
+    return 1;
 }
 
 // One HTTP/1.0 request to ArcServer (TITLE_HOST:TITLE_PORT, the game's own server): the status, the
@@ -210,7 +223,7 @@ static int http(const char *method, const char *path, const unsigned char *body,
                 int *outLength)
 {
     char host[128], port[16];
-    wl_settings_get(SECTION, "TITLE_HOST", "srv.idac.legitech.ovh", host, sizeof host);
+    wl_settings_get(SECTION, "TITLE_HOST", "", host, sizeof host);
     wl_settings_get(SECTION, "TITLE_PORT", "8088", port, sizeof port);
     if (outLength)
         *outLength = 0;
@@ -337,7 +350,7 @@ static DWORD WINAPI save_thread(LPVOID p)
         wl_log("card unit: card %s sent to ArcServer -> %d%s", s->code, status, status == 200 ? "" : " (kept beside the game only)");
     }
     else
-        wl_log("card unit: card %s kept beside the game (TITLE_SERVER LOCAL)", s->code);
+        wl_log("card unit: card %s kept beside the game (no server: TITLE_SERVER LOCAL or TITLE_HOST empty)", s->code);
     LeaveCriticalSection(&g_saveLock);
     free(s);
     return 0;

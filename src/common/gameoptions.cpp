@@ -125,8 +125,8 @@ static const WlGameOption g_swdcOptions[] = {
           "ALL.Net d'amdaemon reste local. Pris au prochain lancement."),
      WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
     {"TITLE_HOST", WL_N("Hôte du serveur"),
-     WL_N("IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+     WL_N("IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : le jeu reste hors ligne. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     {"TITLE_PORT", WL_N("Port du serveur"),
      WL_N("Port HTTP du titre ABaaS, 80 en général. Pris au prochain lancement."),
      WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
@@ -168,8 +168,8 @@ static const WlGameOption g_idzOptions[] = {
           "ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."),
      WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
     {"TITLE_HOST", WL_N("Hôte du serveur"),
-     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : le jeu reste hors ligne. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     {"TITLE_PORT", WL_N("Port du serveur"), WL_N("Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."),
      WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
@@ -230,8 +230,8 @@ static const WlGameOption g_idacOptions[] = {
           "l'hôte ci-dessous). LOCAL : hors ligne. Pris au prochain lancement."),
      WL_OPTION_CHOICE, g_titleServers, 0, 0, "ARTEMIS", 1, NULL},
     {"TITLE_HOST", WL_N("Hôte du serveur"),
-     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+     WL_N("IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : le jeu reste hors ligne. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     {"TITLE_PORT", WL_N("Port du serveur"), WL_N("Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."),
      WL_OPTION_TEXT, NULL, 0, 0, "80", 1, NULL},
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
@@ -416,8 +416,8 @@ static const WlGameOption g_id8Options[] = {
           "(hôte ci-dessous). Pris au prochain lancement."),
      WL_OPTION_CHOICE, g_id8Servers, 0, 0, "ARTEMIS", 1, NULL},
     {"TITLE_HOST", WL_N("Hôte du serveur"),
-     WL_N("IP ou nom d'hôte d'ArcServer (sans http:// ni port). Exemple : srv.idac.legitech.ovh. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "srv.idac.legitech.ovh", 1, NULL},
+     WL_N("IP ou nom d'hôte d'ArcServer (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : la borne reste hors ligne. Pris au prochain lancement."),
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     {"TITLE_PORT", WL_N("Port du serveur"),
      WL_N("Port HTTP d'ArcServer (8088 en swap, derrière le proxy ; 80 si Nginx route déjà). Pris au prochain lancement."), WL_OPTION_TEXT, NULL, 0,
      0, "8088", 1, NULL},
@@ -569,7 +569,7 @@ static const WlGameOption g_dirtydrivinOptions[] = {
     LINK_OPTION(8),
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
-    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
 
 // globalvr.cpp's: NASCAR's race started alone, its track and car (when its command line has none)
@@ -633,7 +633,7 @@ static const WlGameOption g_bg4Options[] = {
     {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"),
      WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
           "profils restent sur ce PC. Pris au prochain lancement."),
-     WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+     WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
 static const WlGameOption g_link4Options[] = {LINK_OPTION(4)};
 static const WlGameOption g_link2Options[] = {LINK_OPTION(2)};
@@ -669,7 +669,7 @@ static const WlGameOption g_batmanOptions[] = {
     LINK_OPTION(8),
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
-    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
 
 // rawthrills.cpp's The Fast and the Furious, Drift, SuperCars: the link, the Aime card
@@ -677,7 +677,7 @@ static const WlGameOption g_rtcardOptions[] = {
     LINK_OPTION(8),
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
-    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
 
 // taito.cpp's Wacky Races: the link of 4, its password kept by an Aime card on ArcServer
@@ -685,7 +685,7 @@ static const WlGameOption g_wackyOptions[] = {
     LINK_OPTION(4),
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     WL_CARD_READER_OPTIONS,
-    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "192.168.10.3:8088", 1, NULL},
+    {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
 
 #define TABLE(id) {#id, g_##id##Options, (int)(sizeof g_##id##Options / sizeof g_##id##Options[0])}

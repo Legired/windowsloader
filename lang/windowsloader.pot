@@ -160,7 +160,7 @@ msgid "Hôte du serveur"
 msgstr ""
 
 #: src/common/gameoptions.cpp:128
-msgid "IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."
+msgid "IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : le jeu reste hors ligne. Pris au prochain lancement."
 msgstr ""
 
 #: src/common/gameoptions.cpp:130 src/common/gameoptions.cpp:173 src/common/gameoptions.cpp:235 src/common/gameoptions.cpp:421
@@ -216,7 +216,7 @@ msgid "ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : AL
 msgstr ""
 
 #: src/common/gameoptions.cpp:171 src/common/gameoptions.cpp:233
-msgid "IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."
+msgid "IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : le jeu reste hors ligne. Pris au prochain lancement."
 msgstr ""
 
 #: src/common/gameoptions.cpp:173 src/common/gameoptions.cpp:235
@@ -435,7 +435,7 @@ msgid "LOCAL : la borne reste hors ligne (pas de server box). ARTEMIS : la borne
 msgstr ""
 
 #: src/common/gameoptions.cpp:419
-msgid "IP ou nom d'hôte d'ArcServer (sans http:// ni port). Exemple : srv.idac.legitech.ovh. Pris au prochain lancement."
+msgid "IP ou nom d'hôte d'ArcServer (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : la borne reste hors ligne. Pris au prochain lancement."
 msgstr ""
 
 #: src/common/gameoptions.cpp:422

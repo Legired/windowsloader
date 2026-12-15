@@ -159,8 +159,8 @@ msgid "Hôte du serveur"
 msgstr "Server host"
 
 #: src/common/gameoptions.cpp:128
-msgid "IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."
-msgstr "Artemis's IP or host name (no http:// nor port). Example: 192.168.10.3 or srv.idac.legitech.ovh. Taken at the next launch."
+msgid "IP ou nom d'hôte d'Artemis (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : le jeu reste hors ligne. Pris au prochain lancement."
+msgstr "Artemis's IP or host name (no http:// nor port). Example: 192.168.1.10 or my-server.com. Empty: the game stays offline. Taken at the next launch."
 
 #: src/common/gameoptions.cpp:130 src/common/gameoptions.cpp:173 src/common/gameoptions.cpp:235 src/common/gameoptions.cpp:421
 msgid "Port du serveur"
@@ -215,8 +215,8 @@ msgid "ARTEMIS : le jeu joue en ligne sur ton serveur (ArcServer ou ARTEMiS : AL
 msgstr "ARTEMIS: the game plays online on your server (ArcServer or ARTEMiS: ALL.Net, Aime :22345 and the UserDB :10000 on the host below). LOCAL: offline. Taken at the next launch."
 
 #: src/common/gameoptions.cpp:171 src/common/gameoptions.cpp:233
-msgid "IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.10.3 ou srv.idac.legitech.ovh. Pris au prochain lancement."
-msgstr "The server's IP or host name (no http:// nor port). Example: 192.168.10.3 or srv.idac.legitech.ovh. Taken at the next launch."
+msgid "IP ou nom d'hôte du serveur (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : le jeu reste hors ligne. Pris au prochain lancement."
+msgstr "The server's IP or host name (no http:// nor port). Example: 192.168.1.10 or my-server.com. Empty: the game stays offline. Taken at the next launch."
 
 #: src/common/gameoptions.cpp:173 src/common/gameoptions.cpp:235
 msgid "Port HTTP d'ALL.Net sur ce serveur, 80 en général. Pris au prochain lancement."
@@ -434,8 +434,8 @@ msgid "LOCAL : la borne reste hors ligne (pas de server box). ARTEMIS : la borne
 msgstr "LOCAL: the cabinet stays offline (no server box). ARTEMIS: the cabinet finds its server box and its servers on your server (host below). Taken at the next start."
 
 #: src/common/gameoptions.cpp:419
-msgid "IP ou nom d'hôte d'ArcServer (sans http:// ni port). Exemple : srv.idac.legitech.ovh. Pris au prochain lancement."
-msgstr "ArcServer's IP or host name (no http://, no port). Example: srv.idac.legitech.ovh. Taken at the next start."
+msgid "IP ou nom d'hôte d'ArcServer (sans http:// ni port). Exemple : 192.168.1.10 ou mon-serveur.fr. Vide : la borne reste hors ligne. Pris au prochain lancement."
+msgstr "ArcServer's IP or host name (no http://, no port). Example: 192.168.1.10 or my-server.com. Empty: the cabinet stays offline. Taken at the next start."
 
 #: src/common/gameoptions.cpp:422
 msgid "Port HTTP d'ArcServer (8088 en swap, derrière le proxy ; 80 si Nginx route déjà). Pris au prochain lancement."

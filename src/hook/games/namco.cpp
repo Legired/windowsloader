@@ -2090,7 +2090,8 @@ static void mucha_info(unsigned char *b)
 {
     memset(b, 0, 0xEE0);
     char host[96];
-    snprintf(host, sizeof host, "%s", "srv.idac.legitech.ovh");
+    // The player's own server (AUTH_SERVER); none built in
+    snprintf(host, sizeof host, "%s", auth_server()[0] ? auth_server() : "127.0.0.1");
     static const struct
     {
         int at, size;
