@@ -1045,11 +1045,11 @@ static int sega_mifare_sector0(HANDLE h, const WlNfcCard *c, int bana, unsigned 
     if (sega_request(h, 0x43, p, 4, a, &an, 300) != 0)
         return 0;
     an = sizeof a;
-    if (sega_request(h, bana ? 0x54 : 0x50, bana ? g_banaKey : g_aimeKey, 6, a, &an, 300) != 0)
+    if (sega_request(h, bana ? 0x50 : 0x54, bana ? g_banaKey : g_aimeKey, 6, a, &an, 300) != 0) // amdaemon's slots: 54 the Aime's key, 50 the Banapass's
         return 0;
     p[4] = 0x02;
     an = sizeof a;
-    if (sega_request(h, bana ? 0x55 : 0x51, p, 5, a, &an, 300) != 0)
+    if (sega_request(h, bana ? 0x51 : 0x55, p, 5, a, &an, 300) != 0)
         return 0;
     for (int b = 0; b < 3; b++)
     {
