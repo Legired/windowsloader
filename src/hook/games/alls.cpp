@@ -551,6 +551,35 @@ static const struct
 // 4 down, 5 up and right, 6 down and right. A real lever stays in its gear: the gear here is kept,
 // chosen by Gear1..Gear6 or stepped by GearUp / GearDown. Each race starts in 1st, not in the gear the
 // last one ended in: the game's process counts the races made (idz_race_trace), amdaemon reads them here
+// From one gear straight to another (GearUp / GearDown, Gear1 to Gear6 pressed in turn) the bits go
+// through neutral first, as a real lever does: Initial D 8 takes no change of gate without it
+// (ringedge.cpp), Zero is given the same
+static unsigned short idz_through_neutral(unsigned short want)
+{
+    static unsigned short out;
+    static int waiting;
+    static DWORD until;
+    if (want == out)
+    {
+        waiting = 0;
+        return out;
+    }
+    if (out && want)
+    {
+        DWORD now = GetTickCount();
+        if (!waiting)
+        {
+            waiting = 1;
+            until = now + 80;
+        }
+        if ((LONG)(now - until) < 0)
+            return 0;
+    }
+    waiting = 0;
+    out = want;
+    return out;
+}
+
 static unsigned short idz_shifter(void)
 {
     static int gear, was[8], hLever;
@@ -591,7 +620,7 @@ static unsigned short idz_shifter(void)
     if (raceStart)
         gear = held ? held : hLever ? 0 : 1;
     static const unsigned short bits[7] = {0, 0x2800, 0x1800, 0x2000, 0x1000, 0x2400, 0x1400};
-    return bits[gear];
+    return idz_through_neutral(bits[gear]);
 }
 
 static void idz_jvs_state(WlJvsState *s)
