@@ -656,6 +656,17 @@ static const int g_id6Switches[][2] = {{IN_START, 15},       {IN_SERVICE, 14},  
 // The menus' buttons are apart (SelectUp...).
 static volatile LONG g_idRaceStart;
 
+#ifndef _WIN64
+// Initial D 8's manual gearbox, in the car's update (exe+0x6dbf40, edi its gearbox): with [+0xa80] set,
+// the pad's bit 15 takes the gear [+0x9e4] down and bit 16 up, up to the car's top gear [+0x9e8], never
+// to 0 (neutral is put back to 1st). An H lever's gear is written there by id8_manual_gear, from the
+// game's own thread, each frame its gear button is held: the car is in the lever's gear whatever gear
+// the race started in (some start in one already). Without the hook (another build, Initial D 6 or 7)
+// Gear1 to Gear6 stay pushes and pulls counted from 1st.
+static volatile LONG g_id8ManualHook; // the hook is in
+static volatile LONG g_id8HGear;      // the H lever's gear held, 0 none
+#endif
+
 static unsigned short id_shifter(void)
 {
     static int gear = 1, was[9], target, step, logged;
@@ -685,6 +696,14 @@ static unsigned short id_shifter(void)
         }
         was[i] = now;
     }
+#ifndef _WIN64
+    if (g_id8ManualHook) // Initial D 8: the game takes the H lever's gear itself (id8_manual_gear)
+    {
+        InterlockedExchange(&g_id8HGear, held);
+        held = 0;
+        target = 0;
+    }
+#endif
     if (held && (held != was[8] || raceStart)) // a gear chosen, or the lever's gear again after a race starts
         target = held;
     was[8] = held;
@@ -2820,6 +2839,58 @@ static void __declspec(naked) id8_glyph_check(void)
     }
 }
 
+static void __cdecl id8_manual_gear(unsigned char *box)
+{
+    LONG want = g_id8HGear;
+    int *gear = (int *)(box + 0x9e4), top = *(int *)(box + 0x9e8);
+    if (want <= 0 || top <= 0)
+        return;
+    if (want > top)
+        want = top;
+    static LONG logged;
+    if (*gear != want && want != logged)
+        wl_log("initiald8: H shifter: gear %d engaged (the car was in %d, top %d)", (int)want, *gear, top);
+    logged = want;
+    *gear = want;
+}
+static DWORD g_id8PadBit; // exe+0xa790: the pad's bit n (its argument) pressed this frame
+static void __declspec(naked) id8_manual_gear_check(void)
+{
+    __asm {
+        pushad
+        push edi
+        call id8_manual_gear
+        add esp, 4
+        popad
+        pop edx // back to the game after the two nops, which pops the argument pushed here
+        push 0xf
+        push edx
+        jmp dword ptr [g_id8PadBit]
+    }
+}
+
+static void id8_manual_gear_hook(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    unsigned char *at = exe + 0x6dbf60;
+    // cmp byte ptr [edi+0x9a4], 0; jne; push 0xf; call exe+0xa790
+    static const unsigned char before[] = {0x80, 0xBF, 0xA4, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x85};
+    unsigned char expect[7] = {0x6A, 0x0F, 0xE8};
+    DWORD rel = (DWORD)(exe + 0xa790) - (DWORD)(at + 7);
+    memcpy(expect + 3, &rel, 4);
+    if (IsBadReadPtr(at - 13, 20) || memcmp(at - 13, before, sizeof before) || memcmp(at, expect, sizeof expect))
+    {
+        wl_log("initiald8: the manual gearbox not found: an H lever's gears stay pushes and pulls counted from 1st");
+        return;
+    }
+    g_id8PadBit = (DWORD)(exe + 0xa790);
+    unsigned char call[7] = {0xE8, 0, 0, 0, 0, 0x90, 0x90};
+    rel = (DWORD)id8_manual_gear_check - (DWORD)(at + 5);
+    memcpy(call + 1, &rel, 4);
+    if (wl_patch_code(at, expect, call, sizeof call, "an H lever's gear engaged by the manual gearbox itself"))
+        InterlockedExchange(&g_id8ManualHook, 1);
+}
+
 static void id8_glyph_guard(void)
 {
     unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
@@ -3282,6 +3353,7 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
         {
 #ifndef _WIN64
             id8_glyph_guard();
+            id8_manual_gear_hook();
 #endif
         }
         // The cabinet in the keychip's network (keychip.appboot.networkaddr), its gateway the shop's router
