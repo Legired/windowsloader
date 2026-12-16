@@ -660,6 +660,35 @@ static const int g_id6Switches[][2] = {{IN_START, 15},       {IN_SERVICE, 14},  
 // H lever, not in the gear the last race ended in. The menus' buttons are apart (SelectUp...).
 static volatile LONG g_idRaceStart;
 
+// From one gear straight to another (GearUp / GearDown, Gear1 to Gear6 pressed in turn) the bits go
+// through neutral first, as a real lever does: Initial D 8 took 1st <-> 2nd (the same gate) but no
+// other change made without it (a player's log, 16/12: 3rd to 6th sent, the car in 2nd)
+static unsigned short id_through_neutral(unsigned short want)
+{
+    static unsigned short out;
+    static int waiting;
+    static DWORD until;
+    if (want == out)
+    {
+        waiting = 0;
+        return out;
+    }
+    if (out && want)
+    {
+        DWORD now = GetTickCount();
+        if (!waiting)
+        {
+            waiting = 1;
+            until = now + 80;
+        }
+        if ((LONG)(now - until) < 0)
+            return 0;
+    }
+    waiting = 0;
+    out = want;
+    return out;
+}
+
 static unsigned short id_shifter(void)
 {
     static int gear, was[8], logged = -1, hLever;
@@ -710,7 +739,7 @@ static unsigned short id_shifter(void)
         logged = gear;
     }
     static const unsigned short bits[7] = {0, 0x2800, 0x1800, 0x2000, 0x1000, 0x2400, 0x1400};
-    return lever ? lever : bits[gear];
+    return lever ? lever : id_through_neutral(bits[gear]);
 }
 
 #ifndef _WIN64
