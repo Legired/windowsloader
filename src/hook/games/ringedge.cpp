@@ -607,6 +607,8 @@ enum
     ID6_SHIFT_DOWN,
     ID6_SHIFT_LEFT,
     ID6_SHIFT_RIGHT,
+    ID6_GEAR1,                // to Gear6
+    ID6_CARD = ID6_GEAR1 + 6, // P1_Card, for picodaemon (Initial D 7 and 8)
     ID6_COUNT
 };
 
@@ -617,10 +619,103 @@ static WlInput g_id6Inputs[ID6_COUNT] = {
     {"ShiftDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
     {"ShiftLeft", "ShiftLeft", WL_INPUT_SWITCH, 0, 1, 0},
     {"ShiftRight", "ShiftRight", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear1", "Gear1", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear2", "Gear2", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear3", "Gear3", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear4", "Gear4", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear5", "Gear5", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Gear6", "Gear6", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
-static const int g_id6Switches[][2] = {{IN_START, 15}, {IN_SERVICE, 14}, {ID6_SHIFT_UP, 13}, {ID6_SHIFT_DOWN, 12},
-                                       {ID6_SHIFT_LEFT, 11}, {ID6_SHIFT_RIGHT, 10}, {ID6_VIEW, 9}};
+// The shifter's four switches are not in this table: id_shifter() makes them (bits 13 to 10)
+static const int g_id6Switches[][2] = {{IN_START, 15}, {IN_SERVICE, 14}, {ID6_VIEW, 9}};
+
+// The lever of Initial D 6, 7 and 8: up, down, left and right on byte 0 bits 13 to 10; 1 up and left,
+// 2 down and left, 3 up, 4 down, 5 up and right, 6 down and right, neutral none (Initial D Zero's
+// gate, alls.cpp). A real lever stays in its gear, but GearUp and GearDown are buttons let go at
+// once: played as they were, the car went back to neutral as soon as they were released, and only
+// 3rd and 4th could be reached. [Game.initiald8] SHIFTER:
+// - SEQUENTIAL (the default): the gear is kept, stepped by GearUp / GearDown (neutral below 1st),
+//   or chosen by Gear1..Gear6; ShiftLeft / ShiftRight still held as they are;
+// - LEVER: the four actions held as they are, for a real lever bound to GearUp, GearDown,
+//   ShiftLeft and ShiftRight (the gear is then the lever's).
+static unsigned short id_shifter(void)
+{
+    static int mode = -1, gear, was[8];
+    if (mode < 0)
+    {
+        char v[32] = "";
+        wl_game_option("SHIFTER", v, sizeof v);
+        mode = !_stricmp(v, "LEVER") ? 1 : 0;
+        wl_log("%s: shifter %s", g_game->name,
+               mode ? "LEVER: GearUp, GearDown, ShiftLeft, ShiftRight held as they are"
+                    : "SEQUENTIAL: the gear kept, GearUp / GearDown step it, Gear1..Gear6 choose it");
+    }
+    const WlInput *in = g_game->inputs;
+    unsigned short raw = 0;
+    if (wl_input_get(&in[ID6_SHIFT_LEFT]))
+        raw |= 0x0800;
+    if (wl_input_get(&in[ID6_SHIFT_RIGHT]))
+        raw |= 0x0400;
+    if (mode == 1)
+    {
+        if (wl_input_get(&in[ID6_SHIFT_UP]))
+            raw |= 0x2000;
+        if (wl_input_get(&in[ID6_SHIFT_DOWN]))
+            raw |= 0x1000;
+        return raw;
+    }
+    // was[0..5] Gear1..Gear6, 6 GearUp, 7 GearDown
+    for (int i = 0; i < 8; i++)
+    {
+        int now = wl_input_get(&in[i < 6 ? ID6_GEAR1 + i : i == 6 ? ID6_SHIFT_UP : ID6_SHIFT_DOWN]);
+        if (now && !was[i])
+        {
+            int before = gear;
+            if (i < 6)
+                gear = i + 1;
+            else if (i == 6 && gear < 6)
+                gear++;
+            else if (i == 7 && gear > 0)
+                gear--;
+            if (gear != before)
+                wl_log("%s: shifter: gear %d", g_game->name, gear);
+        }
+        was[i] = now;
+    }
+    static const unsigned short bits[7] = {0, 0x2800, 0x1800, 0x2000, 0x1000, 0x2400, 0x1400};
+    return bits[gear] | raw;
+}
+
+// P1_Card (Insert by default) for picodaemon's card unit (cardrw.cpp), another process that has no
+// controls of its own: the game's process writes the action's state in a shared memory
+#define ID_CARD_SHARED L"Local\\windowsloader-initiald-card"
+struct IdCardShared
+{
+    volatile LONG writer; // the game's process id, 0 before it writes
+    volatile LONG held;
+};
+
+static void id_card_publish(int held)
+{
+    static IdCardShared *shared;
+    static int tried;
+    if (!shared && !tried)
+    {
+        tried = 1;
+        HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(IdCardShared), ID_CARD_SHARED);
+        if (map)
+            shared = (IdCardShared *)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(IdCardShared));
+        if (shared)
+            wl_log("%s: P1_Card goes to picodaemon's card unit (shared memory)", g_game->name);
+    }
+    if (shared)
+    {
+        InterlockedExchange(&shared->held, held);
+        InterlockedExchange(&shared->writer, (LONG)GetCurrentProcessId());
+    }
+}
 
 // K.O. Drive: one button, Start and the weapon (byte 0 bit 1, as its test mode shows it), and
 // Service (bit 6); Test and Service are also the board's push buttons (pca9535_input)
@@ -964,12 +1059,21 @@ static void jvs_state(WlJvsState *s)
         coins++;
     coinWas = coin;
 
-    s->system = test_pressed() ? 0x80 : 0;
+    // Initial D 6, 7 and 8: Test on the board's push button alone (pca9535_input), as Service on the
+    // JVS board alone: their test menus count each button from both places, and a press of Test could
+    // be taken twice. The push button is the one that opens the test menu (its slow polls, the 2.5 s
+    // of test_pressed: the JVS board is read far more often).
+    s->system = test_pressed() && g_game->inputs != g_id6Inputs ? 0x80 : 0;
     for (int i = 0; i < g_game->switchCount; i++)
         if (wl_input_get(&in[g_game->switches[i][0]]))
             s->player[0] |= (unsigned short)(1u << g_game->switches[i][1]);
     if (g_game->inputs == g_srcInputs)
         s->player[1] |= src_shifter();
+    if (g_game->inputs == g_id6Inputs)
+    {
+        s->player[0] |= id_shifter();
+        id_card_publish(wl_input_get(&in[ID6_CARD]));
+    }
     s->coins[0] = coins;
     int steering;
     if (!wl_servoboard_free_wheel(&steering))
