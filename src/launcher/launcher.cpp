@@ -575,7 +575,14 @@ static const struct
     const wchar_t *args; // {temp}: the temporary folder
     DWORD waitMs;        // before the game starts
     int inExeDir;        // 1: its working folder is its own (exe's folder), not the one up from the game
+    const wchar_t *name, *key; // when set: started only when the game's option [Game.<name>] <key> is not empty
 } g_companions[] = {
+    // Mario Kart Arcade GP DX: AMCUS\AMAuthd.exe, the cabinet's ALL.Net authentication daemon, which
+    // TeknoParrot starts before the game and which the game reaches through COM (IAuth). Without it the
+    // game finds no daemon (0x80040154, "ALL.Net library not started", daemon_state 0) and stays
+    // offline whatever AUTH_SERVER says. Started only when the game is online (AUTH_SERVER), from its
+    // own folder (its settings beside it); the game asks it again for 30 s (namco.cpp)
+    {L"MK_AGP3_FINAL.exe", 0, L"AMCUS\\AMAuthd.exe", L"", 3000, 1, L"mkdx", L"AUTH_SERVER"},
     {L"Todoroki-Win64-Shipping.exe", 4, L"WindowsNoEditor\\AMDaemon\\amdaemon.exe",
      L"-c WindowsNoEditor\\AMDaemon\\config.json -c \"{temp}windowsloader-swdc-amdaemon.json\" -l WindowsNoEditor\\AMDaemon\\amdaemon.log",
      5000},
@@ -850,7 +857,8 @@ static void game_option_args(const wchar_t *gamePath, wchar_t *cmd, int argc, wc
 // The game's next companion from the table's entry *next on, in the table's order (*next then
 // past it); 0 when there are no more
 #define COMPANIONS 2
-static int companion_of(const wchar_t *gamePath, const wchar_t *gameDir, int *next, wchar_t *exe, wchar_t *dir, wchar_t *cmd, DWORD *waitMs)
+static int companion_of(const wchar_t *gamePath, const wchar_t *gameDir, const wchar_t *iniPath, const wchar_t *sets, int *next,
+                        wchar_t *exe, wchar_t *dir, wchar_t *cmd, DWORD *waitMs)
 {
     const wchar_t *base = wcsrchr(gamePath, L'\\');
     base = base ? base + 1 : gamePath;
@@ -864,6 +872,16 @@ static int companion_of(const wchar_t *gamePath, const wchar_t *gameDir, int *ne
         swprintf(exe, MAX_PATH, L"%s\\%s", dir, g_companions[i].exe);
         if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES)
             continue;
+        if (g_companions[i].key)
+        {
+            wchar_t value[256];
+            game_option(g_companions[i].name, g_companions[i].key, L"", iniPath, sets, value, 256);
+            const wchar_t *v = value;
+            while (*v == L' ' || *v == L'\t')
+                v++;
+            if (!*v)
+                continue;
+        }
         if (g_companions[i].inExeDir) // its own folder as its working folder: its settings' paths are from there
         {
             wcsncpy_s(dir, MAX_PATH, exe, _TRUNCATE);
@@ -1370,7 +1388,7 @@ handover: // a RingEdge game handing over to its test mode or back (WL_EXIT_TEST
     wchar_t compExe[MAX_PATH], compDir[MAX_PATH], compLog[MAX_PATH];
     static wchar_t compCmd[CMDLINE_MAX];
     DWORD compWait = 0;
-    for (int c = 0, next = 0; c < COMPANIONS && companion_of(gamePath, gameDir, &next, compExe, compDir, compCmd, &compWait); c++)
+    for (int c = 0, next = 0; c < COMPANIONS && companion_of(gamePath, gameDir, iniPath, setsLen ? sets : NULL, &next, compExe, compDir, compCmd, &compWait); c++)
     {
         wcsncpy_s(compLog, MAX_PATH, logPath, _TRUNCATE); // game.log: game-companion.log, game-companion2.log
         wchar_t *dot = wcsrchr(compLog, L'.'), *slash = wcsrchr(compLog, L'\\');
