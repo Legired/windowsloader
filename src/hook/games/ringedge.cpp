@@ -611,6 +611,10 @@ enum
     ID6_CARD = ID6_GEAR1 + 6, // P1_Card, for picodaemon (Initial D 7 and 8)
     ID6_SHIFT_UP,
     ID6_SHIFT_DOWN,
+    ID6_SELECT_UP, // the menus' UP, DOWN, LEFT and RIGHT buttons
+    ID6_SELECT_DOWN,
+    ID6_SELECT_LEFT,
+    ID6_SELECT_RIGHT,
     ID6_COUNT
 };
 
@@ -619,8 +623,8 @@ static WlInput g_id6Inputs[ID6_COUNT] = {
     {"ViewChange", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
     {"GearUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"GearDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
-    {"LeverLeft", "ShiftLeft", WL_INPUT_SWITCH, 0, 1, 0},
-    {"LeverRight", "ShiftRight", WL_INPUT_SWITCH, 0, 1, 0},
+    {"LeverLeft", "LeverLeft", WL_INPUT_SWITCH, 0, 1, 0},
+    {"LeverRight", "LeverRight", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear1", "Gear1", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear2", "Gear2", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear3", "Gear3", WL_INPUT_SWITCH, 0, 1, 0},
@@ -628,33 +632,35 @@ static WlInput g_id6Inputs[ID6_COUNT] = {
     {"Gear5", "Gear5", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear6", "Gear6", WL_INPUT_SWITCH, 0, 1, 0},
     {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
-    {"LeverUp", "ShiftUp", WL_INPUT_SWITCH, 0, 1, 0},
-    {"LeverDown", "ShiftDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"LeverUp", "LeverUp", WL_INPUT_SWITCH, 0, 1, 0},
+    {"LeverDown", "LeverDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Up", "SelectUp", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Down", "SelectDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Left", "SelectLeft", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Right", "SelectRight", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
-// The shifter's four switches are not in this table: id_shifter() makes them (bits 13 to 10)
-static const int g_id6Switches[][2] = {{IN_START, 15}, {IN_SERVICE, 14}, {ID6_VIEW, 9}};
+// The menus' buttons UP, DOWN, LEFT and RIGHT (the cabinet's UP SW... with their lamps, apart from the
+// lever: its wiring diagram) on player 1's bits 13 to 10; the lever's own four switches on player 2's,
+// made by id_shifter()
+static const int g_id6Switches[][2] = {{IN_START, 15},       {IN_SERVICE, 14},      {ID6_SELECT_UP, 13}, {ID6_SELECT_DOWN, 12},
+                                       {ID6_SELECT_LEFT, 11}, {ID6_SELECT_RIGHT, 10}, {ID6_VIEW, 9}};
 
 // The lever of Initial D 6, 7 and 8: four switches, up, down, left and right on player 2's byte 0 bits
-// 13 to 10 (as Initial D Zero's): Initial D 8's test menu shows its GEAR POSITION from them, player 1's
-// bits 13 to 10 being only the UP, DOWN, RIGHT and LEFT buttons of its menus (a player's video, 16/12:
-// those ON and the gear N). The gear their mix: 1 up and left, 2 down and left, 3 up, 4 down, 5 up and right, 6 down and right,
-// neutral none (Initial D Zero's gate, alls.cpp). The game has no sequential shifter: its gear is the
-// lever's, read again at each poll. Two ways to play it, both always there:
-// - the lever itself: ShiftUp, ShiftDown, ShiftLeft and ShiftRight held as they are (a real lever, or
-//   the d-pad: its diagonals the odd and even gears, its four directions the lever's in the menus);
-// - a kept gear, as a real lever left in place: GearUp / GearDown step it (neutral below 1st), Gear1
-//   to Gear6 choose it. GearUp and GearDown sent as the lever's up and down (before) put the car in
-//   3rd or 4th only while held, neutral at once when let go.
-// While one of the lever's directions is held it is the lever (the kept gear's bits under it would
-// make up + down, or a gear that was never asked); let go, the kept gear is back.
-// Gear1 to Gear6 held as a real H lever's buttons (a Logitech shifter's): all of them let go, neutral.
-// Each race starts in the real lever's gear, or in 1st (id_race_trace: Initial D 8 says when one is
-// made) when there is none, not in the gear the last race ended in.
-// The lever's directions also go to player 1's UP, DOWN, LEFT and RIGHT (*menu), for the menus.
+// 13 to 10 (as Initial D Zero's): Initial D 8's test menu shows its GEAR POSITION from them (a player's
+// video, 16/12: player 1's bits ON, the gear N). The gear their mix: 1 up and left, 2 down and left,
+// 3 up, 4 down, 5 up and right, 6 down and right, neutral none. The game has no sequential shifter: its
+// gear is the lever's, read again at each poll. Two ways to play it:
+// - the lever's own four switches (LeverUp, LeverDown, LeverLeft, LeverRight: a real Initial D lever
+//   on an encoder), held as they are;
+// - a gear: Gear1 to Gear6 held as a real H lever's buttons (a Logitech shifter's), all of them let
+//   go neutral; GearUp / GearDown step it (neutral below 1st) and it stays.
+// While one of the lever's switches is held it is the lever; let go, the gear is back. Each race starts
+// in the H lever's gear, or in 1st (id_race_trace: Initial D 8 says when one is made) when there is no
+// H lever, not in the gear the last race ended in. The menus' buttons are apart (SelectUp...).
 static volatile LONG g_idRaceStart;
 
-static unsigned short id_shifter(unsigned short *menu)
+static unsigned short id_shifter(void)
 {
     static int gear, was[8], logged = -1, hLever;
     int raceStart = InterlockedExchange(&g_idRaceStart, 0);
@@ -704,7 +710,6 @@ static unsigned short id_shifter(unsigned short *menu)
         logged = gear;
     }
     static const unsigned short bits[7] = {0, 0x2800, 0x1800, 0x2000, 0x1000, 0x2400, 0x1400};
-    *menu = lever;
     return lever ? lever : bits[gear];
 }
 
@@ -1184,9 +1189,7 @@ static void jvs_state(WlJvsState *s)
         s->player[1] |= src_shifter();
     if (g_game->inputs == g_id6Inputs)
     {
-        unsigned short menu;
-        s->player[1] |= id_shifter(&menu);
-        s->player[0] |= menu;
+        s->player[1] |= id_shifter();
         id_card_publish(wl_input_get(&in[ID6_CARD]));
     }
     s->coins[0] = coins;
