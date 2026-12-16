@@ -491,6 +491,8 @@ static const struct
     {"Gear6", WL_N("6e")},
     {"PedalLeft", WL_N("Pédale gauche")},
     {"PedalRight", WL_N("Pédale droite")},
+    {"ShiftUp", WL_N("Levier en haut")},
+    {"ShiftDown", WL_N("Levier en bas")},
     {"ShiftLeft", WL_N("Levier à gauche")},
     {"ShiftRight", WL_N("Levier à droite")},
     {"Pause", WL_N("Pause")},

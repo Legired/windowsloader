@@ -895,6 +895,12 @@ msgstr "Left pedal"
 msgid "Pédale droite"
 msgstr "Right pedal"
 
+msgid "Levier en haut"
+msgstr "Lever up"
+
+msgid "Levier en bas"
+msgstr "Lever down"
+
 #: src/hook/menu.cpp:494
 msgid "Levier à gauche"
 msgstr "Lever left"
@@ -2552,18 +2558,6 @@ msgstr "Cannot open the game selection window (Direct3D 11)."
 
 #~ msgid "Carte JVS ; le moteur par les sorties de la carte JVS. Les fonds des menus restent en 800×600."
 #~ msgstr "JVS board; the motor through the JVS board's outputs. The menus' backgrounds stay at 800×600."
-
-msgid "Séquentiel (rapport gardé)"
-msgstr "Sequential (gear kept)"
-
-msgid "Vrai levier (boutons tenus)"
-msgstr "Real lever (buttons held)"
-
-msgid "Levier de vitesses"
-msgstr "Gear lever"
-
-msgid "Séquentiel : le rapport est gardé, GearUp et GearDown le montent et le descendent (point mort sous la 1re), Gear1 à Gear6 le choisissent. Vrai levier : GearUp, GearDown, ShiftLeft et ShiftRight sont envoyés tels quels, pour un levier de borne qui reste en place. Pris au prochain lancement."
-msgstr "Sequential: the gear is kept, GearUp and GearDown step it up and down (neutral below 1st), Gear1 to Gear6 choose it. Real lever: GearUp, GearDown, ShiftLeft and ShiftRight are sent as they are, for a cabinet lever that stays in place. Taken at the next launch."
 
 #~ msgid "Garder le rapport"
 #~ msgstr "Hold the gear"
