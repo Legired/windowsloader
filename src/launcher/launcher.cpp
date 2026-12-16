@@ -583,6 +583,8 @@ static const struct
     // offline whatever AUTH_SERVER says. Started only when the game is online (AUTH_SERVER), from its
     // own folder (its settings beside it); the game asks it again for 30 s (namco.cpp)
     {L"MK_AGP3_FINAL.exe", 0, L"AMCUS\\AMAuthd.exe", L"", 3000, 1, L"mkdx", L"AUTH_SERVER"},
+    // Wangan Midnight Maximum Tune 6: the same AMAuthd (x64), beside wmn6r.exe, online only too
+    {L"wmn6r.exe", 0, L"AMCUS\\AMAuthd.exe", L"", 3000, 1, L"wmmt6", L"AUTH_SERVER"},
     {L"Todoroki-Win64-Shipping.exe", 4, L"WindowsNoEditor\\AMDaemon\\amdaemon.exe",
      L"-c WindowsNoEditor\\AMDaemon\\config.json -c \"{temp}windowsloader-swdc-amdaemon.json\" -l WindowsNoEditor\\AMDaemon\\amdaemon.log",
      5000},
