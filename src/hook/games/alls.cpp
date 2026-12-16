@@ -347,6 +347,7 @@ struct SharedInputs
     volatile LONG writer; // the game's process id, 0 before it writes
     volatile LONG raw[SHARED_MAX];
     volatile LONG lamps; // the board's general outputs, command 04's first 4 bytes (byte 0 in bits 0-7)
+    volatile LONG races; // Initial D Zero: the races made so far, as the game's traces say (idz_race_trace)
 };
 
 // The game's table of inputs: SWDC's (g_inputs) or Initial D Zero's (g_idzInputs)
@@ -548,10 +549,18 @@ static const struct
 
 // The H shifter's gear, 0 (neutral) to 6, on player 2's byte 0: 1 up and left, 2 down and left, 3 up,
 // 4 down, 5 up and right, 6 down and right. A real lever stays in its gear: the gear here is kept,
-// chosen by Gear1..Gear6 or stepped by GearUp / GearDown
+// chosen by Gear1..Gear6 or stepped by GearUp / GearDown. Each race starts in 1st, not in the gear the
+// last one ended in: the game's process counts the races made (idz_race_trace), amdaemon reads them here
 static unsigned short idz_shifter(void)
 {
     static int gear, was[8];
+    static LONG races;
+    SharedInputs *s = g_shared ? g_shared : shared_inputs();
+    if (s && s->races != races)
+    {
+        races = s->races;
+        gear = 1;
+    }
     for (int i = 0; i < 8; i++)
     {
         int now = input_raw(IDZ_GEAR1 + i);
@@ -1826,6 +1835,23 @@ static void amdaemon_settings(void)
         CloseHandle(f);
 }
 
+// A race's start, as Initial D Zero's traces say ("Create seqRace %s", "Create seqStoryRace", "Create
+// seqVSRace"...; not seqRaceTest): counted in the shared memory for amdaemon's shifter (idz_shifter)
+static void idz_race_trace(const char *text)
+{
+    if (strncmp(text, "Create seq", 10))
+        return;
+    const char *name = text + 10, *end = name;
+    while ((*end >= 'A' && *end <= 'Z') || (*end >= 'a' && *end <= 'z'))
+        end++;
+    if (end - name < 4 || strncmp(end - 4, "Race", 4))
+        return;
+    SharedInputs *s = shared_inputs();
+    if (s)
+        InterlockedIncrement(&s->races);
+    wl_log("idz: %s: a race begins, the kept gear back to 1st", text);
+}
+
 // Initial D Zero Ver.2's own traces ("%sUserDB::updateResult Start", "InitNetwork : ..."): its log
 // function (exe+0xa25250: two numbers, a printf format and its arguments) writes nowhere on a cabinet;
 // copied to windowsloader's log. Its prologue is checked first: another build has its own address
@@ -1842,6 +1868,7 @@ static void idz_trace(unsigned a, unsigned b, const char *format, ...)
         n = (int)strlen(text);
     while (n > 0 && (text[n - 1] == 10 || text[n - 1] == 13))
         text[--n] = 0;
+    idz_race_trace(text);
     if (n > 0)
         wl_log("idz log: %s", text);
 }
@@ -1892,6 +1919,7 @@ static void idz_trace2(const char *format, ...)
         n = (int)strlen(text);
     while (n > 0 && (text[n - 1] == 10 || text[n - 1] == 13))
         text[--n] = 0;
+    idz_race_trace(text);
     static char last[1024];
     static volatile LONG lines;
     if (n <= 0 || !strcmp(text, last) || InterlockedIncrement(&lines) > 50000)

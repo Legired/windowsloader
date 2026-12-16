@@ -646,9 +646,15 @@ static const int g_id6Switches[][2] = {{IN_START, 15}, {IN_SERVICE, 14}, {ID6_VI
 //   3rd or 4th only while held, neutral at once when let go.
 // While one of the lever's directions is held it is the lever (the kept gear's bits under it would
 // make up + down, or a gear that was never asked); let go, the kept gear is back.
+// Each race starts in 1st (id_race_trace: Initial D 8 says when one is made), not in the gear the last
+// race ended in, a real lever being moved back by the player before the start.
+static volatile LONG g_idRaceStart;
+
 static unsigned short id_shifter(void)
 {
     static int gear, was[8], logged = -1;
+    if (InterlockedExchange(&g_idRaceStart, 0))
+        gear = 1;
     const WlInput *in = g_game->inputs;
     unsigned short lever = 0;
     if (wl_input_get(&in[ID6_SHIFT_UP]))
@@ -683,6 +689,99 @@ static unsigned short id_shifter(void)
     static const unsigned short bits[7] = {0, 0x2800, 0x1800, 0x2000, 0x1000, 0x2400, 0x1400};
     return lever ? lever : bits[gear];
 }
+
+#ifndef _WIN64
+// A race's start: the game's sequence made for it, as its trace says ("Create seqRace", "Create
+// seqStoryRace", "Create seqTARace", "Create seqNetRace", "Create seqTagRace"...; not seqRaceTest)
+static int id_race_created(const char *text)
+{
+    if (strncmp(text, "Create seq", 10))
+        return 0;
+    const char *name = text + 10, *end = name;
+    while ((*end >= 'A' && *end <= 'Z') || (*end >= 'a' && *end <= 'z'))
+        end++;
+    return end - name >= 4 && !strncmp(end - 4, "Race", 4);
+}
+
+// Initial D 8's traces: a printf (its format first) writing nowhere on a cabinet, the one each sequence
+// calls as it is made ("Create seqRace": push of the text, then the call). Found from that text at the
+// start rather than at an address; Initial D 6 and 7's builds have no such traces
+static void(__cdecl *oIdTrace)(const char *, ...);
+
+static void __cdecl id_trace(const char *format, ...)
+{
+    char text[1024];
+    text[0] = 0;
+    if (format && !IsBadReadPtr(format, 1))
+    {
+        va_list ap;
+        va_start(ap, format);
+        __try
+        {
+            _vsnprintf_s(text, sizeof text, _TRUNCATE, format, ap);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            snprintf(text, sizeof text, "%.200s", format);
+        }
+        va_end(ap);
+    }
+    if (id_race_created(text))
+    {
+        InterlockedExchange(&g_idRaceStart, 1);
+        wl_log("%s: %s: a race begins, the kept gear back to 1st", g_game->name, text);
+    }
+    oIdTrace("%s", text);
+}
+
+static void id_race_trace(void)
+{
+    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    int count = nt->FileHeader.NumberOfSections;
+    static const char name[] = "Create seqRace"; // with its 0
+    unsigned char *text = NULL;
+    for (int k = 0; k < count && !text; k++)
+    {
+        unsigned char *p = base + sec[k].VirtualAddress;
+        DWORD n = sec[k].Misc.VirtualSize;
+        for (DWORD i = 0; i + sizeof name <= n; i++)
+            if (p[i] == 'C' && !memcmp(p + i, name, sizeof name))
+            {
+                text = p + i;
+                break;
+            }
+    }
+    unsigned char *target = NULL;
+    for (int k = 0; k < count && text && !target; k++)
+    {
+        if (!(sec[k].Characteristics & IMAGE_SCN_MEM_EXECUTE))
+            continue;
+        unsigned char *p = base + sec[k].VirtualAddress;
+        DWORD n = sec[k].Misc.VirtualSize;
+        for (DWORD i = 0; i + 21 <= n && !target; i++)
+        {
+            if (p[i] != 0x68 || *(unsigned char **)(p + i + 1) != text)
+                continue;
+            for (DWORD j = i + 5; j < i + 16; j++)
+                if (p[j] == 0xE8)
+                {
+                    unsigned char *t = p + j + 5 + *(LONG *)(p + j + 1);
+                    if (t >= base && t < base + nt->OptionalHeader.SizeOfImage)
+                        target = t;
+                    break;
+                }
+        }
+    }
+    if (!target)
+    {
+        wl_log("%s: no race traces in this build: the kept gear stays from one race to the next", g_game->name);
+        return;
+    }
+    wl_hook_code(target, (void *)id_trace, (void **)&oIdTrace, "the game's traces (a race's start: the kept gear back to 1st)");
+}
+#endif
 
 // P1_Card (Insert by default) for picodaemon's card unit (cardrw.cpp), another process that has no
 // controls of its own: the game's process writes the action's state in a shared memory
@@ -3122,6 +3221,9 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
         // once by the game, and the keys bound in controls.ini as well. Its controls are the JVS board's.
         wl_dinput_hide_controllers();
         wl_dinput_quiet_keyboard();
+#ifndef _WIN64
+        id_race_trace();
+#endif
         // Guest license (play without a card) is amUserDataRecord_Backup at 0xA0200 (Initial D 7's too:
         // amBackupRecordWriteDup -10 at each write in a smaller SRAM).
         g_sramSize = 0x100000;
