@@ -3494,7 +3494,7 @@ static void wangan_online_settings(void)
         wl_system_allow_address(a.s_addr, "Wangan Midnight 6's server (AUTH_SERVER)");
     else
         wl_log("namco: AUTH_SERVER \"%s\" is not an address: give the server's IP", auth_server());
-    wl_log("game: Wangan Midnight 6 online, ALL.Net and its game server at %s (AMAuthd to be started from AMCUS)", auth_server());
+    wl_log("game: Wangan Midnight 6 online, ALL.Net and its game server at %s (AMAuthd started from AMCUS by the launcher)", auth_server());
 }
 
 // The Wangan Midnight Maximum Tune versions: what differs between them. Their boards, the key's
