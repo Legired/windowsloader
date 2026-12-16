@@ -431,6 +431,37 @@ static DWORD WINAPI insert_thread(LPVOID)
     return 0;
 }
 
+// P1_Card (controls.ini, Insert by default) as the game's process reads it (ringedge.cpp's
+// id_card_publish): picodaemon has no controls of its own. Before the game writes it (or without
+// the game), the Insert key itself.
+struct IdCardShared
+{
+    volatile LONG writer;
+    volatile LONG held;
+};
+
+static int card_key_held(void)
+{
+    static IdCardShared *shared;
+    static int told;
+    if (!shared)
+    {
+        HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\windowsloader-initiald-card");
+        if (map)
+            shared = (IdCardShared *)MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(IdCardShared));
+    }
+    if (shared && shared->writer)
+    {
+        if (!told)
+        {
+            told = 1;
+            wl_log("card unit: the card is put in by P1_Card, as the game reads it (controls.ini)");
+        }
+        return shared->held != 0;
+    }
+    return (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+}
+
 static DWORD WINAPI key_thread(LPVOID)
 {
     int was = 0;
@@ -455,7 +486,7 @@ static DWORD WINAPI key_thread(LPVOID)
             Sleep(100);
             continue;
         }
-        int held = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+        int held = card_key_held();
         if (held && !was && !g_cardInside && !g_stockerOut && InterlockedExchange(&g_insertHeld, 1) == 0)
             CloseHandle(CreateThread(NULL, 0, insert_thread, NULL, 0, NULL));
         was = held;

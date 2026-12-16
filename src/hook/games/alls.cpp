@@ -509,6 +509,7 @@ enum
     IDZ_GEAR1,
     IDZ_GEAR_UP = IDZ_GEAR1 + 6,
     IDZ_GEAR_DOWN,
+    IDZ_CARD, // P1_Card: the Aime card held on the reader
     IDZ_COUNT
 };
 
@@ -535,6 +536,7 @@ static WlInput g_idzInputs[IDZ_COUNT] = {
     {"Gear6", "Gear6", WL_INPUT_SWITCH, 0, 1, 0},
     {"GearUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"GearDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static const struct
@@ -611,6 +613,7 @@ static WlInput g_idacInputs[IDZ_COUNT] = {
     {"Gear6", "Gear6", WL_INPUT_SWITCH, 0, 1, 0},
     {"GearUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"GearDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 static void idac_io4_input(unsigned char *r)
@@ -902,12 +905,15 @@ static char g_aimeAccess[WL_OPTION_VALUE_SIZE];
 
 // The card stays on the reader 3 s after Insert / P1_Card is let go, as a real one held to it:
 // amdaemon polls twice a second, then reads the blocks; a card gone between the poll and the
-// reads gave blocks of zeros, and Aimedb an all-zero access code ("card not found"). The key's
-// state is the game's (it has the keyboard's focus), through the shared inputs.
+// reads gave blocks of zeros, and Aimedb an all-zero access code ("card not found"). The action's
+// state is the game's (it has the keyboard's focus), through the shared inputs: P1_Card as bound in
+// controls.ini (Insert by default). Without the game's inputs (amdaemon alone), the Insert key.
 static int aime_card_held(void)
 {
     static volatile LONG until;
-    int held = (g_table == g_inputs && input_raw(IN_CARD)) || (GetAsyncKeyState(VK_INSERT) & 0x8000);
+    int card = g_table == g_inputs ? IN_CARD : g_table == g_idzInputs || g_table == g_idacInputs ? IDZ_CARD : -1;
+    SharedInputs *shared = g_shared ? g_shared : shared_inputs();
+    int held = card >= 0 && shared && shared->writer ? input_raw(card) != 0 : (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
     LONG now = (LONG)GetTickCount();
     if (held)
         InterlockedExchange(&until, now + 3000);
