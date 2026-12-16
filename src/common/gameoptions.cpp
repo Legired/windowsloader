@@ -410,18 +410,7 @@ static const WlOptionChoice g_id8Servers[] = {
     {NULL, NULL},
 };
 
-static const WlOptionChoice g_idShifterChoices[] = {
-    {"SEQUENTIAL", WL_N("Séquentiel (rapport gardé)")},
-    {"LEVER", WL_N("Vrai levier (boutons tenus)")},
-    {NULL, NULL},
-};
-
 static const WlGameOption g_id8Options[] = {
-    {"SHIFTER", WL_N("Levier de vitesses"),
-     WL_N("Séquentiel : le rapport est gardé, GearUp et GearDown le montent et le descendent (point mort sous la 1re), Gear1 à "
-          "Gear6 le choisissent. Vrai levier : GearUp, GearDown, ShiftLeft et ShiftRight sont envoyés tels quels, pour un levier de "
-          "borne qui reste en place. Pris au prochain lancement."),
-     WL_OPTION_CHOICE, g_idShifterChoices, 0, 0, "SEQUENTIAL", 1, NULL},
     {"TITLE_SERVER", WL_N("Serveur"),
      WL_N("LOCAL : la borne reste hors ligne (pas de server box). ARTEMIS : la borne trouve sa server box et ses serveurs sur ton serveur "
           "(hôte ci-dessous). Pris au prochain lancement."),

@@ -603,22 +603,24 @@ enum
 enum
 {
     ID6_VIEW = IN_COMMON,
-    ID6_SHIFT_UP,
-    ID6_SHIFT_DOWN,
+    ID6_GEAR_UP,
+    ID6_GEAR_DOWN,
     ID6_SHIFT_LEFT,
     ID6_SHIFT_RIGHT,
     ID6_GEAR1,                // to Gear6
     ID6_CARD = ID6_GEAR1 + 6, // P1_Card, for picodaemon (Initial D 7 and 8)
+    ID6_SHIFT_UP,
+    ID6_SHIFT_DOWN,
     ID6_COUNT
 };
 
 static WlInput g_id6Inputs[ID6_COUNT] = {
     COMMON_INPUTS,
     {"ViewChange", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
-    {"ShiftUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
-    {"ShiftDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
-    {"ShiftLeft", "ShiftLeft", WL_INPUT_SWITCH, 0, 1, 0},
-    {"ShiftRight", "ShiftRight", WL_INPUT_SWITCH, 0, 1, 0},
+    {"GearUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
+    {"GearDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
+    {"LeverLeft", "ShiftLeft", WL_INPUT_SWITCH, 0, 1, 0},
+    {"LeverRight", "ShiftRight", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear1", "Gear1", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear2", "Gear2", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear3", "Gear3", WL_INPUT_SWITCH, 0, 1, 0},
@@ -626,66 +628,60 @@ static WlInput g_id6Inputs[ID6_COUNT] = {
     {"Gear5", "Gear5", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear6", "Gear6", WL_INPUT_SWITCH, 0, 1, 0},
     {"Card", "P1_Card", WL_INPUT_SWITCH, 0, 1, 0},
+    {"LeverUp", "ShiftUp", WL_INPUT_SWITCH, 0, 1, 0},
+    {"LeverDown", "ShiftDown", WL_INPUT_SWITCH, 0, 1, 0},
 };
 
 // The shifter's four switches are not in this table: id_shifter() makes them (bits 13 to 10)
 static const int g_id6Switches[][2] = {{IN_START, 15}, {IN_SERVICE, 14}, {ID6_VIEW, 9}};
 
-// The lever of Initial D 6, 7 and 8: up, down, left and right on byte 0 bits 13 to 10; 1 up and left,
-// 2 down and left, 3 up, 4 down, 5 up and right, 6 down and right, neutral none (Initial D Zero's
-// gate, alls.cpp). A real lever stays in its gear, but GearUp and GearDown are buttons let go at
-// once: played as they were, the car went back to neutral as soon as they were released, and only
-// 3rd and 4th could be reached. [Game.initiald8] SHIFTER:
-// - SEQUENTIAL (the default): the gear is kept, stepped by GearUp / GearDown (neutral below 1st),
-//   or chosen by Gear1..Gear6; ShiftLeft / ShiftRight still held as they are;
-// - LEVER: the four actions held as they are, for a real lever bound to GearUp, GearDown,
-//   ShiftLeft and ShiftRight (the gear is then the lever's).
+// The lever of Initial D 6, 7 and 8: four switches, up, down, left and right on byte 0 bits 13 to 10,
+// the gear their mix: 1 up and left, 2 down and left, 3 up, 4 down, 5 up and right, 6 down and right,
+// neutral none (Initial D Zero's gate, alls.cpp). The game has no sequential shifter: its gear is the
+// lever's, read again at each poll. Two ways to play it, both always there:
+// - the lever itself: ShiftUp, ShiftDown, ShiftLeft and ShiftRight held as they are (a real lever, or
+//   the d-pad: its diagonals the odd and even gears, its four directions the lever's in the menus);
+// - a kept gear, as a real lever left in place: GearUp / GearDown step it (neutral below 1st), Gear1
+//   to Gear6 choose it. GearUp and GearDown sent as the lever's up and down (before) put the car in
+//   3rd or 4th only while held, neutral at once when let go.
+// While one of the lever's directions is held it is the lever (the kept gear's bits under it would
+// make up + down, or a gear that was never asked); let go, the kept gear is back.
 static unsigned short id_shifter(void)
 {
-    static int mode = -1, gear, was[8];
-    if (mode < 0)
-    {
-        char v[32] = "";
-        wl_game_option("SHIFTER", v, sizeof v);
-        mode = !_stricmp(v, "LEVER") ? 1 : 0;
-        wl_log("%s: shifter %s", g_game->name,
-               mode ? "LEVER: GearUp, GearDown, ShiftLeft, ShiftRight held as they are"
-                    : "SEQUENTIAL: the gear kept, GearUp / GearDown step it, Gear1..Gear6 choose it");
-    }
+    static int gear, was[8], logged = -1;
     const WlInput *in = g_game->inputs;
-    unsigned short raw = 0;
+    unsigned short lever = 0;
+    if (wl_input_get(&in[ID6_SHIFT_UP]))
+        lever |= 0x2000;
+    if (wl_input_get(&in[ID6_SHIFT_DOWN]))
+        lever |= 0x1000;
     if (wl_input_get(&in[ID6_SHIFT_LEFT]))
-        raw |= 0x0800;
+        lever |= 0x0800;
     if (wl_input_get(&in[ID6_SHIFT_RIGHT]))
-        raw |= 0x0400;
-    if (mode == 1)
-    {
-        if (wl_input_get(&in[ID6_SHIFT_UP]))
-            raw |= 0x2000;
-        if (wl_input_get(&in[ID6_SHIFT_DOWN]))
-            raw |= 0x1000;
-        return raw;
-    }
-    // was[0..5] Gear1..Gear6, 6 GearUp, 7 GearDown
+        lever |= 0x0400;
+    // was[0..5] Gear1..Gear6, 6 GearUp, 7 GearDown: a press is one step, however long it is held
     for (int i = 0; i < 8; i++)
     {
-        int now = wl_input_get(&in[i < 6 ? ID6_GEAR1 + i : i == 6 ? ID6_SHIFT_UP : ID6_SHIFT_DOWN]);
+        int now = wl_input_get(&in[i < 6 ? ID6_GEAR1 + i : i == 6 ? ID6_GEAR_UP : ID6_GEAR_DOWN]);
         if (now && !was[i])
         {
-            int before = gear;
             if (i < 6)
                 gear = i + 1;
             else if (i == 6 && gear < 6)
                 gear++;
             else if (i == 7 && gear > 0)
                 gear--;
-            if (gear != before)
-                wl_log("%s: shifter: gear %d", g_game->name, gear);
         }
         was[i] = now;
     }
+    if (gear != logged)
+    {
+        if (logged >= 0)
+            wl_log("%s: shifter: gear %d kept", g_game->name, gear);
+        logged = gear;
+    }
     static const unsigned short bits[7] = {0, 0x2800, 0x1800, 0x2000, 0x1000, 0x2400, 0x1400};
-    return bits[gear] | raw;
+    return lever ? lever : bits[gear];
 }
 
 // P1_Card (Insert by default) for picodaemon's card unit (cardrw.cpp), another process that has no
@@ -3120,6 +3116,12 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
     if (id6 || id7 || !strcmp(g_game->name, "initiald8"))
     {
         A = id6 ? &g_id6Addrs : id7 ? &g_id7Addrs : &g_id8Addrs;
+        // The game opens the PC's DirectInput game controllers itself (+0x81ea20 on Initial D 8: every one,
+        // exclusively) and its keyboard, a pad of its own read next to the JVS board (+0x760b90: the buttons,
+        // the d-pad, the stick): a wheel, a gamepad or vJoy counted twice, once by windowsloader's controls and
+        // once by the game, and the keys bound in controls.ini as well. Its controls are the JVS board's.
+        wl_dinput_hide_controllers();
+        wl_dinput_quiet_keyboard();
         // Guest license (play without a card) is amUserDataRecord_Backup at 0xA0200 (Initial D 7's too:
         // amBackupRecordWriteDup -10 at each write in a smaller SRAM).
         g_sramSize = 0x100000;
