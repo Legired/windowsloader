@@ -605,8 +605,6 @@ enum
     ID6_VIEW = IN_COMMON,
     ID6_GEAR_UP,
     ID6_GEAR_DOWN,
-    ID6_SHIFT_LEFT,
-    ID6_SHIFT_RIGHT,
     ID6_GEAR1,                // to Gear6
     ID6_CARD = ID6_GEAR1 + 6, // P1_Card, for picodaemon (Initial D 7 and 8)
     ID6_SHIFT_UP,
@@ -623,8 +621,6 @@ static WlInput g_id6Inputs[ID6_COUNT] = {
     {"ViewChange", "ViewChange", WL_INPUT_SWITCH, 0, 1, 0},
     {"GearUp", "GearUp", WL_INPUT_SWITCH, 0, 1, 0},
     {"GearDown", "GearDown", WL_INPUT_SWITCH, 0, 1, 0},
-    {"LeverLeft", "LeverLeft", WL_INPUT_SWITCH, 0, 1, 0},
-    {"LeverRight", "LeverRight", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear1", "Gear1", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear2", "Gear2", WL_INPUT_SWITCH, 0, 1, 0},
     {"Gear3", "Gear3", WL_INPUT_SWITCH, 0, 1, 0},
@@ -646,100 +642,82 @@ static WlInput g_id6Inputs[ID6_COUNT] = {
 static const int g_id6Switches[][2] = {{IN_START, 15},       {IN_SERVICE, 14},      {ID6_SELECT_UP, 13}, {ID6_SELECT_DOWN, 12},
                                        {ID6_SELECT_LEFT, 11}, {ID6_SELECT_RIGHT, 10}, {ID6_VIEW, 9}};
 
-// The lever of Initial D 6, 7 and 8: four switches, up, down, left and right on player 2's byte 0 bits
-// 13 to 10 (as Initial D Zero's): Initial D 8's test menu shows its GEAR POSITION from them (a player's
-// video, 16/12: player 1's bits ON, the gear N). The gear their mix: 1 up and left, 2 down and left,
-// 3 up, 4 down, 5 up and right, 6 down and right, neutral none. The game has no sequential shifter: its
-// gear is the lever's, read again at each poll. Two ways to play it:
-// - the lever's own four switches (LeverUp, LeverDown, LeverLeft, LeverRight: a real Initial D lever
-//   on an encoder), held as they are;
-// - a gear: Gear1 to Gear6 held as a real H lever's buttons (a Logitech shifter's), all of them let
-//   go neutral; GearUp / GearDown step it (neutral below 1st) and it stays.
-// While one of the lever's switches is held it is the lever; let go, the gear is back. Each race starts
-// in the H lever's gear, or in 1st (id_race_trace: Initial D 8 says when one is made) when there is no
-// H lever, not in the gear the last race ended in. The menus' buttons are apart (SelectUp...).
+// The lever of Initial D 6, 7 and 8 is sequential: up (shift up) and down (shift down) on player 2's
+// byte 0 bits 13 and 12, the only lever switches the games read (Initial D 8 +0x37d84c, Initial D 7
+// +0x337bf8, Initial D 6 +0x319528 make their pad's shift bits from them; the test menu's GEAR
+// POSITION shows UP, DOWN or N). No left, no right, no H gate: 1st, 3rd and 5th sent as an H lever's
+// mix were all "up", 2nd, 4th and 6th all "down", the car stuck between 1st and 2nd (a player, 16/12).
+// What the controls do:
+// - GearUp / GearDown, LeverUp / LeverDown: the lever pushed up or pulled down while held;
+// - Gear1 to Gear6 (an H lever's buttons, a Logitech shifter's): the lever pushed or pulled once per
+//   gear between the one counted here and the one chosen (60 ms each, 60 ms back to the middle). The
+//   count follows GearUp / GearDown too, 1st to 6th, and goes back to 1st when a race starts
+//   (id_race_trace: Initial D 8 says when one is made), from where it follows the H lever again.
+// The menus' buttons are apart (SelectUp...).
 static volatile LONG g_idRaceStart;
-
-// From one gear straight to another (GearUp / GearDown, Gear1 to Gear6 pressed in turn) the bits go
-// through neutral first, as a real lever does: Initial D 8 took 1st <-> 2nd (the same gate) but no
-// other change made without it (a player's log, 16/12: 3rd to 6th sent, the car in 2nd)
-static unsigned short id_through_neutral(unsigned short want)
-{
-    static unsigned short out;
-    static int waiting;
-    static DWORD until;
-    if (want == out)
-    {
-        waiting = 0;
-        return out;
-    }
-    if (out && want)
-    {
-        DWORD now = GetTickCount();
-        if (!waiting)
-        {
-            waiting = 1;
-            until = now + 80;
-        }
-        if ((LONG)(now - until) < 0)
-            return 0;
-    }
-    waiting = 0;
-    out = want;
-    return out;
-}
 
 static unsigned short id_shifter(void)
 {
-    static int gear, was[8], logged = -1, hLever;
+    static int gear = 1, was[9], target, step, logged;
+    static DWORD stepEnd;
     int raceStart = InterlockedExchange(&g_idRaceStart, 0);
+    if (raceStart)
+    {
+        gear = 1;
+        step = 0;
+    }
     const WlInput *in = g_game->inputs;
-    unsigned short lever = 0;
-    if (wl_input_get(&in[ID6_SHIFT_UP]))
-        lever |= 0x2000;
-    if (wl_input_get(&in[ID6_SHIFT_DOWN]))
-        lever |= 0x1000;
-    if (wl_input_get(&in[ID6_SHIFT_LEFT]))
-        lever |= 0x0800;
-    if (wl_input_get(&in[ID6_SHIFT_RIGHT]))
-        lever |= 0x0400;
-    // was[0..5] Gear1..Gear6, 6 GearUp, 7 GearDown: a press is one step, however long it is held
-    int held = 0, released = 0;
+    int up = wl_input_get(&in[ID6_SHIFT_UP]) || wl_input_get(&in[ID6_GEAR_UP]);
+    int down = wl_input_get(&in[ID6_SHIFT_DOWN]) || wl_input_get(&in[ID6_GEAR_DOWN]);
+    // was[0..5] Gear1..Gear6, 6 GearUp, 7 GearDown
+    int held = 0;
     for (int i = 0; i < 8; i++)
     {
         int now = wl_input_get(&in[i < 6 ? ID6_GEAR1 + i : i == 6 ? ID6_GEAR_UP : ID6_GEAR_DOWN]);
         if (i < 6 && now)
             held = i + 1;
-        if (i < 6 && !now && was[i])
-            released = 1;
         if (now && !was[i])
         {
-            if (i < 6)
-                gear = i + 1;
-            else if (i == 6 && gear < 6)
+            if (i == 6 && gear < 6)
                 gear++;
-            else if (i == 7 && gear > 0)
+            else if (i == 7 && gear > 1)
                 gear--;
         }
         was[i] = now;
     }
-    // A real H lever's gear buttons are held while in gear: all of them let go, it is in neutral. A
-    // race starts in the lever's gear (neutral when it is there), or 1st when there is no real lever
-    if (released && !held)
+    if (held && (held != was[8] || raceStart)) // a gear chosen, or the lever's gear again after a race starts
+        target = held;
+    was[8] = held;
+    // An H lever: one push or pull at a time, the count moved when it ends
+    DWORD now = GetTickCount();
+    if (step && (LONG)(now - stepEnd) >= 0)
     {
-        gear = 0;
-        hLever = 1;
+        if (step == 1 || step == -1)
+        {
+            gear += step;
+            step *= 2; // back to the middle
+            stepEnd = now + 60;
+        }
+        else
+            step = 0;
     }
-    if (raceStart)
-        gear = held ? held : hLever ? 0 : 1;
+    if (target == gear)
+        target = 0;
+    if (!step && target && !up && !down)
+    {
+        step = target > gear ? 1 : -1;
+        stepEnd = now + 60;
+    }
     if (gear != logged)
     {
-        if (logged >= 0)
-            wl_log("%s: shifter: gear %d kept", g_game->name, gear);
+        wl_log("%s: shifter: gear %d counted", g_game->name, gear);
         logged = gear;
     }
-    static const unsigned short bits[7] = {0, 0x2800, 0x1800, 0x2000, 0x1000, 0x2400, 0x1400};
-    return lever ? lever : id_through_neutral(bits[gear]);
+    if (step == 1)
+        up = 1;
+    else if (step == -1)
+        down = 1;
+    return (unsigned short)(up ? 0x2000 : down ? 0x1000 : 0);
 }
 
 #ifndef _WIN64
@@ -781,7 +759,7 @@ static void __cdecl id_trace(const char *format, ...)
     if (id_race_created(text))
     {
         InterlockedExchange(&g_idRaceStart, 1);
-        wl_log("%s: %s: a race begins, the kept gear back to 1st", g_game->name, text);
+        wl_log("%s: %s: a race begins, the shifter's count back to 1st", g_game->name, text);
     }
     oIdTrace("%s", text);
 }
@@ -828,10 +806,10 @@ static void id_race_trace(void)
     }
     if (!target)
     {
-        wl_log("%s: no race traces in this build: the kept gear stays from one race to the next", g_game->name);
+        wl_log("%s: no race traces in this build: the shifter's count stays from one race to the next", g_game->name);
         return;
     }
-    wl_hook_code(target, (void *)id_trace, (void **)&oIdTrace, "the game's traces (a race's start: the kept gear back to 1st)");
+    wl_hook_code(target, (void *)id_trace, (void **)&oIdTrace, "the game's traces (a race's start: the shifter's count back to 1st)");
 }
 #endif
 
