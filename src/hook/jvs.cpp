@@ -152,10 +152,12 @@ static int answer(int b, const unsigned char *p, int n, unsigned char *r)
             i += 2;
             static unsigned last = 0;
             static int changes;
-            unsigned now = (unsigned)st.system << 24 | (unsigned)st.player3[0] << 16 | st.player[0];
-            if (now != last && changes++ < 100)
-                wl_log("jvs: switches %02x %04x %02x", st.system, st.player[0], st.player3[0]);
+            unsigned now = (unsigned)st.system << 24 | (unsigned)st.player3[0] << 16 | st.player[0], now2 = st.player[1];
+            static unsigned last2 = 0;
+            if ((now != last || now2 != last2) && changes++ < 100)
+                wl_log("jvs: switches %02x %04x %04x %02x", st.system, st.player[0], st.player[1], st.player3[0]);
             last = now;
+            last2 = now2;
             r[k++] = 0x01;
             r[k++] = st.system;
             for (int pl = 0; pl < players; pl++)

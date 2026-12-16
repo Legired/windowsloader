@@ -553,17 +553,23 @@ static const struct
 // last one ended in: the game's process counts the races made (idz_race_trace), amdaemon reads them here
 static unsigned short idz_shifter(void)
 {
-    static int gear, was[8];
+    static int gear, was[8], hLever;
     static LONG races;
     SharedInputs *s = g_shared ? g_shared : shared_inputs();
+    int raceStart = 0;
     if (s && s->races != races)
     {
         races = s->races;
-        gear = 1;
+        raceStart = 1;
     }
+    int held = 0, released = 0;
     for (int i = 0; i < 8; i++)
     {
         int now = input_raw(IDZ_GEAR1 + i);
+        if (i < 6 && now)
+            held = i + 1;
+        if (i < 6 && !now && was[i])
+            released = 1;
         if (now && !was[i])
         {
             if (i < 6)
@@ -575,6 +581,15 @@ static unsigned short idz_shifter(void)
         }
         was[i] = now;
     }
+    // A real H lever's gear buttons are held while in gear: all of them let go, it is in neutral. A
+    // race starts in the lever's gear (neutral when it is there), or 1st when there is no real lever
+    if (released && !held)
+    {
+        gear = 0;
+        hLever = 1;
+    }
+    if (raceStart)
+        gear = held ? held : hLever ? 0 : 1;
     static const unsigned short bits[7] = {0, 0x2800, 0x1800, 0x2000, 0x1000, 0x2400, 0x1400};
     return bits[gear];
 }

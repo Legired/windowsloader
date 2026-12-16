@@ -635,8 +635,10 @@ static WlInput g_id6Inputs[ID6_COUNT] = {
 // The shifter's four switches are not in this table: id_shifter() makes them (bits 13 to 10)
 static const int g_id6Switches[][2] = {{IN_START, 15}, {IN_SERVICE, 14}, {ID6_VIEW, 9}};
 
-// The lever of Initial D 6, 7 and 8: four switches, up, down, left and right on byte 0 bits 13 to 10,
-// the gear their mix: 1 up and left, 2 down and left, 3 up, 4 down, 5 up and right, 6 down and right,
+// The lever of Initial D 6, 7 and 8: four switches, up, down, left and right on player 2's byte 0 bits
+// 13 to 10 (as Initial D Zero's): Initial D 8's test menu shows its GEAR POSITION from them, player 1's
+// bits 13 to 10 being only the UP, DOWN, RIGHT and LEFT buttons of its menus (a player's video, 16/12:
+// those ON and the gear N). The gear their mix: 1 up and left, 2 down and left, 3 up, 4 down, 5 up and right, 6 down and right,
 // neutral none (Initial D Zero's gate, alls.cpp). The game has no sequential shifter: its gear is the
 // lever's, read again at each poll. Two ways to play it, both always there:
 // - the lever itself: ShiftUp, ShiftDown, ShiftLeft and ShiftRight held as they are (a real lever, or
@@ -646,15 +648,16 @@ static const int g_id6Switches[][2] = {{IN_START, 15}, {IN_SERVICE, 14}, {ID6_VI
 //   3rd or 4th only while held, neutral at once when let go.
 // While one of the lever's directions is held it is the lever (the kept gear's bits under it would
 // make up + down, or a gear that was never asked); let go, the kept gear is back.
-// Each race starts in 1st (id_race_trace: Initial D 8 says when one is made), not in the gear the last
-// race ended in, a real lever being moved back by the player before the start.
+// Gear1 to Gear6 held as a real H lever's buttons (a Logitech shifter's): all of them let go, neutral.
+// Each race starts in the real lever's gear, or in 1st (id_race_trace: Initial D 8 says when one is
+// made) when there is none, not in the gear the last race ended in.
+// The lever's directions also go to player 1's UP, DOWN, LEFT and RIGHT (*menu), for the menus.
 static volatile LONG g_idRaceStart;
 
-static unsigned short id_shifter(void)
+static unsigned short id_shifter(unsigned short *menu)
 {
-    static int gear, was[8], logged = -1;
-    if (InterlockedExchange(&g_idRaceStart, 0))
-        gear = 1;
+    static int gear, was[8], logged = -1, hLever;
+    int raceStart = InterlockedExchange(&g_idRaceStart, 0);
     const WlInput *in = g_game->inputs;
     unsigned short lever = 0;
     if (wl_input_get(&in[ID6_SHIFT_UP]))
@@ -666,9 +669,14 @@ static unsigned short id_shifter(void)
     if (wl_input_get(&in[ID6_SHIFT_RIGHT]))
         lever |= 0x0400;
     // was[0..5] Gear1..Gear6, 6 GearUp, 7 GearDown: a press is one step, however long it is held
+    int held = 0, released = 0;
     for (int i = 0; i < 8; i++)
     {
         int now = wl_input_get(&in[i < 6 ? ID6_GEAR1 + i : i == 6 ? ID6_GEAR_UP : ID6_GEAR_DOWN]);
+        if (i < 6 && now)
+            held = i + 1;
+        if (i < 6 && !now && was[i])
+            released = 1;
         if (now && !was[i])
         {
             if (i < 6)
@@ -680,6 +688,15 @@ static unsigned short id_shifter(void)
         }
         was[i] = now;
     }
+    // A real H lever's gear buttons are held while in gear: all of them let go, it is in neutral. A
+    // race starts in the lever's gear (neutral when it is there), or 1st when there is no real lever
+    if (released && !held)
+    {
+        gear = 0;
+        hLever = 1;
+    }
+    if (raceStart)
+        gear = held ? held : hLever ? 0 : 1;
     if (gear != logged)
     {
         if (logged >= 0)
@@ -687,6 +704,7 @@ static unsigned short id_shifter(void)
         logged = gear;
     }
     static const unsigned short bits[7] = {0, 0x2800, 0x1800, 0x2000, 0x1000, 0x2400, 0x1400};
+    *menu = lever;
     return lever ? lever : bits[gear];
 }
 
@@ -1166,7 +1184,9 @@ static void jvs_state(WlJvsState *s)
         s->player[1] |= src_shifter();
     if (g_game->inputs == g_id6Inputs)
     {
-        s->player[0] |= id_shifter();
+        unsigned short menu;
+        s->player[1] |= id_shifter(&menu);
+        s->player[0] |= menu;
         id_card_publish(wl_input_get(&in[ID6_CARD]));
     }
     s->coins[0] = coins;
