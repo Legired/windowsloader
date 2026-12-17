@@ -224,7 +224,8 @@ D Zero. `LINK_NET = 192.168.1` chooses the network card. `LINK = OFF`, or empty:
 When the cabinets do not find each other, check the firewall first, then that the `LINK` lines are the same.
 The log's `link:` lines tell the cabinet's number and the traffic with the others.
 
-Initial D's in-store battle, with a two-cabinet example, in French: [COMBAT-MAGASIN.md](COMBAT-MAGASIN.md).
+Initial D's in-store battle, with a two-cabinet example: [IN-STORE-BATTLE.md](IN-STORE-BATTLE.md) (in French:
+[COMBAT-MAGASIN.md](COMBAT-MAGASIN.md)).
 
 ### Write folder
 

@@ -1,5 +1,7 @@
 # Combat en magasin des Initial D (plusieurs bornes en réseau local)
 
+*[English](IN-STORE-BATTLE.md)*
+
 Chaque borne a son PC, avec windowsloader et le jeu. Les bornes se trouvent par le réseau local du
 magasin. Les PC sont sur le même réseau, par exemple 192.168.1.21 pour la borne 1 et 192.168.1.22 pour
 la borne 2. Leurs adresses ne doivent pas changer : réservation DHCP ou adresse fixe.
