@@ -493,8 +493,6 @@ static const struct
     {"PedalRight", WL_N("Pédale droite")},
     {"LeverUp", WL_N("Levier en haut")},
     {"LeverDown", WL_N("Levier en bas")},
-    {"LeverLeft", WL_N("Levier à gauche")},
-    {"LeverRight", WL_N("Levier à droite")},
     {"Pause", WL_N("Pause")},
     {"ResetCar", WL_N("Replacer la voiture")},
     {"Replay", WL_N("Revoir l'action")},

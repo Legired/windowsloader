@@ -2843,13 +2843,16 @@ static void __declspec(naked) id8_glyph_check(void)
 static DWORD g_idGearOff, g_idTopOff; // the gearbox's gear and top gear
 static void __cdecl id_manual_gear(unsigned char *box)
 {
+    static LONG logged; // the gear last said in the log, 0 once the lever is let go
     LONG want = g_idHGear;
     int *gear = (int *)(box + g_idGearOff), top = *(int *)(box + g_idTopOff);
     if (want <= 0 || top <= 0)
+    {
+        logged = 0;
         return;
+    }
     if (want > top)
         want = top;
-    static LONG logged;
     if (*gear != want && want != logged)
         wl_log("%s: H shifter: gear %d engaged (the car was in %d, top %d)", g_game->name, (int)want, *gear, top);
     logged = want;

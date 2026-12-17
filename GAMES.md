@@ -650,17 +650,18 @@ its end. The player's card was checked on a PC.
 | Up, Down, Left, Right | `SelectUp`, `SelectDown`, `SelectLeft`, `SelectRight` | buttons | The menus' buttons (UP, DOWN, LEFT, RIGHT SW); the d-pad by default |
 | GearUp, GearDown | `GearUp`, `GearDown` | buttons | The shift lever pushed up (gear up) or pulled down (gear down) while held |
 | LeverUp, LeverDown | `LeverUp`, `LeverDown` | buttons | The same, for a real lever on an encoder; none by default |
-| Gear1 to Gear6 | `Gear1` to `Gear6` | buttons | An H shifter, held: 8 Infinity's manual gearbox engages that gear; 6 AA and 7 AAX get pushes or pulls |
+| Gear1 to Gear6 | `Gear1` to `Gear6` | buttons | An H shifter, held: the game's manual gearbox engages that gear |
 | Card | `P1_Card` | button | The emulated card in and out (Insert by default) |
 
 Read from an emulated JVS board (837-14572: COM4 for 6 AA, the `mxjvs` driver for 7 AAX and 8 Infinity). The
 lever is sequential: the games read only its up and down switches, on player 2's bits 13 and 12 (their test
-menu's GEAR POSITION shows UP, DOWN or N); the menus' buttons are player 1's bits 13 to 10. In 8 Infinity a
-held `Gear1` to `Gear6` is written into the car's gear by its manual gearbox itself (exe+0x6dbf60), up to the
-car's top gear (6th is 5th on a 5-speed): the car is in the lever's gear whatever gear the race started in. Let
-go (neutral), the car keeps its gear: the game's MT has no neutral. In 6 AA and 7 AAX windowsloader counts the
-gear from 1st and sends as many pushes or pulls as there are gears to the one chosen (the count goes on from
-race to race). The games' own DirectInput reading of the PC's wheels, pads and
+menu's GEAR POSITION shows UP, DOWN or N); the menus' buttons are player 1's bits 13 to 10. A held `Gear1`
+to `Gear6` is written into the car's gear by the game's manual gearbox itself (6 AA +0x16e91c, 7 AAX +0x180a7b,
+8 Infinity +0x6dbf60), up to the car's top gear (6th is 5th on a 5-speed), each frame it is held: the car is in
+the lever's gear whatever gear the race started in (story races start rolling, in 4th or 5th). Let go
+(neutral), the car keeps its gear: the games' MT has no neutral. Only in MT: in AT the game shifts itself.
+Where that code is not found (another build, Initial D 6's packed program), windowsloader counts the gear from
+1st and sends as many pushes or pulls as there are gears to the one chosen. The games' own DirectInput reading of the PC's wheels, pads and
 keyboard is hidden: each control reaches them once, through the JVS board. No key section of their own.
 
 **Force feedback**: computed by the game, for a Sega servoboard, emulated. `FFB_FULL` and `FFB_GAIN` set its

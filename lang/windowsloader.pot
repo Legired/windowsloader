@@ -897,11 +897,11 @@ msgid "Pédale droite"
 msgstr ""
 
 #: src/hook/menu.cpp:494
-msgid "Levier à gauche"
+msgid "Levier en haut"
 msgstr ""
 
 #: src/hook/menu.cpp:495
-msgid "Levier à droite"
+msgid "Levier en bas"
 msgstr ""
 
 #: src/hook/menu.cpp:496
@@ -1820,86 +1820,86 @@ msgstr ""
 msgid "Carte série"
 msgstr ""
 
-#: src/hook/games/alls.cpp:359
+#: src/hook/games/alls.cpp:360
 msgid "Start (semble-t-il)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1336 src/hook/games/namco.cpp:184 src/hook/games/unis.cpp:438
+#: src/hook/games/alls.cpp:1395 src/hook/games/namco.cpp:184 src/hook/games/unis.cpp:438
 msgid "rouge"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1336 src/hook/games/namco.cpp:184 src/hook/games/unis.cpp:438
+#: src/hook/games/alls.cpp:1395 src/hook/games/namco.cpp:184 src/hook/games/unis.cpp:438
 msgid "vert"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1336 src/hook/games/namco.cpp:184 src/hook/games/unis.cpp:438
+#: src/hook/games/alls.cpp:1395 src/hook/games/namco.cpp:184 src/hook/games/unis.cpp:438
 msgid "bleu"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1342
+#: src/hook/games/alls.cpp:1401
 #, c-format
 msgid "Carte LED 837-15070 (mode Cabinet) : LED %d, %s, 0 éteinte à 255"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1343 src/hook/games/alls.cpp:1352 src/hook/games/rawthrills.cpp:1569 src/hook/games/stormracer.cpp:656 src/hook/games/taito.cpp:269
+#: src/hook/games/alls.cpp:1402 src/hook/games/alls.cpp:1411 src/hook/games/rawthrills.cpp:1569 src/hook/games/stormracer.cpp:656 src/hook/games/taito.cpp:269
 msgid "intensité (0-255)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1351
+#: src/hook/games/alls.cpp:1410
 #, c-format
 msgid "Carte LED 837-15070 (mode Cabinet) : sortie de puissance %d (commande 39), 0 à 255"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1508
+#: src/hook/games/alls.cpp:1567
 msgid "nombre (0-999)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1508
+#: src/hook/games/alls.cpp:1567
 msgid "Tableau de bord (mode Cabinet) : la vitesse affichée, km/h"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1509 src/hook/games/alls.cpp:1510 src/hook/games/uniana.cpp:276 src/hook/games/unis.cpp:452
+#: src/hook/games/alls.cpp:1568 src/hook/games/alls.cpp:1569 src/hook/games/uniana.cpp:276 src/hook/games/unis.cpp:452
 msgid "nombre"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1509
+#: src/hook/games/alls.cpp:1568
 msgid "Tableau de bord (mode Cabinet) : le rapport affiché"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1510
+#: src/hook/games/alls.cpp:1569
 msgid "Tableau de bord (mode Cabinet) : le régime affiché (vide en course : 0)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:1516
+#: src/hook/games/alls.cpp:1575
 #, c-format
 msgid "Tableau de bord (mode Cabinet) : lampe %d de la barre (allumée de gauche à droite avec le régime, semble-t-il)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:2858 src/hook/games/alls.cpp:2976 src/hook/games/alls.cpp:3163
+#: src/hook/games/alls.cpp:2936 src/hook/games/alls.cpp:3054 src/hook/games/alls.cpp:3241
 msgid "Lecteur de cartes Aime"
 msgstr ""
 
-#: src/hook/games/alls.cpp:2863
+#: src/hook/games/alls.cpp:2941
 msgid "Carte moteur du volant (838-15069)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:2866 src/hook/games/alls.cpp:2997 src/hook/games/alls.cpp:3172
+#: src/hook/games/alls.cpp:2944 src/hook/games/alls.cpp:3075 src/hook/games/alls.cpp:3250
 msgid "Carte des lampes (837-15070)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:2878 src/hook/games/alls.cpp:3187
+#: src/hook/games/alls.cpp:2956 src/hook/games/alls.cpp:3265
 msgid "la carte d'E/S IO4 837-15257, via amdaemon"
 msgstr ""
 
-#: src/hook/games/alls.cpp:3160
+#: src/hook/games/alls.cpp:3238
 msgid "Afficheur du lecteur de paiement (VFD)"
 msgstr ""
 
-#: src/hook/games/alls.cpp:3175
+#: src/hook/games/alls.cpp:3253
 msgid "Tableau de bord (838-15415)"
 msgstr ""
 
-#: src/hook/games/daytona.cpp:372 src/hook/games/ringedge.cpp:922
+#: src/hook/games/daytona.cpp:372 src/hook/games/ringedge.cpp:1162
 msgid "la borne Model 2 (lampes)"
 msgstr ""
 
