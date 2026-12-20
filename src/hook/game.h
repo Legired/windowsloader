@@ -36,6 +36,9 @@ void wl_allnet_game_names(void);       // allnet.cpp, in the game: the names it 
 void wl_allnet_game_router(unsigned router); // allnet.cpp, in the game: the shop's router (tenporouter.loc) at this address
 void wl_allnet_allow_artemis(void);    // allnet.cpp: Artemis (TITLE_SERVER=ARTEMIS) reachable on the local network
 unsigned long wl_allnet_artemis_ip(void); // allnet.cpp: Artemis's address (network order), 0 when TITLE_SERVER is LOCAL
+struct sockaddr;
+struct sockaddr_in;
+int wl_allnet_module_server(const struct sockaddr *a, int len, struct sockaddr_in *to); // allnet.cpp: Initial D 6/7/8's server list address -> TITLE_HOST
 int wl_game_stormracer(const wchar_t *exePath, const char **name, const char **title); // Storm Racer G (usb_io.dll)
 int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title);     // Initial D 7 and 8's card unit (picodaemon.exe)
 int wl_game_wahlap(const wchar_t *exePath, const char **name, const char **title);     // Storm Rider (motobikeio.dll)

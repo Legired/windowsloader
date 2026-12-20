@@ -854,6 +854,19 @@ static void WINAPI pico_Sleep(DWORD ms)
     opico_Sleep(ms >= 50 && ms <= 1000 ? ms / 10 : ms);
 }
 
+// The settings read (wl_game_settings): the card Insert puts in, or a guest's play
+static void cardrw_settings(void)
+{
+    char code[24];
+    access_code(code, sizeof code);
+    if (code[0])
+        wl_log("game: the card reader-writer's daemon (picodaemon.exe): Insert puts card %s in (%s)", code,
+               server_on() ? "kept on ArcServer" : "kept beside the game");
+    else
+        wl_log("game: the card reader-writer's daemon (picodaemon.exe): no card number set (AIME_ACCESS_CODE): "
+               "guest play, Insert puts no card in");
+}
+
 int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title)
 {
     const wchar_t *base = wcsrchr(exePath, L'\\');
@@ -897,20 +910,15 @@ int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title
     wl_vdev_register(&g_unit1);
     if (id8)
     {
-        char code[24];
-        access_code(code, sizeof code);
         if (!strcmp(ROUTE, "id8"))
             pico_hooks();
         if (wl_patch_iat(GetModuleHandleW(NULL), "kernel32.dll", "Sleep", (void *)pico_Sleep, (void **)&opico_Sleep))
             wl_log("card unit: picodaemon's waits between the unit's answers cut to a tenth");
         CloseHandle(CreateThread(NULL, 0, key_thread, NULL, 0, NULL));
         CloseHandle(CreateThread(NULL, 0, autosave_thread, NULL, 0, NULL));
-        if (code[0])
-            wl_log("game: the card reader-writer's daemon (picodaemon.exe): Insert puts card %s in (%s)", code,
-                   server_on() ? "kept on ArcServer" : "kept beside the game");
-        else
-            wl_log("game: the card reader-writer's daemon (picodaemon.exe): no card number set (AIME_ACCESS_CODE): "
-                   "guest play, Insert puts no card in");
+        // The game is recognized before the settings file is known (dllmain.cpp): the access code
+        // read here was always "", a guest told even with AIME_ACCESS_CODE set. Told once it is read
+        wl_game_on_settings(cardrw_settings);
     }
     else
         wl_log("game: the card reader-writer's daemon (picodaemon.exe), no card inserted");

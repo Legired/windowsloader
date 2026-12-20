@@ -684,6 +684,83 @@ static int to_server(const sockaddr *a, int len, sockaddr_in *to, const char *ho
     return 0;
 }
 
+// Initial D 6, 7 and 8: the server list's addresses (UserDB, Match, Event, Ping, Echo, given by
+// "get Server List" on :51783) are taken as the server writes them. ArcServer behind a public name
+// writes its public address (82.65.210.73): a player on the shop's network then goes out and back in
+// by the router, which most routers refuse (no NAT loopback): "DB Server Checked : NG", the card's
+// createServerData lost, 5112. On the network module's ports (TCP 51783, 51784, 51882; UDP 51457,
+// 51353, 51354) any IPv4 address other than TITLE_HOST's, private or public, is sent to TITLE_HOST.
+// Left as they are: 0.0.0.0 (allnet_connect's own rule), 127.x (this PC's servers), the cabinet's
+// network (the gateway's /24, 192.168.1.x by default), the shop's broadcast network 192.168.37.x
+// and the other cabinets of LINK (wl_link_pc_of). to is filled and 1 returned when it is sent there
+static volatile LONG g_listAddr; // the server list's address last sent to TITLE_HOST (network order)
+
+static int module_port(unsigned short port) // network order
+{
+    switch (ntohs(port))
+    {
+    case 51783: case 51784: case 51882: case 51457: case 51353: case 51354:
+        return 1;
+    }
+    return 0;
+}
+
+static int id_game(void) // Initial D 6, 7 or 8
+{
+    const char *game = wl_game_name();
+    return game && (!strcmp(game, "initiald6") || !strcmp(game, "initiald7") || !strcmp(game, "initiald8"));
+}
+
+int wl_allnet_module_server(const sockaddr *a, int len, sockaddr_in *to)
+{
+    if (!a || len < (int)sizeof(sockaddr_in) || a->sa_family != AF_INET)
+        return 0;
+    if (!id_game())
+        return 0;
+    const sockaddr_in *in = (const sockaddr_in *)a;
+    if (!module_port(in->sin_port))
+        return 0;
+    unsigned long titleIp = wl_allnet_artemis_ip();
+    unsigned long ip = in->sin_addr.s_addr; // network order
+    const unsigned char *b = (const unsigned char *)&ip;
+    if (!titleIp || !ip || ip == titleIp || b[0] == 127 || ip == INADDR_BROADCAST)
+        return 0;
+    if (b[0] == 192 && b[1] == 168 && b[2] == 37)
+        return 0;
+    unsigned long gw = inet_addr(g_router[0] ? g_router : "192.168.1.1");
+    if (gw != INADDR_NONE && (ip & htonl(0xFFFFFF00u)) == (gw & htonl(0xFFFFFF00u)))
+        return 0;
+    if (wl_link_count() && wl_link_pc_of(wl_link_to_real(ip)))
+        return 0;
+    *to = *in;
+    to->sin_addr.s_addr = titleIp;
+    InterlockedExchange(&g_listAddr, (LONG)ip);
+    static volatile LONG told;
+    if (InterlockedIncrement(&told) <= 8)
+    {
+        const unsigned char *t = (const unsigned char *)&titleIp;
+        wl_log("allnet: %u.%u.%u.%u:%u (the server list's address) -> %u.%u.%u.%u, TITLE_HOST", b[0], b[1], b[2], b[3],
+               ntohs(in->sin_port), t[0], t[1], t[2], t[3]);
+    }
+    return 1;
+}
+
+// TITLE_HOST's answer on those ports shown from the address the game sent to: "DB Server Checked"
+// takes the 32 bytes of the echo (UDP 51784) only from the UserDB address of the list
+static int(WSAAPI *orecvfrom)(SOCKET, char *, int, int, sockaddr *, int *);
+static int WSAAPI allnet_recvfrom(SOCKET s, char *buf, int n, int flags, sockaddr *from, int *fromLen)
+{
+    int r = orecvfrom(s, buf, n, flags, from, fromLen);
+    unsigned long listAddr = (unsigned long)g_listAddr;
+    if (r >= 0 && listAddr && from && fromLen && *fromLen >= (int)sizeof(sockaddr_in) && from->sa_family == AF_INET)
+    {
+        sockaddr_in *in = (sockaddr_in *)from;
+        if (in->sin_addr.s_addr == wl_allnet_artemis_ip() && module_port(in->sin_port))
+            in->sin_addr.s_addr = listAddr;
+    }
+    return r;
+}
+
 static int(WSAAPI *oconnect)(SOCKET, const sockaddr *, int);
 static int WSAAPI allnet_connect(SOCKET s, const sockaddr *a, int len)
 {
@@ -745,6 +822,11 @@ static int WSAAPI allnet_connect(SOCKET s, const sockaddr *a, int len)
         }
     }
     sockaddr_in to;
+    if (wl_allnet_module_server(a, len, &to))
+    {
+        wl_link_server_used((const sockaddr *)&to, sizeof to);
+        return oconnect(s, (const sockaddr *)&to, sizeof to);
+    }
     if (to_server(a, len, &to, "connect"))
     {
         wl_link_server_used((const sockaddr *)&to, sizeof to);
@@ -766,7 +848,7 @@ static int(WSAAPI *oWSAConnect)(SOCKET, const sockaddr *, int, LPWSABUF, LPWSABU
 static int WSAAPI allnet_WSAConnect(SOCKET s, const sockaddr *a, int len, LPWSABUF callerData, LPWSABUF calleeData, LPQOS sqos, LPQOS gqos)
 {
     sockaddr_in to;
-    if (to_server(a, len, &to, "WSAConnect"))
+    if (wl_allnet_module_server(a, len, &to) || to_server(a, len, &to, "WSAConnect"))
         return oWSAConnect(s, (const sockaddr *)&to, sizeof to, callerData, calleeData, sqos, gqos);
     return oWSAConnect(s, a, len, callerData, calleeData, sqos, gqos);
 }
@@ -2013,6 +2095,12 @@ void wl_allnet_start(unsigned gateway)
     int con = wl_patch_iat(exe, "WS2_32.dll", (const char *)(ULONG_PTR)4, (void *)allnet_connect, (void **)&oconnect) || // by its number
               wl_patch_iat(exe, "WS2_32.dll", "connect", (void *)allnet_connect, (void **)&oconnect);
     int wsaCon = wl_patch_iat(exe, "WS2_32.dll", "WSAConnect", (void *)allnet_WSAConnect, (void **)&oWSAConnect);
+    if (id_game())
+    {
+        int rf = wl_patch_iat(exe, "WS2_32.dll", (const char *)(ULONG_PTR)17, (void *)allnet_recvfrom, (void **)&orecvfrom) || // by its number
+                 wl_patch_iat(exe, "WS2_32.dll", "recvfrom", (void *)allnet_recvfrom, (void **)&orecvfrom);
+        wl_log("allnet: the server list's address sent to TITLE_HOST, its answers shown from it (recvfrom %d)", rf);
+    }
     // amdaemon's ABaaS key (its amlog requests, decoded in the server's log)
     int key = wl_patch_iat(exe, "bcrypt.dll", "BCryptGenerateSymmetricKey", (void *)title_BCryptGenerateSymmetricKey, (void **)&oBCryptGenerateSymmetricKey);
     wl_log("allnet: amdaemon's imports taken: DnsQuery_A %d, DnsQueryEx %d, getaddrinfo %d, connect %d, WSAConnect %d, BCryptGenerateSymmetricKey %d; the "

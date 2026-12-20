@@ -2409,6 +2409,17 @@ static int WINAPI hsendto(UINT_PTR s, const char *buf, int n, int flags, const s
             return out_sendto(s, buf, n, flags, (const struct sockaddr *)to, len, 1);
         }
     }
+    // Initial D 6, 7 and 8: the server list's address (ArcServer's public one) on the network module's
+    // ports sent to TITLE_HOST (allnet.cpp, wl_allnet_module_server)
+    if (a && len >= (int)sizeof(struct sockaddr_in) && !wl_busy() && !wl_is_system_caller(WL_CALLER))
+    {
+        struct sockaddr_in to;
+        if (wl_allnet_module_server(a, len, &to))
+        {
+            wl_link_server_used((const struct sockaddr *)&to, sizeof to);
+            return out_sendto(s, buf, n, flags, (const struct sockaddr *)&to, sizeof to, 1);
+        }
+    }
     if (g_cabinetNet && a && len >= 8 && ((const unsigned short *)a)[0] == 2 /* AF_INET */ && (b[4] << 16 | b[5] << 8 | b[6]) == g_cabinetNet)
     {
         static volatile LONG dropped;
