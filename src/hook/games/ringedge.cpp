@@ -3047,6 +3047,19 @@ static void id8_dcoin_free_play(void)
         wl_patch_code(exe + 0x43ea79, tuning, tuningFix, sizeof tuning, "the tuning's D coin charge kept in free play");
     else
         wl_log("initiald8: the tuning's free play check not found: no D coin charge there in free play");
+    // The stamp card (seqPlayStamp, +0x890000, its D coin at 10 stamps) and the stamps' count at the
+    // start of a play (+0x86D250) skip themselves in free play too: test al, al; jnz near
+    static const unsigned char stamp[] = {0x84, 0xC0, 0x0F, 0x85, 0xE8, 0x00, 0x00, 0x00};
+    static const unsigned char count[] = {0x84, 0xC0, 0x0F, 0x85, 0xA3, 0x00, 0x00, 0x00};
+    static const unsigned char stampFix[] = {0x84, 0xC0, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+    if (!memcmp(exe + 0x490081, stamp, sizeof stamp))
+        wl_patch_code(exe + 0x490081, stamp, stampFix, sizeof stamp, "the stamp card kept in free play");
+    else
+        wl_log("initiald8: the stamp card's free play check not found: no stamps in free play");
+    if (!memcmp(exe + 0x46d2c5, count, sizeof count))
+        wl_patch_code(exe + 0x46d2c5, count, stampFix, sizeof count, "the stamps' count kept in free play");
+    else
+        wl_log("initiald8: the stamps' count free play check not found");
 }
 
 static void id8_glyph_guard(void)
