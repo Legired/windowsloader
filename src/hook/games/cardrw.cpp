@@ -313,15 +313,15 @@ static int local_read(const char *code, unsigned char *card)
     return n == CARD_SIZE;
 }
 
-static void local_write(const char *code, const unsigned char *card)
+static int local_write(const char *code, const unsigned char *card)
 {
     char path[MAX_PATH];
     local_path(code, path, sizeof path);
     FILE *f = NULL;
     if (fopen_s(&f, path, "wb") || !f)
-        return;
-    fwrite(card, 1, CARD_SIZE, f);
-    fclose(f);
+        return 0;
+    int n = (int)fwrite(card, 1, CARD_SIZE, f);
+    return fclose(f) == 0 && n == CARD_SIZE;
 }
 
 // What the server had last, as far as this PC knows: its sum, beside the card (<code>.srv). A card
@@ -384,8 +384,11 @@ struct CardSave
     char code[64];
     unsigned char card[CARD_SIZE];
     LONG seq;
-    int bought;  // the stocker's card being bought (g_buyId at the time), not a card put in
+    int bought;     // the stocker's card being bought (g_buyId at the time), not a card put in
     LONG buyId;
+    int fresh;      // bought: its code was made for it (new_code), no card to protect under it
+    char file[64];  // bought: the file save_card wrote at once, the code's own when it is known to be
+    int written;    // free, else the aside one
 };
 
 // The saves one at a time, a newer one never overwritten by an older one finishing late
@@ -417,43 +420,70 @@ static int code_has_card(const char *code, int *status)
 
 // A card bought is kept under its player's access code only when that code has no card yet: asked at
 // its first save, for the code it is saved under then (a real reader's card, AIME_ACCESS_CODE changed in
-// the game, a card made earlier in this run). Otherwise it is kept aside, beside the game only, never
-// over the player's card. Called with g_saveLock held.
+// the game, a card made earlier in this run). Not asked for a code just made for it (new_code): nobody
+// has that one. Otherwise it is kept aside, beside the game only, never over the player's card. ArcServer may be
+// long to answer and the game closed meanwhile (picodaemon with it): the card is on the disk before it
+// is asked, under the aside name (save_card), its file dropped once the card has its own.
+// Called with g_saveLock held.
 static LONG g_decidedBuy = -1;
 static int g_decidedAside;
-static char g_asideName[64];
 
-static void bought_whose(CardSave *s)
+static int bought_aside(const CardSave *s)
 {
-    if (s->buyId != g_decidedBuy)
+    if (s->buyId == g_decidedBuy)
+        return g_decidedAside;
+    g_decidedBuy = s->buyId;
+    int status = 0;
+    int has = s->fresh ? 0 : code_has_card(s->code, &status);
+    g_decidedAside = has != 0;
+    if (has)
     {
-        g_decidedBuy = s->buyId;
-        int status;
-        int has = code_has_card(s->code, &status);
-        g_decidedAside = has != 0;
-        if (has)
-        {
-            SYSTEMTIME t;
-            GetLocalTime(&t);
-            snprintf(g_asideName, sizeof g_asideName, "%s-bought-%04d%02d%02d-%02d%02d%02d", s->code, t.wYear, t.wMonth,
-                     t.wDay, t.wHour, t.wMinute, t.wSecond);
-            char why[64];
-            if (has == 1)
-                snprintf(why, sizeof why, "a copy is beside the game");
-            else if (has == 2)
-                snprintf(why, sizeof why, "ArcServer has it");
-            else
-                snprintf(why, sizeof why, "ArcServer did not say whether it has one: %d", status);
-            wl_log("card unit: a card bought for card %s, which exists already or may (%s): not saved under that "
-                   "number, which would overwrite it; kept beside the game as cards\\%s.bin. To start a new card for "
-                   "real, empty AIME_ACCESS_CODE",
-                   s->code, why, g_asideName);
-        }
+        char why[64];
+        if (has == 1)
+            snprintf(why, sizeof why, "a copy is beside the game");
+        else if (has == 2)
+            snprintf(why, sizeof why, "ArcServer has it");
         else
-            wl_log("card unit: card %s has no card yet: the card bought is kept under that number", s->code);
+            snprintf(why, sizeof why, "ArcServer did not say whether it has one: %d", status);
+        wl_log("card unit: a card bought for card %s, which exists already or may (%s): not saved under that "
+               "number, which would overwrite it; kept beside the game as cards\\%s.bin. To start a new card for "
+               "real, empty AIME_ACCESS_CODE",
+               s->code, why, s->file);
     }
-    if (g_decidedAside)
-        snprintf(s->code, sizeof s->code, "%s", g_asideName);
+    else if (!s->fresh)
+        wl_log("card unit: card %s has no card yet: the card bought is kept under that number", s->code);
+    return g_decidedAside;
+}
+
+// The card being bought, written to the disk by save_card (g_lock held): its aside file's name, its last
+// save and its last one to that file. Once its code is known to be free, its saves go to its own file
+static LONG g_asideBuy = -1, g_asideSeq, g_lastSeq;
+static char g_asideName[64];
+// The last card bought whose code was made for it (new_code), and the last one kept under its code
+static LONG g_freshBuy = -1, g_keptBuy = -1;
+
+// The card bought gets its code: its own file written (unless save_card did, this save or a newer one),
+// the aside one dropped (unless a newer save wrote it since: that save's thread drops it)
+static void bought_keep(const CardSave *s)
+{
+    EnterCriticalSection(&g_lock);
+    int direct = !strcmp(s->file, s->code), ok = 1;
+    int newer = g_asideBuy == s->buyId && g_lastSeq != s->seq;
+    if (!(direct && s->written) && !(newer && g_keptBuy == s->buyId))
+        ok = local_write(s->code, s->card);
+    if (ok)
+    {
+        g_keptBuy = s->buyId;
+        if (!direct && s->written && (g_asideBuy != s->buyId || g_asideSeq == s->seq))
+        {
+            char path[MAX_PATH];
+            local_path(s->file, path, sizeof path);
+            DeleteFileA(path);
+        }
+    }
+    else
+        wl_log("card unit: cards\\%s.bin could not be written%s", s->code, s->written && !direct ? ": the card stays in its aside file too" : "");
+    LeaveCriticalSection(&g_lock);
 }
 
 static DWORD WINAPI save_thread(LPVOID p)
@@ -467,18 +497,24 @@ static DWORD WINAPI save_thread(LPVOID p)
         return 0;
     }
     g_savedSeq = s->seq;
-    int aside = 0;
-    if (s->bought)
-    {
-        bought_whose(s);
-        aside = g_decidedAside;
-    }
-    local_write(s->code, s->card);
+    int aside = s->bought && bought_aside(s);
     if (aside)
-        wl_log("card unit: card bought kept beside the game only, as cards\\%s.bin (not sent to ArcServer)", s->code);
-    else if (server_on())
-        card_send(s->code, s->card);
+    {
+        // Written by save_card, perhaps by a newer save since: again only when it could not be
+        if (!s->written)
+            s->written = local_write(s->file, s->card);
+        if (s->written)
+            wl_log("card unit: card bought kept beside the game only, as cards\\%s.bin (not sent to ArcServer)", s->file);
+        else
+            wl_log("card unit: card bought: cards\\%s.bin could not be written: the card is lost", s->file);
+    }
+    else if (s->bought)
+        bought_keep(s);
     else
+        local_write(s->code, s->card);
+    if (!aside && server_on())
+        card_send(s->code, s->card);
+    else if (!aside)
         wl_log("card unit: card %s kept beside the game (no server: TITLE_SERVER LOCAL or TITLE_HOST empty)", s->code);
     LeaveCriticalSection(&g_saveLock);
     free(s);
@@ -489,15 +525,18 @@ static DWORD WINAPI save_thread(LPVOID p)
 // player's (the stocker's card being written: a card just bought). Called with g_lock held.
 static void save_card(const char *why)
 {
-    CardSave *s = (CardSave *)malloc(sizeof *s);
+    CardSave *s = (CardSave *)calloc(1, sizeof *s);
     if (!g_cardPlayer && !g_cardCode[0])
     {
         // The card being bought, saved the first time: the player's code then, until its eject (whether
-        // it is kept under it is decided by its first save, bought_whose)
+        // it is kept under it is decided by its first save, bought_aside)
         char code[24];
         access_code(code, sizeof code);
         if (!code[0])
+        {
             new_code(code, sizeof code);
+            g_freshBuy = g_buyId;
+        }
         snprintf(g_cardCode, sizeof g_cardCode, "%s", code);
     }
     s->bought = !g_cardPlayer;
@@ -506,6 +545,27 @@ static void save_card(const char *why)
     memcpy(s->card, g_card, CARD_SIZE);
     s->seq = InterlockedIncrement(&g_saveSeq);
     g_cardDirty = 0;
+    if (s->bought)
+    {
+        s->fresh = g_freshBuy == s->buyId;
+        if (g_asideBuy != s->buyId)
+        {
+            SYSTEMTIME t;
+            GetLocalTime(&t);
+            snprintf(g_asideName, sizeof g_asideName, "%s-bought-%04d%02d%02d-%02d%02d%02d", s->code, t.wYear, t.wMonth,
+                     t.wDay, t.wHour, t.wMinute, t.wSecond);
+            g_asideBuy = s->buyId;
+        }
+        g_lastSeq = s->seq;
+        if (s->fresh || g_keptBuy == s->buyId)
+            snprintf(s->file, sizeof s->file, "%s", s->code);
+        else
+        {
+            snprintf(s->file, sizeof s->file, "%s", g_asideName);
+            g_asideSeq = s->seq;
+        }
+        s->written = local_write(s->file, s->card);
+    }
     wl_log("card unit: card %s saved (%s)", s->code, why);
     CloseHandle(CreateThread(NULL, 0, save_thread, s, 0, NULL));
 }

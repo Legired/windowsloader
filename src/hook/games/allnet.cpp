@@ -729,8 +729,9 @@ int wl_allnet_module_server(const sockaddr *a, int len, sockaddr_in *to)
         return 0;
     if (b[0] == 192 && b[1] == 168 && b[2] == 37)
         return 0;
-    unsigned long gw = inet_addr(g_router[0] ? g_router : "192.168.1.1");
-    if (gw != INADDR_NONE && (ip & htonl(0xFFFFFF00u)) == (gw & htonl(0xFFFFFF00u)))
+    struct in_addr gw;
+    if (inet_pton(AF_INET, g_router[0] ? g_router : "192.168.1.1", &gw) == 1 &&
+        (ip & htonl(0xFFFFFF00u)) == (gw.s_addr & htonl(0xFFFFFF00u)))
         return 0;
     if (wl_link_count() && wl_link_pc_of(wl_link_to_real(ip)))
         return 0;

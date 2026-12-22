@@ -452,7 +452,7 @@ static const WlGameOption g_id8Options[] = {
           "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
     {"FREE_PLAY_DCOIN", WL_N("D coin et tampons en jeu gratuit"),
-     WL_N("Coché : en jeu gratuit, le jeu garde l'achat de D coin (Factory, réglages de la voiture : l'offre est donnée sans "
+     WL_N("Initial D 8 Infinity seulement, sans effet sur Initial D 6 et 7. Coché : en jeu gratuit, le jeu garde l'achat de D coin (Factory, réglages de la voiture : l'offre est donnée sans "
           "crédit) et la carte à tampons, que le jeu d'origine retire en jeu gratuit. Décoché : le jeu tel quel. Pris au prochain "
           "lancement."),
      WL_OPTION_BOOL, NULL, 0, 0, "false", 1, NULL},

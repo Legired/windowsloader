@@ -707,8 +707,9 @@ strength.
 - A card bought in the game (the player's not put in before Start) is kept under `AIME_ACCESS_CODE`, or the
   real reader's card, only when that number has no card yet: no file beside the game and the server answering
   404. Otherwise (a card there, or the server not answering) it is kept beside the game only, as
-  `cards\<number>-bought-<date>.bin`, never sent to the server: the player's card is not overwritten. An
-  empty `AIME_ACCESS_CODE` still starts a new card, with a number of its own.
+  `cards\<number>-bought-<date>.bin`, never sent to the server: the player's card is not overwritten. That
+  file is written before the server is asked (the game closed meanwhile keeps the card) and removed once the
+  card has its number. An empty `AIME_ACCESS_CODE` still starts a new card, with a number of its own.
 - The server list: ArcServer behind a public name lists its public address for the game database, the
   matching, the events and their checks. On the network module's ports (TCP 51783, 51784, 51882; UDP 51457,
   51353, 51354; 6 AA's and 7 AAX's own ports, taken to these) any other address is sent to `TITLE_HOST`, so
