@@ -82,6 +82,7 @@ common to all games; the open points and known bugs are in [NOTES.md](NOTES.md).
 | [Frenzy Express](#frenzy-express-frenzyexpress) | `frenzyexpress` | Uniana PC, 2001 | 640x480 | plays | game's torque | — | — |
 | [NASCAR Team Racing, NASCAR Racing](#nascar-team-racing-nascar-racing-nascar) | `nascar` | Global VR PC, 2009 and 2007 | 1360x768 | in progress: the race alone | spring and sines | — | — |
 | [Need for Speed Underground](#need-for-speed-underground-nfsu) | `nfsu` | Global VR PC, 2005 | 800x600 | in progress: the race alone | spring and sines | — | — |
+| [Need for Speed Heat Takedown](#need-for-speed-heat-takedown-nfsheat) | `nfsheat` | Adrenaline PC, 2023 | 1920x1080 | plays, with reservations | spring, shake and shocks, made from the car's state | — | — |
 
 ## Sega
 
@@ -2171,6 +2172,8 @@ loading takes 2 to 3 minutes. On a cabinet: solo race, linked race, force feedba
 | Option | Values (default) | What it does |
 |---|---|---|
 | `VIRTUAL_DISPLAY` | size, `AUTO`, `OFF` (`1360x768`) | The screen told to the game, then scaled to the real one; its menus are drawn for this size |
+| `AUTO_GAS` | `true`, `false` (`false`) | On: the truck drives by itself after 10 s without the accelerator, as on the cabinet (Auto Gas in the service menu) |
+| `FFB_RUMBLE` | 0 to 200 % (100) | This game's vibrations, the force aside; 100: as the cabinet's. A strong wheel may want less |
 | `LINK` | addresses, `AUTO`, `OFF` (empty) | The linked cabinets; also on the options page |
 | `CABINET` | 0 to 8 (0) | This cabinet's number; 0: found from `LINK` |
 | `AIME_ACCESS_CODE` | 20 digits (empty) | The emulated Aime card's number |
@@ -2183,7 +2186,7 @@ loading takes 2 to 3 minutes. On a cabinet: solo race, linked race, force feedba
 |---|---|---|---|
 | Steering | `P1_Steer` | wheel axis, -1000..1000 (centre 0) | Steers |
 | Accelerator | `P1_Gas` | pedal, 0..1000 | Accelerates |
-| Brake | `P1_Brake` | pedal, 0..1000 | Taken away from the accelerator: negative throttle |
+| Brake | `P1_Brake` | pedal, 0..1000 | Brakes; held once stopped, reverses. The original cabinet has no brake: up to 20261220-3 it did nothing |
 | Coin | `P1_Coin` | button | Coin 1 |
 | Start | `P1_Start` | button | Start, as the crank pulled |
 | Service | `P1_Service` | button | Service |
@@ -2196,24 +2199,35 @@ loading takes 2 to 3 minutes. On a cabinet: solo race, linked race, force feedba
 | ShiftUp | `GearUp` | button | The lever pulled back: the crank pulled; down in the service menu |
 | ShiftDown | `GearDown` | button | The lever pushed: up, in the service menu only |
 
-windowsloader writes the steering and throttle values of the game's developer keyboard, gives it Space and V
+windowsloader writes the steering, throttle and brake values of the game's developer keyboard, gives it Space and V
 for Start, the crank and View, and calls its coin function. Of the PC's keyboard, the game itself still reads
 only the numeric keypad and Enter.
 
-**Force feedback**: computed by the game. No option of its own: the general settings apply.
+**Force feedback**: computed by the game, at the strength of its service menu (80 % from the factory).
+`FFB_RUMBLE` sets its vibrations; `FFB_GAIN_CONSTANT` and `FFB_GAIN_SINE` adjust the force and the vibrations of every
+game. Up to 20261220-3 the vibrations were not played. With no wheel on the ground the game plays one on purpose, its
+engine's. It brings the force in over 3 s at the race's start; up to 20261220-3 the wheel was pushed hard to the left
+for about 0.3 s there.
 
 **Link**: local: up to 8 cabinets, UDP 9000 and 9000 + the cabinet's number. `CABINET`, or the number found by
 `AUTO`, becomes the game's `Network.MachineId` (1 to 8), whatever `LocalSettings.txt` says, the file left as
 it is; alone, 0 closes its network. Raced with two cabinets; `LINK = AUTO` was checked on one PC only. Online:
 ArcServer, for the card profiles only.
 
-**Lamps and outputs**: none exported.
+**Lamps and outputs**: its cabinet's lights, by the names of its Cabinet Light Test: `lamp0` to `lamp20` are Left
+Indicator 1-4, Right Indicator 1-4, Fog Light 1-4, Speaker 1-3, Large Dials, View Button, Small Dial R, Small Dial L,
+Base and Extra. Each is also sent as `LampLeft1` to `LampLeft4`, `LampRight1` to `LampRight4`, `LampFog1` to
+`LampFog4`, `LampSpeaker1` to `LampSpeaker3`, `LampLargeDials`, `LampView1`, `LampSmallDialR`, `LampSmallDialL`,
+`LampBase`, `LampExtra` (0 or 1: 1 from half the brightness on; the fog lights at any, the operator sets theirs),
+where `lamp<n>` is 1 at any brightness. The first sixteen have their brightness too, `brightLeft1` …
+`brightLargeDials` (0 to 255). The cabinet has no Start light: the crank starts.
 
 **Known limits**
 
 - CRANK FORWARD is not available: only the cabinet's own board gives it.
-- The direction of the force on a real wheel is not known.
 - A `d3d9.dll` left in its folder by another loader is ignored; its picture is drawn without multisampling.
+- Up to 20261220-3, started from a front end, its picture was often 680x384 instead of 1360x768, its texts twice too
+  large.
 
 ### Cars (`cars`)
 
@@ -2764,3 +2778,51 @@ None.
 - The cabinet's menus, its database and its player accounts are not played; the track and the car are the
   race's own defaults.
 - The end was checked with the time run out only, not with a race finished.
+
+### Need for Speed Heat Takedown (`nfsheat`)
+
+Adrenaline Amusements PC (made by Sarbakan), 2023, 64 bits, Direct3D 11 (Unity 2021.2, Mono), `Game.exe` (CRC-32
+`B27EF839`, version 210212R). It plays alone. On a cabinet, its wheel simulated: whole races, the saves kept from one
+start to the next; not played there by hand yet. A copy patched for another loader (BepInEx, a
+`winhttp.dll` beside the game) is played with those patches off: nothing to remove.
+
+**Native resolution**: 1920x1080; it follows the screen's.
+
+**Own options**: none.
+
+**Controls**
+
+| Game's control | controls.ini key | Type | What it does |
+|---|---|---|---|
+| Steering | `P1_Steer` | wheel axis, 0 to 65534, middle 32767 | Steers, chooses in the menus |
+| Accelerator | `P1_Gas` | pedal, 0 to 65535 | Accelerates; joins the game after a coin, confirms in the menus |
+| Brake | `P1_Brake` | pedal, 0 to 65535 | Brakes |
+| Boost | `Nitro` | button | The nitro |
+| Coin | `P1_Coin` | button | Coin |
+| Test | `Test` | button | Opens the operator's menu |
+| Service | `P1_Service` | button | Operator's menu: selects |
+| MenuUp | `SelectUp` | button | Operator's menu: previous |
+| MenuDown | `SelectDown` | button | Operator's menu: next |
+
+There is no Start button: a coin, then the accelerator. The controls go through the cabinet's steering board,
+emulated on COM3.
+
+**Force feedback**: a spring that stiffens with the speed, the shake of drifts and shocks, held by the wheel itself, and a
+push from the side when the car is thrown sideways (another car, a wall). The cabinet's board made them from the state of the car; they are remade here
+from the same state, with estimated strengths (openarcadeloader's). `FFB_GAIN_SPRING`, `FFB_GAIN_SINE` and
+`FFB_GAIN_CONSTANT` adjust them.
+
+**Link**: none yet. The cabinets meet through a server program (Photon Server) which is not in the known copy.
+
+**Lamps and outputs**: `LampBoost` (the nitro button, 0 or 1); `LampSpotlight_r`, `_g`, `_b` (0 to 255) and
+`LampSpotlightChaser` (0 or 1); `LampStrip1_r` to `LampStrip16_b`, the mean colour of each LED strip (0 to 255: 1 to 4 on
+the first board, 9 and 10 on the second are used); `LampStripPower1` to `LampStripPower4` (0 or 1).
+
+**Known limits**
+
+- The strength and the direction of the forces were not felt on a wheel.
+- It asks much of the graphics card: 25 to 55 frames/s in a race in 1920x1080 on a laptop's GeForce RTX 3050, 14 to 48
+  on a cabinet's PC (27 to 57 in 1280x720), 60 in the
+  menus. A smaller picture is asked with Unity's arguments after the program's name: `-screen-width 1280 -screen-height 720`.
+- The players' camera is not given to the game: a drawn face instead of the photo.
+- Its connections to outside servers are refused, as for the other games.

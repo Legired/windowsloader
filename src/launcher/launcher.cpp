@@ -1471,6 +1471,12 @@ int wmain(int argc, wchar_t **argv)
     GetEnvironmentVariableW(L"WINDOWSLOADER_GPU", gpu, 16);
     if (_wcsicmp(gpu, L"default"))
         SetEnvironmentVariableW(L"SHIM_MCCOMPAT", L"0x800000001");
+    // The known copy of Need for Speed Heat Takedown is patched for another loader (Unity Doorstop, a
+    // winhttp.dll beside it): its patches take the controls away from the emulated boards. Its own
+    // switch, read as it loads; another game may need its patches
+    const WlKnownGame *known = wl_known_game(gamePath, NULL);
+    if (known && !strcmp(known->name, "nfsheat"))
+        SetEnvironmentVariableW(L"DOORSTOP_DISABLE", L"TRUE");
 
     static wchar_t cmd[CMDLINE_MAX];
     cmd[0] = 0;

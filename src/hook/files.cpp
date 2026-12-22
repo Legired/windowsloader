@@ -721,6 +721,11 @@ void wl_files_write_dir(void)
 // the path is left alone
 static int overlay_path(const wchar_t *path, wchar_t *full, wchar_t *over)
 {
+    // Mono gives its folders in the \\?\ form even when they are short: the same folder as without it
+    // ("\\?\C:" alone is the volume, left alone)
+    int extended = path && !wcsncmp(path, L"\\\\?\\", 4) && iswalpha(path[4]) && path[5] == L':' && path[6] == L'\\';
+    if (extended)
+        path += 4;
     if (!g_writeGame[0] || !path || !path[0] || (path[0] == L'\\' && path[1] == L'\\' && (path[2] == L'.' || path[2] == L'?')))
         return 0;
     DWORD fn = GetFullPathNameW(path, WL_PATH, full, NULL);
@@ -760,6 +765,14 @@ static int overlay_path(const wchar_t *path, wchar_t *full, wchar_t *over)
             wcscpy_s(over, WL_PATH, lng);
         else if (over[0] == L'\\' && over[1] == L'\\' && over[2] != L'?' && swprintf(lng, WL_PATH, L"\\\\?\\UNC\\%s", over + 2) > 0)
             wcscpy_s(over, WL_PATH, lng);
+    }
+    // A long one opens in place in that form only
+    if (extended && fn >= MAX_PATH)
+    {
+        if (fn + 4 >= WL_PATH)
+            return 0;
+        memmove(full + 4, full, (fn + 1) * sizeof *full);
+        memcpy(full, L"\\\\?\\", 4 * sizeof *full);
     }
     return 1;
 }
@@ -1341,9 +1354,17 @@ static HANDLE open_vdev(const WlVirtualDevice *device, const char *path, const v
 {
     HANDLE h = wl_vdev_open(device);
     char where[128];
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        DWORD err = GetLastError();
+        static int logged;
+        if (logged++ < 20)
+            wl_log("CreateFile \"%s\" -> error %lu (emulated, open already) [%s]", path, err, wl_where(caller, where, sizeof where));
+        SetLastError(err);
+        return h;
+    }
     wl_log("CreateFile \"%s\" -> %p (emulated) [%s]", path, h, wl_where(caller, where, sizeof where));
-    if (h != INVALID_HANDLE_VALUE)
-        wl_dev_track(h, path);
+    wl_dev_track(h, path);
     return h;
 }
 
@@ -2487,6 +2508,86 @@ static BOOL WINAPI hMoveFileExW(LPCWSTR from, LPCWSTR to, DWORD flags)
     return refused(from, "MoveFile") || (to && refused(to, "MoveFile")) ? FALSE : oMoveFileExW(from, to, flags);
 }
 
+// A file put in another's place (Unity's Mono saves so: a temporary file, then File.Replace): both in
+// the write folder, the first place's copied there first; the replacement, which goes away, never
+// taken out of the game's folder
+static int replace_over(const wchar_t *replaced, const wchar_t *replacement, const wchar_t *backup, DWORD flags, BOOL *done)
+{
+    wchar_t full[WL_PATH], over[WL_PATH], destBuf[WL_PATH], sourceBuf[WL_PATH], backupBuf[WL_PATH];
+    if (!g_writeGame[0] || !replaced || !replacement)
+        return 0;
+    int fromOver = overlay_path(replacement, full, over);
+    const wchar_t *dest = ov_write(replaced, 1, destBuf);
+    if (!fromOver && dest == replaced)
+        return 0;
+    DWORD first = fromOver ? attributes(full) : INVALID_FILE_ATTRIBUTES;
+    int file = first != INVALID_FILE_ATTRIBUTES && !is_dir(first);
+    int inPlace = file && !gone_has(full) && attributes(over) == INVALID_FILE_ATTRIBUTES;
+    const wchar_t *source = inPlace ? ov_write(replacement, 1, sourceBuf) : fromOver ? over : replacement;
+    const wchar_t *bak = backup ? ov_write(backup, 0, backupBuf) : NULL;
+    if (refused(dest, "ReplaceFile") || refused(source, "ReplaceFile") || (bak && refused(bak, "ReplaceFile")))
+    {
+        *done = FALSE;
+        return 1;
+    }
+    wl_busy_enter();
+    *done = ReplaceFileW(dest, source, bak, flags, NULL, NULL);
+    DWORD err = GetLastError();
+    wl_busy_leave();
+    // The replacement's first place, still there: gone to the game, as a file moved away is
+    if (*done && file && !gone_has(full))
+        gone_add(full);
+    static volatile LONG logged;
+    if (file_event() && InterlockedIncrement(&logged) <= 50)
+    {
+        char u[WL_PATH * 2], v[WL_PATH * 2];
+        wl_log("ReplaceFile \"%s\" by \"%s\" -> %s", wl_u8(dest, u, sizeof u), wl_u8(source, v, sizeof v), *done ? "ok" : "failed");
+    }
+    SetLastError(err);
+    return 1;
+}
+
+// Every caller's, Windows' own DLLs included: .NET's File.Replace is one, its temporary file made
+// in the write folder by CreateFile
+static BOOL(WINAPI *oReplaceFileW)(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPVOID, LPVOID);
+static int replace_refused(const wchar_t *replaced, const wchar_t *replacement, const wchar_t *backup)
+{
+    return (replaced && refused(replaced, "ReplaceFile")) || (replacement && refused(replacement, "ReplaceFile")) ||
+           (backup && refused(backup, "ReplaceFile"));
+}
+
+static BOOL replace_w(LPCWSTR replaced, LPCWSTR replacement, LPCWSTR backup, DWORD flags, LPVOID exclude, LPVOID reserved)
+{
+    wchar_t r1[MAX_PATH * 2], r2[MAX_PATH * 2], r3[MAX_PATH * 2];
+    replaced = redirW(replaced, r1, MAX_PATH * 2);
+    replacement = redirW(replacement, r2, MAX_PATH * 2);
+    backup = backup ? redirW(backup, r3, MAX_PATH * 2) : NULL;
+    BOOL done;
+    if (replace_over(replaced, replacement, backup, flags, &done))
+        return done;
+    return replace_refused(replaced, replacement, backup) ? FALSE : oReplaceFileW(replaced, replacement, backup, flags, exclude, reserved);
+}
+
+static BOOL WINAPI hReplaceFileW(LPCWSTR replaced, LPCWSTR replacement, LPCWSTR backup, DWORD flags, LPVOID exclude, LPVOID reserved)
+{
+    if (wl_busy())
+        return replace_refused(replaced, replacement, backup) ? FALSE : oReplaceFileW(replaced, replacement, backup, flags, exclude, reserved);
+    return replace_w(replaced, replacement, backup, flags, exclude, reserved);
+}
+
+static BOOL(WINAPI *oReplaceFileA)(LPCSTR, LPCSTR, LPCSTR, DWORD, LPVOID, LPVOID);
+static BOOL WINAPI hReplaceFileA(LPCSTR replaced, LPCSTR replacement, LPCSTR backup, DWORD flags, LPVOID exclude, LPVOID reserved)
+{
+    wchar_t w1[WL_PATH], w2[WL_PATH], w3[WL_PATH];
+    if (!replaced || !replacement || !to_wide(replaced, w1) || !to_wide(replacement, w2) || (backup && !to_wide(backup, w3)))
+        return refusedA(replaced, "ReplaceFile") || refusedA(replacement, "ReplaceFile") || (backup && refusedA(backup, "ReplaceFile"))
+                   ? FALSE
+                   : oReplaceFileA(replaced, replacement, backup, flags, exclude, reserved);
+    if (wl_busy())
+        return replace_refused(w1, w2, backup ? w3 : NULL) ? FALSE : oReplaceFileA(replaced, replacement, backup, flags, exclude, reserved);
+    return replace_w(w1, w2, backup ? w3 : NULL, flags, exclude, reserved);
+}
+
 static BOOL(WINAPI *oMoveFileA)(LPCSTR, LPCSTR);
 static BOOL WINAPI hMoveFileA(LPCSTR from, LPCSTR to)
 {
@@ -2641,6 +2742,8 @@ static WlHook g_hooks[] = {
     WL_HOOK(L"kernel32.dll", MoveFileW),
     WL_HOOK(L"kernel32.dll", MoveFileExA),
     WL_HOOK(L"kernel32.dll", MoveFileExW),
+    WL_HOOK(L"kernel32.dll", ReplaceFileA),
+    WL_HOOK(L"kernel32.dll", ReplaceFileW),
     WL_HOOK(L"kernel32.dll", SetCurrentDirectoryA),
     WL_HOOK(L"kernel32.dll", CreateFileA),
     WL_HOOK(L"kernel32.dll", CreateFileW),

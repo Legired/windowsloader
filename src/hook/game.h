@@ -28,6 +28,7 @@ int wl_game_thrilldrive4(const wchar_t *exePath, const char **name, const char *
 int wl_game_globalvr(const wchar_t *exePath, const char **name, const char **title);       // Global VR (NASCAR's race: NASCAR_GVR.exe; Need for Speed Underground's)
 int wl_game_triotech(const wchar_t *exePath, const char **name, const char **title); // Trio Tech PC (Wasteland Racers 2071)
 int wl_game_namco(const wchar_t *exePath, const char **name, const char **title);    // Namco System ES3 (Mario Kart Arcade GP DX), ES3X (Wangan Midnight 5 and 6, x64)
+int wl_game_adrenaline(const wchar_t *exePath, const char **name, const char **title); // Adrenaline Amusements PC (Need for Speed Heat Takedown, x64)
 int wl_game_unis(const wchar_t *exePath, const char **name, const char **title);     // UNIS PC (Crazy Ride, x64; Crazy Speed)
 int wl_game_alls(const wchar_t *exePath, const char **name, const char **title);     // Sega ALLS (SWDC, x64: amdaemon and the game)
 void wl_allnet_start(unsigned gateway); // allnet.cpp, in amdaemon: ALL.Net and the title server on this PC (gateway 0xC0A8AC01: 192.168.172.1)

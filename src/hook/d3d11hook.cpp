@@ -21,8 +21,9 @@
 #include <stdlib.h>
 #include <d3d11.h>
 #include <d3d10.h>
-#include <dxgi1_2.h>
+#include <dxgi1_4.h>
 #include <dwmapi.h>
+#include <psapi.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -31,6 +32,7 @@
 #include "hooks.h"
 #include "log.h"
 #include "menu.h"
+#include "settings.h"
 #include "vscreen.h"
 
 enum
@@ -44,6 +46,12 @@ enum
     SLOT_ADAPTER_ENUMOUTPUTS = 7,
     SLOT_DEVICE_CREATEBUFFER = 3,
     SLOT_DEVICE_CREATETEXTURE2D = 5,
+    SLOT_DEVICE_CREATEVERTEXSHADER = 12,
+    SLOT_DEVICE_CREATEGEOMETRYSHADER = 13,
+    SLOT_DEVICE_CREATEPIXELSHADER = 15,
+    SLOT_DEVICE_CREATEHULLSHADER = 16,
+    SLOT_DEVICE_CREATEDOMAINSHADER = 17,
+    SLOT_DEVICE_CREATECOMPUTESHADER = 18,
 };
 
 // What the resources the game has made take, by usage (default, immutable, dynamic, staging), those
@@ -101,6 +109,328 @@ static HRESULT STDMETHODCALLTYPE hCreateBuffer(ID3D11Device *dev, const D3D11_BU
     return hr;
 }
 
+// A frame over 100 ms has two usual causes the log cannot otherwise tell apart: the driver compiling
+// a shader the game makes the first time it needs it, and the managed runtime's garbage collection
+// (Mono: Unity). Each is timed, added up between two frames and given with the slow frame.
+static double qpc_ms(LONGLONG ticks)
+{
+    static LARGE_INTEGER f;
+    if (!f.QuadPart)
+        QueryPerformanceFrequency(&f);
+    return (double)ticks * 1000.0 / (double)f.QuadPart;
+}
+
+static LONGLONG qpc_now(void)
+{
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return c.QuadPart;
+}
+
+// [Display] FRAME_STATS: what follows costs a little at each frame, and holds the game's threads for
+// a moment in a slow one: only when asked
+static int frame_stats(void)
+{
+    static int on = -1;
+    if (on < 0)
+        on = wl_settings_get_bool("Display", "FRAME_STATS", 0) != 0;
+    return on;
+}
+
+static volatile LONGLONG g_shaderTicks, g_gcTicks;
+static volatile LONG g_shaderCount, g_gcCount;
+static volatile LONG g_shaderLogged, g_gcLogged; // apart: a loading's shaders leave the collections their lines
+
+// One slow shader or collection logged as it happens: which kind, against the frame that waits for it
+static void timed(volatile LONGLONG *ticks, volatile LONG *count, volatile LONG *logged, LONGLONG took, const char *what)
+{
+    InterlockedExchangeAdd64(ticks, took);
+    InterlockedIncrement(count);
+    const double ms = qpc_ms(took);
+    if (ms >= 50 && InterlockedIncrement(logged) <= 50)
+        wl_log("frame time: %s took %.0f ms (thread %lu)", what, ms, GetCurrentThreadId());
+}
+
+// Every shader kind but the geometry shader with stream output has this shape
+typedef HRESULT(STDMETHODCALLTYPE *CreateShaderFn)(ID3D11Device *, const void *, SIZE_T, ID3D11ClassLinkage *, void **);
+static CreateShaderFn oCreateShader[6];
+static const char *const SHADER_KIND[6] = {"a vertex shader", "a geometry shader", "a pixel shader", "a hull shader", "a domain shader",
+                                          "a compute shader"};
+
+template <int K> static HRESULT STDMETHODCALLTYPE hCreateShader(ID3D11Device *dev, const void *code, SIZE_T len, ID3D11ClassLinkage *link, void **out)
+{
+    const LONGLONG t0 = qpc_now();
+    HRESULT hr = oCreateShader[K](dev, code, len, link, out);
+    timed(&g_shaderTicks, &g_shaderCount, &g_shaderLogged, qpc_now() - t0, SHADER_KIND[K]);
+    return hr;
+}
+
+// Mono's profiler interface (mono/metadata/profiler.h): a profiler made once the runtime runs gets
+// the collections from then on. Unity's incremental Boehm collector gives no start and end of a
+// collection, only the game's threads stopped and started again: what the game waits for
+enum
+{
+    MONO_GC_EVENT_PRE_STOP_WORLD = 6,
+    MONO_GC_EVENT_POST_START_WORLD = 9,
+};
+typedef void *(*MonoProfilerCreateFn)(void *);
+typedef void (*MonoGcEventFn)(void *, int, unsigned, int);
+typedef void (*MonoSetGcEventFn)(void *, MonoGcEventFn);
+static LONGLONG g_gcStart;
+
+static void gc_event(void *, int event, unsigned, int)
+{
+    if (event == MONO_GC_EVENT_PRE_STOP_WORLD)
+        g_gcStart = qpc_now();
+    else if (event == MONO_GC_EVENT_POST_START_WORLD && g_gcStart)
+    {
+        timed(&g_gcTicks, &g_gcCount, &g_gcLogged, qpc_now() - g_gcStart, "a garbage collection");
+        g_gcStart = 0;
+    }
+}
+
+// Asked at each 10 s line until Mono is there
+static void watch_mono_gc(void)
+{
+    static int done;
+    if (done)
+        return;
+    HMODULE m = GetModuleHandleW(L"mono-2.0-bdwgc.dll");
+    if (!m)
+        m = GetModuleHandleW(L"mono-2.0-sgen.dll");
+    if (!m)
+        return;
+    done = 1;
+    MonoProfilerCreateFn create = (MonoProfilerCreateFn)GetProcAddress(m, "mono_profiler_create");
+    MonoSetGcEventFn set = (MonoSetGcEventFn)GetProcAddress(m, "mono_profiler_set_gc_event_callback");
+    static char profiler; // Mono's MonoProfiler is the caller's own: nothing in it
+    void *handle = create && set ? create(&profiler) : NULL;
+    if (handle)
+        set(handle, gc_event);
+    wl_log("frame time: Mono's garbage collection pauses %s", handle ? "timed" : "not timed (no profiler interface)");
+}
+
+// Neither may explain a slow frame: where the presenting thread and the window's are is then read
+// every 40 ms while it lasts, and logged once it is over. All the threads' list is too slow for a
+// frame of 300 ms: asked once a slow frame, for what the two wait for
+#define SLOW_FIRST_MS 120
+#define SLOW_STEP_MS 40
+#define SLOW_SAMPLES 8
+#define SLOW_CALLS 24
+#define SLOW_REPORTS 5 // a minute: a loading does not use up those of a race
+
+// Mono names its methods to its own threads only, and its garbage collector stops those. One of them
+// that holds other threads could hold the collector's while it is stopped by it, neither ever going
+// on: the calls are named by a thread apart, which holds none. It lasts one report: Mono's detach
+// leaves the thread to the collector, only its end takes it away
+static struct
+{
+    void *(*root)(void);
+    void *(*attach)(void *);
+    void (*detach)(void *);
+    char *(*pmip)(void *);
+    void (*release)(void *);
+} g_mono;
+
+static void *mono_enter(void)
+{
+    if (!g_mono.root)
+    {
+        HMODULE m = GetModuleHandleW(L"mono-2.0-bdwgc.dll");
+        if (!m)
+            return NULL;
+        g_mono.attach = (void *(*)(void *))GetProcAddress(m, "mono_thread_attach");
+        g_mono.detach = (void (*)(void *))GetProcAddress(m, "mono_thread_detach");
+        g_mono.pmip = (char *(*)(void *))GetProcAddress(m, "mono_pmip");
+        g_mono.release = (void (*)(void *))GetProcAddress(m, "mono_free");
+        if (!g_mono.attach || !g_mono.detach || !g_mono.pmip || !g_mono.release)
+            return NULL;
+        g_mono.root = (void *(*)(void))GetProcAddress(m, "mono_get_root_domain");
+    }
+    void *domain = g_mono.root ? g_mono.root() : NULL;
+    return domain ? g_mono.attach(domain) : NULL;
+}
+
+// A call for the log: compiled by Mono (named: the thread is Mono's now), it is in no module
+static const char *call_name(int named, void *call, char *buf, size_t size)
+{
+    HMODULE m = NULL;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)call, &m))
+        return wl_where(call, buf, size);
+    char *name = named ? g_mono.pmip(call) : NULL;
+    if (!name)
+        return wl_where(call, buf, size);
+    const char *from = name;
+    while (*from == ' ')
+        from++;
+    snprintf(buf, size, "%s", from);
+    g_mono.release(name);
+    // "Class:Method (args) + 0x12 (start end) [domain]": the method is enough
+    char *end = strstr(buf, " + 0x");
+    if (end)
+        *end = 0;
+    end = strstr(buf, " (");
+    if (end)
+        *end = 0;
+    return buf;
+}
+
+static volatile LONGLONG g_lastPresentTick; // the last frame's end, moved by the time the menu was open
+static volatile LONG g_framesDone;
+static volatile LONG g_inPresent;
+static volatile LONG g_presentThread;
+static volatile LONG g_inMenu; // from the menu's opening to the game going on, its sound back
+
+typedef struct
+{
+    double ms;
+    int inPresent, n[2];
+    void *calls[2][SLOW_CALLS];
+} SlowSample;
+
+static SlowSample g_slow[SLOW_SAMPLES];
+static int g_slowCount;
+
+static DWORD WINAPI log_slow_samples(LPVOID)
+{
+    const SlowSample *const s = g_slow;
+    const int count = g_slowCount;
+    static const char *const who[2] = {"presenting", "window's"};
+    void *mono = mono_enter();
+    for (int k = 0; k < count; k++)
+        for (int i = 0; i < 2; i++)
+        {
+            char line[1700], where[128]; // within what the log takes in a line
+            int len = 0;
+            line[0] = 0;
+            for (int j = 0; j < s[k].n[i] && len < (int)sizeof line - 135; j++)
+                len += snprintf(line + len, sizeof line - len, "%s%s", j ? " < " : "", call_name(mono != NULL, s[k].calls[i][j], where, sizeof where));
+            if (len)
+                wl_log("frame time:   at %.0f ms, %s Present, the %s thread: %s", s[k].ms, s[k].inPresent ? "in" : "outside", who[i], line);
+        }
+    if (mono)
+        g_mono.detach(mono);
+    return 0;
+}
+
+static DWORD WINAPI slow_frame_watch(LPVOID)
+{
+    SlowSample *const s = g_slow;
+    HANDLE t[2] = {NULL, NULL};
+    DWORD id[2] = {0, 0};
+    LONG seen = 0;
+    int count = 0, reports = 0;
+    ULONGLONG minute = GetTickCount64();
+    for (;;)
+    {
+        Sleep(10);
+        const LONG done = g_framesDone;
+        if (done != seen)
+        {
+            if (count)
+            {
+                g_slowCount = count;
+                HANDLE namer = CreateThread(NULL, 0, log_slow_samples, NULL, 0, NULL);
+                if (namer)
+                {
+                    WaitForSingleObject(namer, INFINITE);
+                    CloseHandle(namer);
+                }
+            }
+            count = 0;
+            seen = done;
+            continue;
+        }
+        if (GetTickCount64() - minute >= 60000)
+        {
+            minute = GetTickCount64();
+            reports = 0;
+        }
+        if (g_inMenu || count == SLOW_SAMPLES || (!count && reports == SLOW_REPORTS))
+            continue;
+        const double ms = qpc_ms(qpc_now() - InterlockedCompareExchange64(&g_lastPresentTick, 0, 0));
+        if (ms < SLOW_FIRST_MS + count * SLOW_STEP_MS)
+            continue;
+        if (!count)
+        {
+            // The game may present from another thread than at its start (a loading's), or change windows
+            HWND wnd = wl_display_hwnd();
+            const DWORD owner = wnd ? GetWindowThreadProcessId(wnd, NULL) : 0;
+            DWORD now[2] = {(DWORD)g_presentThread, owner};
+            if (now[1] == now[0])
+                now[1] = 0;
+            for (int i = 0; i < 2; i++)
+                if (now[i] != id[i])
+                {
+                    if (t[i])
+                        CloseHandle(t[i]);
+                    id[i] = now[i];
+                    t[i] = now[i] ? OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, now[i]) : NULL;
+                }
+            wl_log("frame time: no frame for %.0f ms: thread %lu presents, thread %lu has the window (0: not known)", ms, id[0], owner);
+            reports++;
+        }
+        s[count].ms = ms;
+        s[count].inPresent = g_inPresent != 0;
+        for (int i = 0; i < 2; i++)
+            s[count].n[i] = t[i] ? wl_crash_thread_calls(t[i], s[count].calls[i], SLOW_CALLS) : 0;
+        if (!count++)
+            wl_crash_log_threads();
+    }
+}
+
+// What the process did since the last call: its CPU time, its page faults, what it read
+typedef struct
+{
+    double cpuMs;
+    unsigned faults;
+    unsigned long long readKB;
+} Spent;
+
+static Spent spent_since_last(void)
+{
+    static ULONGLONG lastCpu, lastRead;
+    static DWORD lastFaults;
+    FILETIME c, e, k, u;
+    PROCESS_MEMORY_COUNTERS m;
+    IO_COUNTERS io;
+    ULONGLONG cpu = lastCpu, read = lastRead;
+    DWORD faults = lastFaults;
+    if (GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u))
+        cpu = ((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime);
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof m))
+        faults = m.PageFaultCount;
+    if (GetProcessIoCounters(GetCurrentProcess(), &io))
+        read = io.ReadTransferCount;
+    Spent s = {(double)(cpu - lastCpu) / 10000.0, faults - lastFaults, (read - lastRead) >> 10};
+    lastCpu = cpu;
+    lastFaults = faults;
+    lastRead = read;
+    return s;
+}
+
+// The graphics memory the game holds against what Windows leaves it: over it, textures move to the
+// PC's memory and back
+static void log_video_memory(IDXGISwapChain *sc)
+{
+    IDXGIDevice *dx = NULL;
+    IDXGIAdapter *ad = NULL;
+    IDXGIAdapter3 *ad3 = NULL;
+    DXGI_QUERY_VIDEO_MEMORY_INFO own, shared;
+    if (SUCCEEDED(sc->GetDevice(__uuidof(IDXGIDevice), (void **)&dx)) && SUCCEEDED(dx->GetAdapter(&ad)) &&
+        SUCCEEDED(ad->QueryInterface(__uuidof(IDXGIAdapter3), (void **)&ad3)) &&
+        SUCCEEDED(ad3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &own)) &&
+        SUCCEEDED(ad3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &shared)))
+        wl_log("frame time: graphics memory %llu MB used of %llu MB, %llu MB in the PC's", own.CurrentUsage >> 20, own.Budget >> 20,
+               shared.CurrentUsage >> 20);
+    if (ad3)
+        ad3->Release();
+    if (ad)
+        ad->Release();
+    if (dx)
+        dx->Release();
+}
+
 static void hook_device(ID3D11Device *dev)
 {
     static int done;
@@ -110,6 +440,14 @@ static void hook_device(ID3D11Device *dev)
     void **vt = *(void ***)dev;
     wl_hook_code(vt[SLOT_DEVICE_CREATETEXTURE2D], (void *)hCreateTexture2D, (void **)&oCreateTexture2D, "ID3D11Device::CreateTexture2D");
     wl_hook_code(vt[SLOT_DEVICE_CREATEBUFFER], (void *)hCreateBuffer, (void **)&oCreateBuffer, "ID3D11Device::CreateBuffer");
+    if (!frame_stats())
+        return;
+    wl_hook_code(vt[SLOT_DEVICE_CREATEVERTEXSHADER], (void *)hCreateShader<0>, (void **)&oCreateShader[0], "ID3D11Device::CreateVertexShader");
+    wl_hook_code(vt[SLOT_DEVICE_CREATEGEOMETRYSHADER], (void *)hCreateShader<1>, (void **)&oCreateShader[1], "ID3D11Device::CreateGeometryShader");
+    wl_hook_code(vt[SLOT_DEVICE_CREATEPIXELSHADER], (void *)hCreateShader<2>, (void **)&oCreateShader[2], "ID3D11Device::CreatePixelShader");
+    wl_hook_code(vt[SLOT_DEVICE_CREATEHULLSHADER], (void *)hCreateShader<3>, (void **)&oCreateShader[3], "ID3D11Device::CreateHullShader");
+    wl_hook_code(vt[SLOT_DEVICE_CREATEDOMAINSHADER], (void *)hCreateShader<4>, (void **)&oCreateShader[4], "ID3D11Device::CreateDomainShader");
+    wl_hook_code(vt[SLOT_DEVICE_CREATECOMPUTESHADER], (void *)hCreateShader<5>, (void **)&oCreateShader[5], "ID3D11Device::CreateComputeShader");
 }
 
 static void log_desc(const char *what, const DXGI_SWAP_CHAIN_DESC *d)
@@ -514,13 +852,39 @@ static HRESULT STDMETHODCALLTYPE hPresent(IDXGISwapChain *sc, UINT sync, UINT fl
 {
     static unsigned frames, lastFrames;
     static ULONGLONG lastTick;
+    static LONGLONG lastPresent;
+    const LONGLONG menuStart = qpc_now();
+    InterlockedExchange(&g_inMenu, 1);
     if (is_d3d10(sc))
         wl_menu_present10(sc, present_out); // Tab: the menu runs here until it is closed
     else
         wl_menu_present11(sc, present_out);
+    // The time the menu was open is not the frame's
+    const LONGLONG menuTicks = qpc_now() - menuStart;
+    if (lastPresent)
+    {
+        lastPresent += menuTicks;
+        InterlockedExchangeAdd64(&g_lastPresentTick, menuTicks);
+    }
+    InterlockedExchange(&g_inMenu, 0);
     wl_d3d11_take_pending_shot(sc);
+    const LONGLONG destStart = qpc_now();
     wl_display_dest(); // F11, Alt+Enter, the mode chosen in the menu
+    const LONGLONG presentStart = qpc_now();
+    static double ownMs, ownLongest; // windowsloader's own part, in the 10 s
+    static unsigned ownSlow;
+    if (frame_stats())
+    {
+        const double ms = qpc_ms(presentStart - destStart);
+        ownMs += ms;
+        ownSlow += ms > 10;
+        if (ms > ownLongest)
+            ownLongest = ms;
+    }
+    InterlockedExchange(&g_inPresent, 1);
     HRESULT hr = present_out(sc, sync, flags);
+    InterlockedExchange(&g_inPresent, 0);
+    const double presentMs = qpc_ms(qpc_now() - presentStart);
     wl_frame_presented();
 
     // Occluded (the window hidden or the screen locked): DXGI draws nothing until it is shown again
@@ -531,6 +895,44 @@ static HRESULT STDMETHODCALLTYPE hPresent(IDXGISwapChain *sc, UINT sync, UINT fl
         lastHr = hr;
     }
     ULONGLONG now = GetTickCount64();
+    // A freeze of a few hundred ms is lost in the 10 s mean: the frames over 100 ms, each when it
+    // happens (at most 20 a period, a loading screen makes many), and the longest of the period
+    static double longest;
+    static unsigned hitches, logged;
+    const LONGLONG pc = qpc_now();
+    const double frameMs = lastPresent ? qpc_ms(pc - lastPresent) : 0;
+    const int slow = frameMs > 100 && ++hitches <= 20 && logged < 2000; // a game kept slow for hours: the log bounded
+    logged += slow;
+    if (slow && logged == 2000)
+        wl_log("DXGI Present: 2000 frames over 100 ms written, the next ones are only counted");
+    if (frameMs > longest)
+        longest = frameMs;
+    if (slow)
+        wl_log("DXGI Present: frame %u took %.0f ms", frames, frameMs);
+    if (frame_stats())
+    {
+        // Since the frame before: what the game waited for, or did meanwhile on its other threads
+        const LONG shaders = InterlockedExchange(&g_shaderCount, 0), gcs = InterlockedExchange(&g_gcCount, 0);
+        const double shaderMs = qpc_ms(InterlockedExchange64(&g_shaderTicks, 0)), gcMs = qpc_ms(InterlockedExchange64(&g_gcTicks, 0));
+        const Spent s = spent_since_last();
+        if (slow)
+        {
+            wl_log("frame time:   window work %.0f ms, Present %.0f ms, process CPU %.0f ms, page faults %u, read %llu KB; shaders made %ld, %.0f ms; garbage collection "
+                   "pauses %ld, %.0f ms",
+                   qpc_ms(presentStart - destStart), presentMs, s.cpuMs, s.faults, s.readKB, shaders, shaderMs, gcs, gcMs);
+            log_video_memory(sc);
+        }
+    }
+    lastPresent = pc;
+    InterlockedExchange64(&g_lastPresentTick, qpc_now());
+    InterlockedIncrement(&g_framesDone);
+    if (frame_stats())
+    {
+        InterlockedExchange(&g_presentThread, (LONG)GetCurrentThreadId());
+        HANDLE watch = frames ? NULL : CreateThread(NULL, 0, slow_frame_watch, NULL, 0, NULL);
+        if (watch)
+            CloseHandle(watch);
+    }
     if (!frames++)
     {
         lastTick = now;
@@ -551,6 +953,14 @@ static HRESULT STDMETHODCALLTYPE hPresent(IDXGISwapChain *sc, UINT sync, UINT fl
     }
     else if (now - lastTick >= 10000)
     {
+        if (frame_stats())
+        {
+            watch_mono_gc();
+            log_video_memory(sc);
+            wl_log("frame time: windowsloader's window work before Present: %.0f ms in all, longest %.0f ms, %u over 10 ms", ownMs, ownLongest, ownSlow);
+            ownMs = ownLongest = 0;
+            ownSlow = 0;
+        }
         // A 32-bit game short of address space fails its allocations: what holds it, by kind
         unsigned long long kinds[3] = {0, 0, 0}, largestFree = 0;
         MEMORY_BASIC_INFORMATION mbi;
@@ -563,8 +973,11 @@ static HRESULT STDMETHODCALLTYPE hPresent(IDXGISwapChain *sc, UINT sync, UINT fl
             if ((const char *)mbi.BaseAddress + mbi.RegionSize < (const char *)mbi.BaseAddress)
                 break;
         }
-        wl_log("DXGI Present: %u frames, %.1f fps; address space: images %llu MB, mapped %llu MB, private %llu MB, largest free %llu MB",
-               frames, (frames - lastFrames) * 1000.0 / (double)(now - lastTick), kinds[0] >> 20, kinds[1] >> 20, kinds[2] >> 20, largestFree >> 20);
+        wl_log("DXGI Present: %u frames, %.1f fps, longest %.0f ms, %u over 100 ms; address space: images %llu MB, mapped %llu MB, private %llu MB, largest free %llu MB",
+               frames, (frames - lastFrames) * 1000.0 / (double)(now - lastTick), longest, hitches, kinds[0] >> 20, kinds[1] >> 20, kinds[2] >> 20,
+               largestFree >> 20);
+        longest = 0;
+        hitches = 0;
         wl_log("  resources: default %ld (%lld MB), immutable %ld (%lld MB), dynamic %ld (%lld MB), staging %ld (%lld MB)", g_resCount[0],
                g_resBytes[0] >> 20, g_resCount[1], g_resBytes[1] >> 20, g_resCount[2], g_resBytes[2] >> 20, g_resCount[3], g_resBytes[3] >> 20);
         lastFrames = frames;

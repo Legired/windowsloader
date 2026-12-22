@@ -390,6 +390,13 @@ To decide:
 - **SnoCross**
   - Bug: a crash in Windows' heap seen once in a link.
 - **Dirty Drivin'**
+  - To check: the brake in a linked race (good alone on a cabinet, as the race's start without the push to the left).
+  - Vibrations: on a direct drive wheel, 50 % is enough (`FFB_RUMBLE`); those felt in the air are the game's own, its
+    Air Engine Rumble. The direction is right on a mirrored track, and in the service menu's wheel test after one.
+  - The picture's size when started from a front end: 680x384 instead of 1360x768 most times up to 20261220-3. The front
+    end came back in front for a moment, CreateDevice answered "device lost" and the game fell back to its window's
+    size; the device is asked again since: 1360x768 in ten starts out of ten on a cabinet, eight of them refused once.
+    To check: another Direct3D 9 game, all of them go through it.
   - Limit: CRANK FORWARD only comes from the cabinet's own board.
 - **Batman**
   - Corrected, confirmed by the user who saw it: the picture in the top left corner, on a screen without
@@ -442,11 +449,22 @@ To decide:
     is), the wheel's direction.
   - Not done: the cabinet's menu, its database and its coins; the choice of track and car in Need for Speed.
   - Limit: NASCAR's fantasy tracks are refused by the race started alone.
+- **Need for Speed Heat Takedown**
+  - Not checked: a game played by hand on a cabinet (races there with the wheel simulated); the strength and the
+    direction of the forces on a wheel (`steering_forces`, estimates); the end of a race; the sound, whose mix is low
+    (made for the cabinet's amplifier).
+  - Not done: the link (Photon, whose server program is not in the copy) and the players' camera.
+  - Freezes of about 350 ms in some races on a cabinet, not explained: in the two measured, no shader made nor
+    garbage collection of Mono's, no file opened just before. None in the last four races: `[Display] FRAME_STATS` =
+    true logs where the game's threads are during the next one. The first race after the PC starts also freezes for
+    up to 1.8 s, its files read from the disk; read once before, it no longer does.
+  - The frame rate on a cabinet's PC: 14 to 48 in a race in 1920x1080, 27 to 57 in 1280x720. If it is too short, a
+    lower resolution for the 3D picture alone (HDRP's dynamic resolution, as openarcadeloader does) keeps the texts sharp.
 
 ### Games asked for, not started
 
 They need a copy of the game: Wangan Midnight Maximum Tune 6R and 6RR; Chase Chase Jokers; Mighty Moto; Big Foot
-Crush; Need for Speed GT, Carbon and Heat Takedown; Twisted; Redline Rampage; Hot Wheels (King of the Road and
+Crush; Need for Speed GT and Carbon; Twisted; Redline Rampage; Hot Wheels (King of the Road and
 Victory Lap); Re-Volt; Sega Rally 2; Arctic Thunder and Ultimate Arctic Thunder; Hydro Thunder; Offroad Thunder;
 Pop Moto; Senninha GP; Extreme Off Road; Radikal Bikers; Ballistics; Photo Finish Racing; Super Alpine Racer;
 X-Games Snowboarder.

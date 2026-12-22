@@ -1378,6 +1378,12 @@ static void not_the_game(HRESULT hr, IDirect3DDevice9 *dev)
     }
 }
 
+// A windowed device has no full screen of its own to lose: its refusal is about the program in front
+static int refused_in_front(HRESULT hr, const D3DPRESENT_PARAMETERS *pp)
+{
+    return hr == D3DERR_NOTAVAILABLE || (hr == D3DERR_DEVICELOST && pp->Windowed);
+}
+
 static HRESULT(STDMETHODCALLTYPE *oCreateDevice)(IDirect3D9 *, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS *, IDirect3DDevice9 **);
 static HRESULT STDMETHODCALLTYPE hCreateDevice(IDirect3D9 *d3d, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD behavior, D3DPRESENT_PARAMETERS *pp,
                                                IDirect3DDevice9 **out)
@@ -1414,11 +1420,11 @@ static HRESULT STDMETHODCALLTYPE hCreateDevice(IDirect3D9 *d3d, UINT adapter, D3
     wl_display_prepare(pp, focus);
     keep_tex0(NULL); // the previous device's, gone with it
     HRESULT hr = oCreateDevice(d3d, adapter, type, focus, behavior, pp, out);
-    // agent mode, another program's full screen in front: asked again for about a second, the game's window in front
-    if (hr == D3DERR_NOTAVAILABLE && wl_display_agent_front(focus ? focus : pp->hDeviceWindow))
-        for (int i = 0; i < 10 && hr == D3DERR_NOTAVAILABLE; i++)
+    // another program's full screen in front: asked again for about a second, the game's window in front
+    if (refused_in_front(hr, pp) && wl_display_refused_front(focus ? focus : pp->hDeviceWindow, hr == D3DERR_DEVICELOST))
+        for (int i = 0; i < 10 && refused_in_front(hr, pp); i++)
         {
-            wl_display_agent_wait();
+            wl_display_refused_wait();
             hr = oCreateDevice(d3d, adapter, type, focus, behavior, pp, out);
             wl_log("CreateDevice asked again -> 0x%08lx", hr);
         }
@@ -1473,11 +1479,11 @@ static HRESULT STDMETHODCALLTYPE hCreateDeviceEx(IDirect3D9Ex *d3d, UINT adapter
     wl_display_prepare(pp, focus);
     keep_tex0(NULL);
     HRESULT hr = oCreateDeviceEx(d3d, adapter, type, focus, behavior, pp, mode, out);
-    // agent mode, another program's full screen in front: asked again for about a second, the game's window in front
-    if (hr == D3DERR_NOTAVAILABLE && wl_display_agent_front(focus ? focus : pp->hDeviceWindow))
-        for (int i = 0; i < 10 && hr == D3DERR_NOTAVAILABLE; i++)
+    // another program's full screen in front: asked again for about a second, the game's window in front
+    if (refused_in_front(hr, pp) && wl_display_refused_front(focus ? focus : pp->hDeviceWindow, hr == D3DERR_DEVICELOST))
+        for (int i = 0; i < 10 && refused_in_front(hr, pp); i++)
         {
-            wl_display_agent_wait();
+            wl_display_refused_wait();
             hr = oCreateDeviceEx(d3d, adapter, type, focus, behavior, pp, mode, out);
             wl_log("CreateDeviceEx asked again -> 0x%08lx", hr);
         }

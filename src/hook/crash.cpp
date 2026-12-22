@@ -147,7 +147,7 @@ static void on_invalid_parameter(const wchar_t *expr, const wchar_t *func, const
 typedef LONG(NTAPI *NtQueryInformationThreadFn)(HANDLE, int, void *, ULONG, ULONG *);
 typedef HRESULT(WINAPI *GetThreadDescriptionFn)(HANDLE, PWSTR *);
 
-static unsigned g_fpu; // x86: the last read thread's x87 status word << 16 | tag word
+static __declspec(thread) unsigned g_fpu; // x86: for the thread that asks, the last read thread's x87 status word << 16 | tag word
 
 // The end of the readable memory that holds p, 0 when p's is not: a walk kept inside makes no fault,
 // which the game would see first with a handler of its own (Road Fighters 3D writes a report, and
@@ -247,6 +247,27 @@ static void log_calls(const char *prefix, void **calls, int n)
     wl_log("%s%s", prefix, n ? line : "(not read)");
 }
 
+// Taken while a thread is held. The program's end kills the other threads: one killed there would
+// leave the thread it holds, maybe the one that ends the program, held for good
+static SRWLOCK g_holding = SRWLOCK_INIT;
+static volatile LONG g_holdNone;
+
+// The wait is bounded: a thread held in a driver may never be read, and the program must end all the
+// same. The lock is not kept: the end may be asked twice, or crash, on this same thread
+void wl_crash_hold_no_thread(void)
+{
+    InterlockedExchange(&g_holdNone, 1);
+    for (int i = 0; i < 50; i++)
+    {
+        if (TryAcquireSRWLockExclusive(&g_holding))
+        {
+            ReleaseSRWLockExclusive(&g_holding);
+            return;
+        }
+        Sleep(10);
+    }
+}
+
 // The thread's calls, innermost first. It is held only while its registers are read: the walk,
 // done after, may read a running thread's stack moving under it, its faults caught.
 static int thread_calls(HANDLE t, void **calls, int max)
@@ -254,13 +275,22 @@ static int thread_calls(HANDLE t, void **calls, int max)
     CONTEXT c;
     memset(&c, 0, sizeof c);
     c.ContextFlags = CONTEXT_FULL | CONTEXT_FLOATING_POINT;
-    if (SuspendThread(t) == (DWORD)-1)
-        return 0;
-    BOOL ok = GetThreadContext(t, &c);
-    ResumeThread(t);
+    AcquireSRWLockExclusive(&g_holding);
+    BOOL ok = FALSE;
+    if (!g_holdNone && SuspendThread(t) != (DWORD)-1)
+    {
+        ok = GetThreadContext(t, &c);
+        ResumeThread(t);
+    }
+    ReleaseSRWLockExclusive(&g_holding);
     if (!ok)
         return 0;
     return walk_calls(c, calls, max);
+}
+
+int wl_crash_thread_calls(HANDLE thread, void **calls, int max)
+{
+    return thread_calls(thread, calls, max);
 }
 
 static void log_threads(void);

@@ -56,7 +56,8 @@
 // - Dirty Drivin' (2011, build 1.14, Direct3D 9): without its cabinet's hardware the game drives
 //   the truck from its developer keyboard: its steering and throttle floats are windowsloader's, START and
 //   the crank its Space, VIEW its V; the coins by the coin board's callback, test, service and
-//   the volume by its switches' latches.
+//   the volume by its switches' latches. Its cabinet has no brake pedal: the brake its physics
+//   know, which only a developer's gamepad gives, is windowsloader's.
 // - The RIO board behind libusb0 (Cars, 2012, its 4 GB build, Direct3D 9; Batman, 2013,
 //   Direct3D 11): one bus with the RIO (VID 0C70, PID 0780), every call succeeding, each read a
 //   type 2 packet made of windowsloader's inputs (the switches as 4-bit change counters, the analog values on
@@ -580,7 +581,7 @@ static unsigned char __cdecl motor_force(float f)
 }
 
 // ------------------------------------------------------------------------------
-// The lamps of The Fast and the Furious, its Drift and SuperCars, named in the menu as their Lamp
+// The lamps of The Fast and the Furious, its Drift, SuperCars and Dirty Drivin', named in the menu as their Lamp
 // Test menus name them, sent to the outputs: RawLamps and lamp0.. in the menu's order, each lamp's
 // own name beside (LampView1..., NOTES.md "Name the outputs"). SuperCars' lights have a brightness:
 // brightView1... 0-255, their LampView1... 1 from half of it on, as Super Bikes 2's (one only
@@ -2045,12 +2046,84 @@ static const Fix DD_FIXES[] = {
     {{0x4515ac, {0xd9, 0x04, 0x24, 0xd9, 0x59, 0x4c}, 6}, {0x90, 0x90, 0x90, 0x90, 0x90, 0x90}, 6},
 };
 
+// The developer keyboard's brake in its table of functions (0x451610, always 0)
+static const Site DD_BRAKE_SLOT = {0x74413c, {0x10, 0x16, 0x45, 0x00}, 4};
+// The player's auto gas (thiscall, once per frame): full gas by itself after 10 s of gas under half,
+// until 4 s of gas over half (the operator's AutoGas settings)
+static const Site DD_AUTO_GAS = {0x4aa620, {0x51, 0x33, 0xd2, 0x39, 0x15, 0x70, 0xfd, 0x96, 0x00, 0x75, 0x16}, 11};
+// Of the player: the brake read this frame (0..1), the auto gas on, the seconds counted for it
+static const unsigned DD_PLAYER_BRAKE = 0x1288, DD_PLAYER_AUTO_GAS = 0x129c, DD_PLAYER_AUTO_GAS_TIME = 0x12a4;
+
 static const unsigned DD_THROTTLE = 0x8ad0f8, DD_STEER = 0x8ad0fc; // the developer keyboard's floats
 static const unsigned DD_COIN_CALLBACK = 0x41eef0;                          // the coin board's callback, cdecl(0 coin 1, 1 coin 2, 2 bill)
 static const unsigned DD_LATCHES = 0x98c490;                        // test, service, volume up, volume down
-static const unsigned DD_FORCE = 0x886ec4, DD_TRACK = 0x96f770;     // the race's wheel force, the track (8-14 mirrored)
+// The game's thread gives the wheel's force here every 4 ms, complete (thiscall, ret 4; > 0 to the left):
+// taken earlier, it lacks the vibrations, the turn round of a mirrored track, and the gain, without which
+// the wheel jerks at the race's start (the operator's strength, 1 at the factory's 80 %, brought in over
+// 3 s there)
+static const Site DD_WHEEL_FORCE = {0x5a52f0, {0x83, 0xec, 0x0c, 0x83, 0xb9, 0xb8, 0x04, 0x00, 0x00, 0x00}, 10};
+// Of this thread: the vibrations' sum and the force (> 0 to the right) before the gain, the gain; the
+// picture's flags (0x200 mirrored)
+static const unsigned DD_VIBRATIONS = 0x8875bc, DD_FORCE = 0x88735c, DD_GAIN = 0x887358, DD_PICTURE = 0x99e0c8;
 
 static volatile LONG g_ddKeyState; // bit 0 Space (START, the crank), bit 1 V (VIEW)
+static volatile float g_ddBrake;   // 0..1
+static volatile LONG g_ddAutoGas;  // AUTO_GAS
+static volatile LONG g_ddRumble = 100; // FFB_RUMBLE, %
+static void(__fastcall *oDdAutoGas)(unsigned char *player, void *);
+
+// Thiscall, ret 4: the argument tells the calibrated value from the raw one, the same here
+static float __fastcall dd_brake(void *, void *, int)
+{
+    return g_ddBrake;
+}
+
+// The auto gas has priority over the brake in the game, which never had both: a truck braked on
+// purpose would leave at full gas after 10 s
+static void __fastcall dd_auto_gas(unsigned char *player, void *edx)
+{
+    if (g_ddAutoGas && *(float *)(player + DD_PLAYER_BRAKE) <= 0)
+    {
+        oDdAutoGas(player, edx);
+        return;
+    }
+    *(int *)(player + DD_PLAYER_AUTO_GAS) = 0;
+    *(float *)(player + DD_PLAYER_AUTO_GAS_TIME) = 0;
+}
+
+static void(__fastcall *oDdWheelForce)(void *board, void *, float f);
+
+// The vibrations told apart from the rest, for FFB_RUMBLE and FFB_GAIN_SINE to set them alone. Neither is made from f,
+// which the game holds to -1..1: the part cut from a vibration would come back in the force, reversed
+static void __fastcall dd_wheel_force(void *board, void *edx, float f)
+{
+    oDdWheelForce(board, edx, f);
+    double gain = *(volatile float *)at(DD_GAIN);
+    if (*(volatile unsigned *)at(DD_PICTURE) & 0x200)
+        gain = -gain;
+    double vibration = *(volatile float *)at(DD_VIBRATIONS) * gain, constant = -*(volatile float *)at(DD_FORCE) * gain;
+    if (constant != constant || vibration != vibration)
+        constant = 0, vibration = 0;
+    static float last;
+    static int told, toldVibration;
+    if (f != last && f != 0 && told < 5 && ++told)
+        wl_log("rawthrills: %s: the wheel's force %.3f (> 0 to the left)", g_title, f);
+    if (vibration != 0 && !toldVibration && ++toldVibration)
+        wl_log("rawthrills: %s: the wheel's first vibration %.3f", g_title, vibration);
+    last = f;
+    wl_ffb_set_parts(constant, 0, 0, vibration * g_ddRumble / 100.0);
+}
+
+static void dd_auto_gas_option(const char *value)
+{
+    g_ddAutoGas = wl_parse_bool(value, 0);
+}
+
+static void dd_rumble_option(const char *value)
+{
+    int percent = atoi(value);
+    g_ddRumble = percent < 0 ? 0 : percent > 200 ? 200 : percent;
+}
 
 // The screen shown (0x888df8, an object whose second virtual function gives its kind: mov eax, kind;
 // ret): 2 its service menu
@@ -2096,6 +2169,59 @@ static SHORT WINAPI dd_get_async_key_state(int vk)
     return oGetAsyncKeyState(vk);
 }
 
+// Its cabinet's lights, worked out each frame without their boards: 16 intensities (0 to 4095), then
+// five lights on (0) or off (1). Not their mask (0x9a2000), cleared before it is made: a light on would be
+// seen off now and then. By the names of its Cabinet Light Test, which shows the View Button after
+// Base; it has no Start light. Checked before they are read: the code that writes them
+static const Site DD_LIGHTS = {0x46e490, {0x83, 0xec, 0x08, 0x53, 0x55, 0x8b, 0x6c, 0x24, 0x14, 0x56, 0x57, 0x33, 0xdb, 0x8d, 0x7d, 0x1c}, 16};
+static const unsigned DD_LIGHT_LEVELS = 0x9a2050, DD_LIGHT_OFF = 0x9a200c;
+static const unsigned DD_BOARDS = 0x9a1f70; // the boards' object, empty until made: every light would be on
+static const int DD_LIGHT_COUNT = 21, DD_LEVEL_COUNT = 16;
+// The fog lights have an intensity of the operator's, down to 0: on at any
+static const RtLamp DD_LAMP_LIST[] = {
+    {0x1, "LampLeft1", "brightLeft1", WL_N("Témoin de gauche 1 (Left Indicator 1)")},
+    {0x2, "LampLeft2", "brightLeft2", WL_N("Témoin de gauche 2 (Left Indicator 2)")},
+    {0x4, "LampLeft3", "brightLeft3", WL_N("Témoin de gauche 3 (Left Indicator 3)")},
+    {0x8, "LampLeft4", "brightLeft4", WL_N("Témoin de gauche 4 (Left Indicator 4)")},
+    {0x10, "LampRight1", "brightRight1", WL_N("Témoin de droite 1 (Right Indicator 1)")},
+    {0x20, "LampRight2", "brightRight2", WL_N("Témoin de droite 2 (Right Indicator 2)")},
+    {0x40, "LampRight3", "brightRight3", WL_N("Témoin de droite 3 (Right Indicator 3)")},
+    {0x80, "LampRight4", "brightRight4", WL_N("Témoin de droite 4 (Right Indicator 4)")},
+    {0x100, "LampFog1", "brightFog1", WL_N("Antibrouillard 1 (Fog Light 1)"), true},
+    {0x200, "LampFog2", "brightFog2", WL_N("Antibrouillard 2 (Fog Light 2)"), true},
+    {0x400, "LampFog3", "brightFog3", WL_N("Antibrouillard 3 (Fog Light 3)"), true},
+    {0x800, "LampFog4", "brightFog4", WL_N("Antibrouillard 4 (Fog Light 4)"), true},
+    {0x1000, "LampSpeaker1", "brightSpeaker1", WL_N("Haut-parleur 1 (Speaker 1)")},
+    {0x2000, "LampSpeaker2", "brightSpeaker2", WL_N("Haut-parleur 2 (Speaker 2)")},
+    {0x4000, "LampSpeaker3", "brightSpeaker3", WL_N("Haut-parleur 3 (Speaker 3)")},
+    {0x8000, "LampLargeDials", "brightLargeDials", WL_N("Grands cadrans (Large Dials)")},
+    {0x10000, "LampView1", NULL, WL_N("Bouton VIEW (View Button)")},
+    {0x20000, "LampSmallDialR", NULL, WL_N("Petit cadran de droite (Small Dial R)")},
+    {0x40000, "LampSmallDialL", NULL, WL_N("Petit cadran de gauche (Small Dial L)")},
+    {0x80000, "LampBase", NULL, WL_N("Socle (Base)")},
+    {0x100000, "LampExtra", NULL, WL_N("Supplémentaire (Extra)")}};
+static bool g_ddLights;
+
+static void dd_lights()
+{
+    // the board's channel of each light
+    static const unsigned char level[DD_LEVEL_COUNT] = {0, 1, 2, 3, 4, 5, 6, 7, 14, 8, 9, 15, 10, 11, 12, 13};
+    if (!*(void *volatile *)at(DD_BOARDS))
+        return;
+    int bright[DD_LIGHT_COUNT];
+    for (int i = 0; i < DD_LIGHT_COUNT; i++)
+    {
+        if (i >= DD_LEVEL_COUNT)
+        {
+            bright[i] = *(volatile int *)at(DD_LIGHT_OFF + (i - DD_LEVEL_COUNT) * 4) ? 0 : 255;
+            continue;
+        }
+        int v = *(volatile int *)at(DD_LIGHT_LEVELS + level[i] * 4);
+        bright[i] = v <= 0 ? 0 : v > 255 * 16 ? 255 : (v + 15) / 16; // upwards: the light test's half is 2047
+    }
+    lamps_set((1u << DD_LIGHT_COUNT) - 1, bright);
+}
+
 static DWORD WINAPI dd_thread(void *)
 {
     void(__cdecl * coin)(unsigned) = (void(__cdecl *)(unsigned))at(DD_COIN_CALLBACK);
@@ -2117,10 +2243,12 @@ static DWORD WINAPI dd_thread(void *)
             if (held(g_ddInputs, latches[i]) || (menu && i == 2 && leverForward) || (menu && i == 3 && leverBack))
                 *(volatile unsigned *)at(DD_LATCHES + i * 4) = 1;
         *(volatile float *)at(DD_STEER) = wl_input_get(&g_ddInputs[DD_STEERING]) / 1000.0f; // -1 left
-        *(volatile float *)at(DD_THROTTLE) = (wl_input_get(&g_ddInputs[DD_GAS]) - wl_input_get(&g_ddInputs[DD_BRAKE])) / 1000.0f;
-        float f = *(volatile float *)at(DD_FORCE);
-        unsigned char track = *(volatile unsigned char *)at(DD_TRACK);
-        force(track >= 8 && track <= 14 ? f : -f);
+        // the game brakes only without gas: the brake is taken away from it, so the pedal pressed most wins
+        int gas = wl_input_get(&g_ddInputs[DD_GAS]), brake = wl_input_get(&g_ddInputs[DD_BRAKE]);
+        *(volatile float *)at(DD_THROTTLE) = gas > brake ? (gas - brake) / 1000.0f : 0.0f;
+        g_ddBrake = brake / 1000.0f;
+        if (g_ddLights)
+            dd_lights();
         Sleep(4);
     }
 }
@@ -2152,10 +2280,29 @@ static int install_dirtydrivin(void)
 {
     if (!apply_fixes(DD_FIXES, (int)(sizeof DD_FIXES / sizeof DD_FIXES[0]), "fix"))
         return 0;
+    // not among the fixes: the game plays without them
+    static const Site *const brakeSites[] = {&DD_BRAKE_SLOT, &DD_AUTO_GAS};
+    if (sites_ok(brakeSites, 2))
+    {
+        const unsigned brake = (unsigned)(size_t)(void *)dd_brake;
+        put(DD_BRAKE_SLOT.va, &brake, 4, "developer keyboard's brake");
+        wl_hook_code(at(DD_AUTO_GAS.va), (void *)dd_auto_gas, (void **)&oDdAutoGas, "Dirty Drivin's auto gas");
+    }
+    static const Site *const forceSites[] = {&DD_WHEEL_FORCE};
+    if (sites_ok(forceSites, 1))
+        wl_hook_code(at(DD_WHEEL_FORCE.va), (void *)dd_wheel_force, (void **)&oDdWheelForce, "Dirty Drivin's wheel force");
+    static const Site *const lightSites[] = {&DD_LIGHTS};
+    if (sites_ok(lightSites, 1))
+    {
+        lamps_declare(DD_LAMP_LIST, DD_LIGHT_COUNT, WL_N("les cartes de lumières de la borne"));
+        g_ddLights = true;
+    }
     // Its device's size comes from the screen's height (16:9 of it): on a low screen (1024x384: 680x384)
     // its loading stays on "Loading world". A 1360x768 screen told to it (VIRTUAL_DISPLAY), as
     // windowsarcadeloader's -r 1360x768
     wl_game_use_options("dirtydrivin");
+    wl_game_option_hooks("AUTO_GAS", dd_auto_gas_option, NULL);
+    wl_game_option_hooks("FFB_RUMBLE", dd_rumble_option, NULL);
     // its back buffer multisampled (2x): presented by the game, its picture never reaches the screen
     // (its loading text stays there); a plain one is placed as the others
     wl_display_no_multisample();
@@ -2168,7 +2315,7 @@ static int install_dirtydrivin(void)
     CloseHandle(CreateThread(NULL, 0, dd_thread, NULL, 0, NULL));
     wl_inputs_set_table(g_ddInputs, DD_COUNT);
     wl_game_set_boards("Controls: the game's developer keyboard and coin board, from windowsloader's inputs",
-                       "Motor board: the race's wheel force read from the game");
+                       "Motor board: the wheel's force and vibrations read from the game");
     return 1;
 }
 
@@ -2898,6 +3045,11 @@ static void rt_settings(void)
         wl_rtprofiles_start("batman", batman_pin_mode, batman_card_held);
     if (g_family == FAM_DIRTYDRIVIN)
     {
+        g_ddAutoGas = wl_game_option_bool("AUTO_GAS");
+        char rumble[16];
+        wl_game_option("FFB_RUMBLE", rumble, sizeof rumble);
+        dd_rumble_option(rumble);
+        wl_log("rawthrills: %s: vibrations at %ld%% (FFB_RUMBLE)", g_title, g_ddRumble);
         // RuntimeData\Profiles\<PIN>.txt and its .bak (+0x406780)
         wl_rtprofiles_files(L".txt", L".bak", NULL);
         wl_rtprofiles_start("dirtydrivin", dd_pin_mode, dd_card_held);

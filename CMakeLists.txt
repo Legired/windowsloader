@@ -196,6 +196,7 @@ add_library(wl_hook SHARED
     src/hook/games/thrilldrive4.cpp
     src/hook/games/globalvr.cpp
     src/hook/games/triotech.cpp
+    src/hook/games/adrenaline.cpp
     src/hook/games/namco.cpp
     src/hook/games/unis.cpp
     src/hook/games/alls.cpp
