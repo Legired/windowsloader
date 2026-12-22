@@ -594,6 +594,12 @@ static const WlGameOption g_rf3dOptions[] = {
 // screen, told as it is, they fill only a corner (the race the whole picture). Always 1360x768
 static const WlGameOption g_dirtydrivinOptions[] = {
     {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "1360x768", 1, NULL},
+    {"AUTO_GAS", WL_N("Accélération automatique"),
+     WL_N("Coché, le camion roule seul après 10 s sans accélérer, comme sur la borne (ses réglages Auto Gas, au menu de service). "
+          "Décoché, il ne roule que si l'on accélère."),
+     WL_OPTION_BOOL, NULL, 0, 0, "false", 0, NULL},
+    {"FFB_RUMBLE", WL_N("Vibrations (%)"), WL_N("Les vibrations du jeu dans le volant, réduites ou renforcées. La force n'en dépend pas."),
+     WL_OPTION_INT, NULL, 0, 200, "100", 0, NULL},
     {"LINK", WL_N("Link entre bornes (LAN)"),
      WL_N("AUTO : les bornes qui lancent le jeu en LAN se trouvent seules sur le réseau et prennent les numéros 1 à 8 libres, son "
           "Network.MachineId, dans n'importe quel ordre et en n'importe quel nombre. Vide ou OFF : la borne seule, son réseau coupé. "

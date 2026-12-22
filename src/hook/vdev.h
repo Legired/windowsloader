@@ -35,6 +35,9 @@ struct WlVirtualDevice
     // Serial ports (NULL for the others): the modem lines (MS_CTS_ON...), the bytes waiting
     DWORD (*modemStatus)(void);
     DWORD (*waiting)(void);
+    // 1: open once at a time, as a real port is (a second CreateFile fails with ERROR_ACCESS_DENIED), for
+    // a game that looks for its boards on every port. 0: opened as often as asked
+    int exclusive;
 };
 
 void wl_vdev_register(const WlVirtualDevice *device);

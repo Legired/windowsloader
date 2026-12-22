@@ -123,6 +123,7 @@ void wl_game_init(void)
              !wl_game_thrilldrive4(exe, &g_name, &g_title) && !wl_game_globalvr(exe, &g_name, &g_title) &&
              !wl_game_triotech(exe, &g_name, &g_title) &&
              !wl_game_namco(exe, &g_name, &g_title) && !wl_game_unis(exe, &g_name, &g_title) &&
+             !wl_game_adrenaline(exe, &g_name, &g_title) &&
              !wl_game_alls(exe, &g_name, &g_title) && !wl_game_stormracer(exe, &g_name, &g_title) &&
              !wl_game_cardrw(exe, &g_name, &g_title) && !wl_game_wahlap(exe, &g_name, &g_title) &&
              !wl_game_uniana(exe, &g_name, &g_title) && !wl_game_rawthrills(exe, &g_name, &g_title))

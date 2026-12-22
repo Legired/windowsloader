@@ -2710,6 +2710,7 @@ static void WINAPI hExitProcess(UINT code)
     wl_outputs_stop();      // no torque left, then "mame_stop" to BackForceFeeder, while the server's thread still runs
     if (code < 0xC0000000u)
         wl_link_dpnet_close(); // the other cabinets told; not after a crash, whose game is in no state for it
+    wl_crash_hold_no_thread();
     oExitProcess(code);
 }
 

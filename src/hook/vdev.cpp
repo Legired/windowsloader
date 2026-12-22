@@ -210,6 +210,14 @@ HANDLE wl_vdev_open(const WlVirtualDevice *device)
     if (!h)
         return INVALID_HANDLE_VALUE;
     AcquireSRWLockExclusive(&g_lock);
+    for (int i = 0; device->exclusive && i < (int)(sizeof g_open / sizeof g_open[0]); i++)
+        if (g_open[i].h && g_open[i].device == device)
+        {
+            ReleaseSRWLockExclusive(&g_lock);
+            CloseHandle(h);
+            SetLastError(ERROR_ACCESS_DENIED);
+            return INVALID_HANDLE_VALUE;
+        }
     for (int i = 0; i < (int)(sizeof g_open / sizeof g_open[0]); i++)
         if (!g_open[i].h)
         {

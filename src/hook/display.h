@@ -131,11 +131,12 @@ int wl_display_internal_supported(void);
 // given a child window as its device window, placed where the picture goes (its swap chain cannot
 // take a destination rectangle); the others a COPY swap chain
 void wl_display_prepare(D3DPRESENT_PARAMETERS *pp, HWND focus);
-// Agent mode, CreateDevice refused (D3DERR_NOTAVAILABLE: another program's full screen window in
-// front): the game's window put in front once, to ask for the device again. 1: done, 0: not agent mode
-int wl_display_agent_front(HWND wnd);
+// CreateDevice refused, another program's full screen window in front (D3DERR_NOTAVAILABLE in agent
+// mode; lost: D3DERR_DEVICELOST, in any): the game's window put in front once, to ask for the device
+// again. 1: done, 0: left as refused
+int wl_display_refused_front(HWND wnd, int lost);
 // Between two of those asks: 100 ms, the messages sent to the thread's windows handled
-void wl_display_agent_wait(void);
+void wl_display_refused_wait(void);
 // The game's multisampled back buffer made a plain one (by its module): presented by the game,
 // Dirty Drivin's does not reach the screen
 void wl_display_no_multisample(void);

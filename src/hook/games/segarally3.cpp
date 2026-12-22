@@ -95,6 +95,44 @@ static void count_coin(void)
     g_coinHeld = coin;
 }
 
+// The scenery's instances (instances_setup): the marks they pass since the game's start, logged to
+// know how much room is really taken. The room starts zeroed and is filled from its first place on: a
+// place written once tells that a drawing went that far.
+// The objects they belong to have a table without a check too, of 2048 (+0x6372d0), its count right
+// after it: 1701 at most seen (Alpine 2), so left as it is; logged from three quarters on, so that
+// a race ending the game there leaves a trace
+#define GAME_INSTANCES 16000
+#define MORE_INSTANCES 65536
+#define INSTANCE_SIZE 64
+#define GAME_OBJECTS 2048
+static const unsigned char *volatile g_instances; // the larger room, NULL when the game keeps its own
+static const volatile unsigned *g_objectCount;    // the game's count of its objects, set before g_instances
+
+static void watch_instances(void)
+{
+    static int marks; // times GAME_INSTANCES
+    static unsigned objects = GAME_OBJECTS * 3 / 4;
+    if (!g_instances)
+        return;
+    unsigned count = *g_objectCount;
+    if (count > objects && objects <= GAME_OBJECTS)
+    {
+        wl_log("segarally3: Revo: %u objects in a drawing (the game's room: %d)%s", count, GAME_OBJECTS, count > GAME_OBJECTS ? ": TOO MANY" : "");
+        // One step short of full, the next line is still the one that tells it is passed
+        objects = count + 64 > GAME_OBJECTS && count <= GAME_OBJECTS ? GAME_OBJECTS : count + 64;
+    }
+    if ((marks + 1) * GAME_INSTANCES >= MORE_INSTANCES)
+        return;
+    const unsigned *place = (const unsigned *)(g_instances + (size_t)(marks + 1) * GAME_INSTANCES * INSTANCE_SIZE);
+    for (int i = 0; i < INSTANCE_SIZE / 4; i++)
+        if (place[i])
+        {
+            wl_log("segarally3: Revo: more than %d instances in a drawing (the game's room: %d, here %d)", ++marks * GAME_INSTANCES,
+                   GAME_INSTANCES, MORE_INSTANCES);
+            return;
+        }
+}
+
 static void fill_input(unsigned char *r, int length)
 {
     r[0] = 0;
@@ -109,6 +147,7 @@ static void fill_input(unsigned char *r, int length)
     r[7] = (unsigned char)(bits >> 8);
     r[8] = (unsigned char)(bits >> 16);
     count_coin();
+    watch_instances();
 }
 
 static const WlVirtualHid g_board = {
@@ -1121,6 +1160,46 @@ static int call_patch(unsigned at, unsigned from, const void *to, int nops, cons
     return wl_patch_code(VA(at), expected, bytes, 5 + nops, what);
 }
 
+// The instances of a drawing (the scenery repeated: a matrix and its lighting, 64 bytes each) are
+// gathered for all of its passes in one fixed room of 16000 (+0x4bec80), its count (+0x4bec48) never
+// compared with it. Sega Rally 3's own tracks fit; Alpine 2 of Revo goes past, over the variables that
+// follow, and the game ended as its race started: the room is replaced with a larger one, in the five
+// instructions that hold its address
+static void instances_setup(void)
+{
+    static const unsigned at[] = {0x4199da, 0x419a6e, 0x57e8e0, 0x57e90c, 0x57ea9f};
+    const unsigned was = 0x8bec80;
+    for (int i = 0; i < (int)(sizeof at / sizeof at[0]); i++)
+        if (memcmp(VA(at[i]), &was, 4))
+        {
+            wl_log("segarally3: Revo: the instances' room not the one known (Rally.exe+0x%x): left as it is", at[i] - 0x400000);
+            return;
+        }
+    // Kept until the game ends; on a page's start, as the game's own is aligned (movaps). What follows
+    // is reserved and never given memory: going past this room too ends the game there, with its place
+    // in the log, rather than later over something else
+    const size_t size = MORE_INSTANCES * INSTANCE_SIZE;
+    unsigned char *room = (unsigned char *)VirtualAlloc(NULL, size + 0x10000, MEM_RESERVE, PAGE_NOACCESS);
+    if (!room || !VirtualAlloc(room, size, MEM_COMMIT, PAGE_READWRITE))
+    {
+        wl_log("segarally3: Revo: no memory for more instances: the game's room kept");
+        return;
+    }
+    unsigned now = (unsigned)room;
+    for (int i = 0; i < (int)(sizeof at / sizeof at[0]); i++)
+        if (!wl_patch_code(VA(at[i]), &was, &now, 4, "Sega Rally 3's room for instances (Revo's tracks)"))
+        {
+            // One room for all of them, or none. The new one is not released: an instruction that
+            // could not be put back would still write in it
+            while (i--)
+                wl_patch_code(VA(at[i]), &now, &was, 4, "Sega Rally 3's room for instances (the game's again)");
+            wl_log("segarally3: Revo: the instances' room not changed: the game's kept");
+            return;
+        }
+    g_objectCount = (const volatile unsigned *)VA(0xa392d0);
+    g_instances = room;
+}
+
 static void revo_setup(const wchar_t *gameDir)
 {
     static int done; // once: the settings may be read again (the menu's saving)
@@ -1202,6 +1281,7 @@ static void revo_setup(const wchar_t *gameDir)
             wl_log("segarally3: Revo: network id %u (NETWORK ID, + 1000 on a twin cabinet): linked with the cabinets of the same Revo tracks only",
                    id);
     }
+    instances_setup();
     wl_hook_code(VA(0x600660), (void *)fill_hook, &g_fillOriginal, "Sega Rally 3's track list (Revo's tracks)");
     wl_hook_code(VA(0x62aa30), (void *)card_made, &g_cardOriginal, "Sega Rally 3's track cards (Revo's tracks)");
     wl_hook_code(VA(0x595130), (void *)unlock_set_hook, &g_unlockSetOriginal, "Sega Rally 3's track unlocks (Revo's tracks)");

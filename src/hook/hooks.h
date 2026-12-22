@@ -315,3 +315,5 @@ void wl_gl_old_vertex_arrays(void); // from a game's module: GL_EXT_vertex_array
 int wl_gl_present(void);
 void wl_crash_init(void);
 void wl_crash_log_threads(void); // where each of the process's threads is, to the log
+void wl_crash_hold_no_thread(void); // just before the program ends, on the thread that ends it: no other is held from then on
+int wl_crash_thread_calls(HANDLE thread, void **calls, int max); // one other thread's calls, innermost first: how many

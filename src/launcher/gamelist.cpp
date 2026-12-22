@@ -98,6 +98,11 @@ const WlKnownGame g_wlKnownGames[] = {
      WL_N("La course seule, sans le menu de la borne ni sa base de données (-nosql). GVRInputRaw.dll de Global VR (volant, pédales, "
           "levier en H, boutons, retour de force)."),
      WL_FEATURE_PARTLY, WL_FEATURE_NO},
+    // Its time stamp is Unity's own, the same in other games: told by its plugins, as the DLL does
+    {"Need for Speed Heat Takedown", "nfsheat", "210212R", {L"Game.exe"}, {0xB27EF839},
+     {L"Game_Data\\Managed\\SBK.LEDSystem.LEDControllerLib.dll", L"Game_Data\\Plugins\\x86_64\\matrix64.dll"}, 0, NULL, "Adrenaline PC", "2023", WL_GAME_PARTLY,
+     WL_N("Cartes de Sarbakan émulées : volant, pédales et nitro (COM3), bandes de LED (COM4, COM5), projecteur (COM6). La force du volant refaite depuis l'état de la voiture."),
+     WL_FEATURE_PARTLY, WL_FEATURE_NO},
     {"Wasteland Racers 2071", "wasteland", "1.6", {L"Arcade.exe"}, {0xA6CD1034}, {L"SDC2.dll", L"Inputs.xml"}, 0, NULL, "Trio Tech PC", "2006", WL_GAME_PLAYS,
      WL_N("Carte SDC2 de Trio Tech : commandes et volant en servo de position."), WL_FEATURE_YES, WL_FEATURE_YES},
     {"Mario Kart Arcade GP DX 1.18", "mkdx", "1.18", {L"MK_AGP3_FINAL.exe"}, {0x280295A6}, {L"bngrw.dll"}, 0x5FB222AA, NULL, "Namco System ES3", "", WL_GAME_PLAYS,

@@ -825,7 +825,8 @@ void wl_outputs_force(double force)
         return;
     int torque = (int)(force * 127 + (force < 0 ? -0.5 : 0.5));
     EnterCriticalSection(&g_lock);
-    if (!g_rawDrive && torque != g_sentTorque)
+    // a game's own thread may still give its force while the game ends: the wheel must be left without any
+    if (!g_stopping && !g_rawDrive && torque != g_sentTorque)
     {
         if (!g_servoStarted)
         {

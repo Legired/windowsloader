@@ -165,7 +165,8 @@ static SRWLOCK g_devicesLock = SRWLOCK_INIT;
 
 // ------------------------------------------------------------------------------
 // Force feedback: one constant effect, updated when the game's force changes (ffb.h), on one
-// device; with it a spring, a damper and a sine, made the first time a game gives them
+// device; with it a spring, a damper and a sine, made with it (at 0 until a game gives them; on a
+// device holding few effects, the first time a game gives each)
 // (wl_ffb_set_effects, wl_ffb_set_conditions), when the device has those effects (a damper: a
 // friction for a device without one). [Config] of controls.ini: FFB_Strength (percent, 100), FFB_Invert (0/1), FFB_Device
 // (AUTO, or empty: player 1's wheel, else the first device with a constant force, as
@@ -185,8 +186,10 @@ static SRWLOCK g_devicesLock = SRWLOCK_INIT;
 static SDL_Haptic *g_haptic;
 static volatile LONG g_ffbStopped; // the game ends: its effects stopped, the wheel not opened again (ffb_stop_now)
 static int g_hapticEffect = -1;
-static int g_springEffect = -1, g_sineEffect = -1, g_damperEffect = -1; // ffb.h's effects the wheel holds, made at their first use
-static int g_springTried, g_sineTried, g_damperTried;
+enum { SPRING, DAMPER, SINE, EXTRAS };                     // ffb.h's effects beside the constant force
+static int g_extra[EXTRAS] = {-1, -1, -1};                 // the wheel's, -1 none
+static int g_extraTried[EXTRAS];                           // made or refused once: not asked again
+static SDL_HapticEffect g_extraSent[EXTRAS];               // as the wheel has them
 static unsigned g_effectsSerial;
 static int g_hapticPlayer = -1; // 0: the effects are on player 1's device; -1 another one or none
 static int g_hapticStatus;      // the device reports its effects' status (SDL_HAPTIC_STATUS)
@@ -267,8 +270,9 @@ static void close_haptic(void)
     if (g_haptic)
         SDL_CloseHaptic(g_haptic);
     g_haptic = NULL;
-    g_hapticEffect = g_springEffect = g_sineEffect = g_damperEffect = -1;
-    g_springTried = g_sineTried = g_damperTried = 0;
+    g_hapticEffect = -1;
+    for (int i = 0; i < EXTRAS; i++)
+        g_extra[i] = -1, g_extraTried[i] = 0;
     g_hapticPlayer = -1;
     g_hapticStatus = 0;
     ffb_lock();
@@ -411,6 +415,51 @@ static int extra_effect(SDL_HapticEffect *e, unsigned feature, const char *name)
     return id;
 }
 
+// ffb.h's spring, damper and vibration, scaled by FFB_Strength (0 to 200 %, as the constant
+// force; each held within the device's range). A damper, or a friction where the device has none
+// (both against the wheel's movement)
+static void effects_of(const WlFfbEffects *fx, SDL_HapticEffect e[EXTRAS])
+{
+    double k = g_ffbStrength;
+    condition_effect(&e[SPRING], SDL_HAPTIC_SPRING, fx->spring * k, fx->springSaturation * k, fx->springCentre);
+    Uint16 damperType = (SDL_GetHapticFeatures(g_haptic) & SDL_HAPTIC_DAMPER) ? SDL_HAPTIC_DAMPER : SDL_HAPTIC_FRICTION;
+    condition_effect(&e[DAMPER], damperType, fx->damper * k, k, 0); // its coefficient alone limits it
+    sine_effect(&e[SINE], fx->vibration * k, fx->periodMs);
+}
+
+static void make_extra(int i, SDL_HapticEffect *e)
+{
+    static const char *const names[EXTRAS] = {"spring", "damper", "sine"};
+    g_extraTried[i] = 1;
+    g_extra[i] = extra_effect(e, e->type, i == DAMPER && e->type == SDL_HAPTIC_FRICTION ? "friction (in place of a damper)" : names[i]);
+    g_extraSent[i] = *e;
+}
+
+// The spring, the damper and the sine made with the constant force when the wheel opens, at the
+// game's current values (0 before its first ones), rather than at the game's first use of each:
+// one made in a race, while the others are updated many times a second, can be refused (seen on
+// vJoy), and Windows' pid.dll then fails cleaning it up (an access violation in this thread, the
+// controls lost until the game ends). A device holding few effects gets each at the game's first
+// use instead, its room kept for the ones the game uses (FFB_DIRECT's among them)
+static void make_effects(void)
+{
+    WlFfbEffects fx;
+    wl_ffb_get_effects(&fx, &g_effectsSerial);
+    g_effectsSerial--; // the current effects sent at the next update
+    if (SDL_GetMaxHapticEffects(g_haptic) < 8)
+        return;
+    SDL_HapticEffect e[EXTRAS];
+    effects_of(&fx, e);
+    char made[64] = "";
+    for (int i = 0; i < EXTRAS; i++)
+    {
+        make_extra(i, &e[i]);
+        if (g_extra[i] >= 0)
+            snprintf(made + strlen(made), sizeof made - strlen(made), " %s", i == SPRING ? "spring" : i == DAMPER ? "damper" : "sine");
+    }
+    wl_log("controls: force feedback: made with the constant force:%s", made[0] ? made : " none");
+}
+
 static void open_haptic(void)
 {
     close_haptic();
@@ -473,9 +522,7 @@ static void open_haptic(void)
     }
     wl_ffb_get(&g_ffbSerial);
     g_ffbSerial--; // the current force is sent at the next update
-    WlFfbEffects fx;
-    wl_ffb_get_effects(&fx, &g_effectsSerial);
-    g_effectsSerial--; // and the current effects
+    make_effects();
     const char *name = SDL_GetHapticName(g_haptic);
     ffb_lock();
     snprintf(g_ffbPlaying, sizeof g_ffbPlaying, "%s", name ? name : "?");
@@ -488,9 +535,8 @@ static void open_haptic(void)
            (int)(g_ffbStrength * 100), g_ffbInvert ? ", inverted" : "");
 }
 
-// ffb.h's spring, damper and vibration, scaled by FFB_Strength (0 to 200 %, as the constant
-// force; each held within the device's range), when they changed. Made the first time a game asks
-// for them: the other games' wheels get the constant force alone
+// The effects the game changed sent again, each only when its own values changed (an update is a
+// download to the device)
 static void update_effects(void)
 {
     WlFfbEffects fx;
@@ -499,27 +545,22 @@ static void update_effects(void)
     if (serial == g_effectsSerial)
         return;
     g_effectsSerial = serial;
-    double k = g_ffbStrength;
-    SDL_HapticEffect e;
-    condition_effect(&e, SDL_HAPTIC_SPRING, fx.spring * k, fx.springSaturation * k, fx.springCentre);
-    if (g_springEffect >= 0)
-        SDL_UpdateHapticEffect(g_haptic, g_springEffect, &e);
-    else if (fx.spring != 0 && !g_springTried++)
-        g_springEffect = extra_effect(&e, SDL_HAPTIC_SPRING, "spring");
-    // A damper, or a friction where the device has none (both against the wheel's movement)
-    Uint16 damperType = g_haptic && (SDL_GetHapticFeatures(g_haptic) & SDL_HAPTIC_DAMPER) ? SDL_HAPTIC_DAMPER : SDL_HAPTIC_FRICTION;
-    condition_effect(&e, damperType, fx.damper * k, k, 0); // its coefficient alone limits it
-    if (g_damperEffect >= 0)
-        SDL_UpdateHapticEffect(g_haptic, g_damperEffect, &e);
-    else if (fx.damper > 0 && !g_damperTried++)
-        g_damperEffect = extra_effect(&e, damperType, damperType == SDL_HAPTIC_DAMPER ? "damper" : "friction (in place of a damper)");
-    double vibration = fx.vibration;
-    int period = fx.periodMs;
-    sine_effect(&e, vibration * k, period);
-    if (g_sineEffect >= 0)
-        SDL_UpdateHapticEffect(g_haptic, g_sineEffect, &e);
-    else if (vibration > 0 && !g_sineTried++)
-        g_sineEffect = extra_effect(&e, SDL_HAPTIC_SINE, "sine");
+    SDL_HapticEffect e[EXTRAS];
+    effects_of(&fx, e);
+    const int used[EXTRAS] = {fx.spring != 0, fx.damper > 0, fx.vibration > 0};
+    for (int i = 0; i < EXTRAS; i++)
+    {
+        if (g_extra[i] >= 0)
+        {
+            if (memcmp(&e[i], &g_extraSent[i], sizeof e[i]))
+            {
+                SDL_UpdateHapticEffect(g_haptic, g_extra[i], &e[i]);
+                g_extraSent[i] = e[i];
+            }
+        }
+        else if (used[i] && !g_extraTried[i])
+            make_extra(i, &e[i]);
+    }
 }
 
 // The effects the device stopped by itself started again (with their parameters, which it keeps):
@@ -533,7 +574,7 @@ static void restart_stopped(void)
     if (!g_hapticStatus || now - g_statusChecked < 250)
         return;
     g_statusChecked = now;
-    const int ids[] = {g_hapticEffect, g_springEffect, g_damperEffect, g_sineEffect};
+    const int ids[] = {g_hapticEffect, g_extra[SPRING], g_extra[DAMPER], g_extra[SINE]};
     int restarted = 0;
     for (int i = 0; i < (int)(sizeof ids / sizeof ids[0]); i++)
     {
