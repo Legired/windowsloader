@@ -653,6 +653,7 @@ its end. The player's card was checked on a PC.
 | `FREE_PLAY` | true, false (true) | Free play, written to the board's settings (`wl_eeprom.bin`); on an empty save, from the next start |
 | `FFB_FULL` | true, false (true) | Board at full strength: the game's maximum force and gain are left out |
 | `FFB_GAIN` | 0 to 400 % (100), 0 or AUTO: automatic | This game's torque and vibration. Automatic: the reduction the game asks is made up for |
+| `WHEEL_FAST_START` | true, false (false) | The servoboard's start sequence (22 s, made for a real motor) 8 times faster with the emulated board; keep false when the emulated board drives a real motor |
 | `LINK` | empty, addresses, `AUTO` (empty) | The PCs of the in-store battle, cabinet 1 first |
 | `CABINET` | 0 to 8 (0) | Number in the link, the seat for 1 and 2; 0: from the PC's address |
 
@@ -687,6 +688,12 @@ keyboard is hidden: each control reaches them once, through the JVS board. No ke
 
 **Force feedback**: computed by the game, for a Sega servoboard, emulated. `FFB_FULL` and `FFB_GAIN` set its
 strength.
+
+**Start**: shortened for the three games, each change found by its code. ALL.Net's first accounting report
+no longer waits its 0 to 60 s delay taken from the keychip's serial; in windowed mode the 3 s sleep after each
+display mode change is skipped; with `WHEEL_FAST_START` the servoboard's start sequence runs 8 times faster.
+windowsloader's own hooks of the start are enabled together. 8 Infinity reaches its attract in about 20 s
+instead of 96 s; 7 AAX's wheel sequence went from 21 s to 2.6 s.
 
 **Link**
 - Local, the in-store battle: two seats, cabinets 1 and 2 of `LINK`. windowsloader writes pair A, seats 1 and

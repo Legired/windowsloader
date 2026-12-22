@@ -3076,8 +3076,9 @@ static void id_no_close_time(void)
 // method its seqInitWheel calls each frame with the ms since the sequence began): a timetable for a
 // real motor, its steps at 1, 2, 3, 4, 5, 15, 16, 21 and 22 s (reset, settings, a 10 s wait, the
 // centre's push), the game going on at 22 s. The board emulated answers at once: the same steps
-// eight times faster, the sequence's own 3 s minimum then the longest. A real board ([Emulation]
-// EMULATE_DRIVEBOARD = false, the game's COM1 on the PC's port) keeps its timetable.
+// eight times faster, the sequence's own 3 s minimum then the longest. Only with WHEEL_FAST_START
+// (off by default: the emulated board's output may drive a real motor) and the board emulated; a real
+// board ([Emulation] EMULATE_DRIVEBOARD = false, the game's COM1 on the PC's port) keeps its timetable.
 #define ID_WHEEL_START_SPEED 8
 typedef char(__fastcall *IdWheelStart)(void *self, void *edx, int elapsed);
 static IdWheelStart oIdWheelStart;
@@ -3085,7 +3086,13 @@ static char __fastcall id_wheel_start(void *self, void *edx, int elapsed)
 {
     static int speed; // the settings are read once the game runs
     if (!speed)
-        speed = wl_settings_get_bool("Emulation", "EMULATE_DRIVEBOARD", 1) ? ID_WHEEL_START_SPEED : 1;
+    {
+        int fast = wl_game_option_bool("WHEEL_FAST_START"), emulated = wl_settings_get_bool("Emulation", "EMULATE_DRIVEBOARD", 1);
+        speed = fast && emulated ? ID_WHEEL_START_SPEED : 1;
+        wl_log("%s: the servoboard's start timetable %s", A->tag,
+               speed > 1 ? "8 times faster (WHEEL_FAST_START)"
+                         : (fast ? "kept: a real board (EMULATE_DRIVEBOARD false)" : "kept (WHEEL_FAST_START false)"));
+    }
     return oIdWheelStart(self, edx, elapsed > 0 ? elapsed * speed : elapsed);
 }
 
@@ -3120,7 +3127,7 @@ static void id_fast_start(void)
     static const unsigned char wheel[] = {0x56, 0x8B, 0xF1, 0x8B, 0x46, 0x0C, 0x83, 0xC0, 0xFC, 0x57, 0x83,
                                           0xF8, 0x12, 0x77, 0x28, 0x8B, 0x7C, 0x24, 0x0C, 0xFF, 0x24, 0x85};
     at = image_find(exe, end, wheel, sizeof wheel);
-    if (!at || !wl_hook_code(at, (void *)id_wheel_start, (void **)&oIdWheelStart, "the servoboard's start timetable, 8 times faster"))
+    if (!at || !wl_hook_code(at, (void *)id_wheel_start, (void **)&oIdWheelStart, "the servoboard's start timetable (8 times faster with WHEEL_FAST_START)"))
         wl_log("%s: the servoboard's start timetable not found: its 22 s kept", A->tag);
 }
 #endif

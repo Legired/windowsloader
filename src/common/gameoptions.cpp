@@ -452,6 +452,11 @@ static const WlGameOption g_id8Options[] = {
           "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
     WL_SERVOBOARD_OPTIONS("100"),
+    {"WHEEL_FAST_START", WL_N("Démarrage rapide du volant"),
+     WL_N("Coché : au démarrage, la séquence du volant (22 s, faite pour le moteur d'une vraie borne) va 8 fois plus vite avec "
+          "la carte du volant émulée. Décoché : la séquence d'origine, à garder quand la carte émulée commande un vrai moteur. "
+          "Pris au prochain lancement."),
+     WL_OPTION_BOOL, NULL, 0, 0, "false", 1, NULL},
     ID_LINK_OPTIONS(WL_N("Les adresses réelles des PC des bornes, la borne 1 d'abord, la même ligne sur chacun : "
                          "192.168.1.21,192.168.1.22. Chaque borne a alors sa carte réseau (192.168.1.11, .12...) et parle aux autres ; "
                          "la server box reste sur le serveur (hôte ci-dessus). AUTO : les bornes se trouvent seules. Vide : la borne "

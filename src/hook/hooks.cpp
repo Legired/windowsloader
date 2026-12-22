@@ -146,6 +146,16 @@ void wl_hooks_add(WlHook *hooks, int count)
     LeaveCriticalSection(&g_hookLock);
 }
 
+// The hooks queued and not enabled yet (queue_one), each with its name: when MH_ApplyQueued fails,
+// enabled one by one (apply_queued), the one that fails named
+typedef struct
+{
+    void *target;
+    char what[96];
+} QueuedHook;
+static QueuedHook g_queued[256];
+static int g_queuedCount, g_queuedLost;
+
 // Creates the hook and queues its activation: MH_ApplyQueued then freezes the other threads
 // once for all of them (about 100 ms each time).
 static int queue_one(void *target, void *detour, void **original, const char *what, int again = 0)
@@ -164,16 +174,46 @@ static int queue_one(void *target, void *detour, void **original, const char *wh
         return 0;
     }
     wl_log("hook %s at %s", what, wl_where(target, where, sizeof where));
+    if (g_queuedCount < (int)(sizeof g_queued / sizeof g_queued[0]))
+    {
+        g_queued[g_queuedCount].target = target;
+        snprintf(g_queued[g_queuedCount].what, sizeof g_queued[0].what, "%s", what);
+        g_queuedCount++;
+    }
+    else
+        g_queuedLost++;
     return 1;
 }
 
-static void apply_queued(int queued)
+// The hooks queued enabled together. When that fails, each one enabled alone, so that the others
+// still work and the log names the one that failed
+static void apply_queued(void)
 {
-    if (!queued)
+    int n = g_queuedCount + g_queuedLost;
+    if (!n)
         return;
     MH_STATUS st = MH_ApplyQueued();
     if (st != MH_OK)
-        wl_log("MinHook: enabling %d hooks failed (%s)", queued, MH_StatusToString(st));
+    {
+        wl_log("MinHook: enabling %d hooks together failed (%s): each enabled alone", n, MH_StatusToString(st));
+        int failed = 0;
+        for (int i = 0; i < g_queuedCount; i++)
+        {
+            MH_STATUS one = MH_EnableHook(g_queued[i].target);
+            if (one != MH_OK && one != MH_ERROR_ENABLED)
+            {
+                char where[128];
+                wl_log("hook %s at %s: not enabled (%s)", g_queued[i].what, wl_where(g_queued[i].target, where, sizeof where),
+                       MH_StatusToString(one));
+                failed++;
+            }
+        }
+        if (g_queuedLost)
+            wl_log("MinHook: %d more hooks queued, not listed: enabled together again (%s)", g_queuedLost,
+                   MH_StatusToString(MH_ApplyQueued()));
+        wl_log("MinHook: %d of %d hooks not enabled", failed, g_queuedCount);
+    }
+    g_queuedCount = g_queuedLost = 0;
 }
 
 // A function as the module itself exports it, its export table read; NULL when it is not there
@@ -214,8 +254,7 @@ void wl_hooks_install_pending(void)
         return;
     wl_busy_enter();
     EnterCriticalSection(&g_hookLock);
-    int queued = g_deferApply; // the start's code hooks, queued (wl_hook_code)
-    g_deferApply = 0;
+    g_deferApply = 0; // the start's code hooks, queued (wl_hook_code), enabled with the rest below
     if (InterlockedExchange(&g_freed, 0))
     {
         for (int i = 0; i < g_codeHookCount; i++)
@@ -245,7 +284,7 @@ void wl_hooks_install_pending(void)
         int again = mod == c->base;
         c->base = mod;
         InterlockedExchange(&c->freed, 0);
-        queued += queue_one((BYTE *)mod + c->rva, c->detour, c->original, c->what, again);
+        queue_one((BYTE *)mod + c->rva, c->detour, c->original, c->what, again);
     }
     for (int t = 0; t < g_tableCount; t++)
     {
@@ -280,10 +319,10 @@ void wl_hooks_install_pending(void)
                        wl_where(target, where, sizeof where));
                 target = own;
             }
-            queued += queue_one(target, h->detour, h->original, what, again);
+            queue_one(target, h->detour, h->original, what, again);
         }
     }
-    apply_queued(queued);
+    apply_queued();
     LeaveCriticalSection(&g_hookLock);
     wl_busy_leave();
 }
@@ -294,7 +333,7 @@ int wl_hook_code(void *target, void *detour, void **original, const char *what)
     EnterCriticalSection(&g_hookLock);
     int ok = queue_one(target, detour, original, what);
     if (!g_deferApply)
-        apply_queued(ok);
+        apply_queued();
     // In a DLL (not the game's program, never unloaded): kept, to be installed again
     HMODULE mod = NULL;
     if (ok && g_codeHookCount < (LONG)(sizeof g_codeHooks / sizeof g_codeHooks[0]) &&
