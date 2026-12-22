@@ -693,8 +693,9 @@ strength.
 **Start**: shortened for the three games, each change found by its code. ALL.Net's first accounting report
 no longer waits its 0 to 60 s delay taken from the keychip's serial; in windowed mode the 3 s sleep after each
 display mode change is skipped; with `WHEEL_FAST_START` the servoboard's start sequence runs 8 times faster.
-windowsloader's own hooks of the start are enabled together. 8 Infinity reaches its attract in about 20 s
-instead of 96 s; 7 AAX's wheel sequence went from 21 s to 2.6 s.
+windowsloader's own hooks of the start are enabled together. With `WHEEL_FAST_START`, 8 Infinity
+reaches its attract in about 20 s instead of 96 s (7 AAX's wheel sequence: 2.6 s instead of 21 s). Without it,
+the default, the wheel's sequence keeps its 22 s: the start is up to 19 s longer.
 
 **Link**
 - Local, the in-store battle: two seats, cabinets 1 and 2 of `LINK`. windowsloader writes pair A, seats 1 and

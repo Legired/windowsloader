@@ -153,11 +153,12 @@ typedef struct
     void *target;
     char what[96];
 } QueuedHook;
-static QueuedHook g_queued[256];
-static int g_queuedCount, g_queuedLost;
+#define MAX_QUEUED 512
+static QueuedHook g_queued[MAX_QUEUED];
+static int g_queuedCount;
 
 // Creates the hook and queues its activation: MH_ApplyQueued then freezes the other threads
-// once for all of them (about 100 ms each time).
+// once for all of them (about 100 ms each time). The list full, the hook is enabled at once, alone.
 static int queue_one(void *target, void *detour, void **original, const char *what, int again = 0)
 {
     char where[128];
@@ -166,22 +167,21 @@ static int queue_one(void *target, void *detour, void **original, const char *wh
     // code fresh. The old one removed (its bytes put back are the module's own), then made again
     if (again && st == MH_ERROR_ALREADY_CREATED && MH_RemoveHook(target) == MH_OK)
         st = MH_CreateHook(target, detour, original);
+    int listed = g_queuedCount < MAX_QUEUED;
     if (st == MH_OK)
-        st = MH_QueueEnableHook(target);
+        st = listed ? MH_QueueEnableHook(target) : MH_EnableHook(target);
     if (st != MH_OK)
     {
         wl_log("hook %s at %s: %s", what, wl_where(target, where, sizeof where), MH_StatusToString(st));
         return 0;
     }
     wl_log("hook %s at %s", what, wl_where(target, where, sizeof where));
-    if (g_queuedCount < (int)(sizeof g_queued / sizeof g_queued[0]))
+    if (listed)
     {
         g_queued[g_queuedCount].target = target;
         snprintf(g_queued[g_queuedCount].what, sizeof g_queued[0].what, "%s", what);
         g_queuedCount++;
     }
-    else
-        g_queuedLost++;
     return 1;
 }
 
@@ -189,13 +189,12 @@ static int queue_one(void *target, void *detour, void **original, const char *wh
 // still work and the log names the one that failed
 static void apply_queued(void)
 {
-    int n = g_queuedCount + g_queuedLost;
-    if (!n)
+    if (!g_queuedCount)
         return;
     MH_STATUS st = MH_ApplyQueued();
     if (st != MH_OK)
     {
-        wl_log("MinHook: enabling %d hooks together failed (%s): each enabled alone", n, MH_StatusToString(st));
+        wl_log("MinHook: enabling %d hooks together failed (%s): each enabled alone", g_queuedCount, MH_StatusToString(st));
         int failed = 0;
         for (int i = 0; i < g_queuedCount; i++)
         {
@@ -205,15 +204,13 @@ static void apply_queued(void)
                 char where[128];
                 wl_log("hook %s at %s: not enabled (%s)", g_queued[i].what, wl_where(g_queued[i].target, where, sizeof where),
                        MH_StatusToString(one));
+                MH_QueueDisableHook(g_queued[i].target); // left out of the next MH_ApplyQueued, which it would fail too
                 failed++;
             }
         }
-        if (g_queuedLost)
-            wl_log("MinHook: %d more hooks queued, not listed: enabled together again (%s)", g_queuedLost,
-                   MH_StatusToString(MH_ApplyQueued()));
         wl_log("MinHook: %d of %d hooks not enabled", failed, g_queuedCount);
     }
-    g_queuedCount = g_queuedLost = 0;
+    g_queuedCount = 0;
 }
 
 // A function as the module itself exports it, its export table read; NULL when it is not there
