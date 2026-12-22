@@ -451,6 +451,11 @@ static const WlGameOption g_id8Options[] = {
      WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
           "(COIN ASSIGNMENTS). La toute première fois, pris au lancement suivant."),
      WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},
+    {"FREE_PLAY_DCOIN", WL_N("D coin et tampons en jeu gratuit"),
+     WL_N("Coché : en jeu gratuit, le jeu garde l'achat de D coin (Factory, réglages de la voiture : l'offre est donnée sans "
+          "crédit) et la carte à tampons, que le jeu d'origine retire en jeu gratuit. Décoché : le jeu tel quel. Pris au prochain "
+          "lancement."),
+     WL_OPTION_BOOL, NULL, 0, 0, "false", 1, NULL},
     WL_SERVOBOARD_OPTIONS("100"),
     ID_LINK_OPTIONS(WL_N("Les adresses réelles des PC des bornes, la borne 1 d'abord, la même ligne sur chacun : "
                          "192.168.1.21,192.168.1.22. Chaque borne a alors sa carte réseau (192.168.1.11, .12...) et parle aux autres ; "

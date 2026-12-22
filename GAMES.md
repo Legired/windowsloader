@@ -651,6 +651,7 @@ its end. The player's card was checked on a PC.
 | `AIME_ACCESS_CODE` | 20 digits (empty) | The card's number; empty: guest. A card bought in the game has its number written here |
 | `CARD_READER`, `CARD_READER_DEVICE` | `EMULATED`, `PCSC`, `PN532`, `SEGA`, `PICO` (`EMULATED`); device (empty) | Emulated card or real reader (MIFARE, FeliCa); device: PC/SC name or serial port, `COM5:38400` |
 | `FREE_PLAY` | true, false (true) | Free play, written to the board's settings (`wl_eeprom.bin`); on an empty save, from the next start |
+| `FREE_PLAY_DCOIN` | true, false (false) | 8 Infinity only: in free play, the D coin purchase (Factory, car settings: the offer given without a credit) and the stamp card kept; the original game removes them in free play |
 | `FFB_FULL` | true, false (true) | Board at full strength: the game's maximum force and gain are left out |
 | `FFB_GAIN` | 0 to 400 % (100), 0 or AUTO: automatic | This game's torque and vibration. Automatic: the reduction the game asks is made up for |
 | `LINK` | empty, addresses, `AUTO` (empty) | The PCs of the in-store battle, cabinet 1 first |
@@ -702,6 +703,17 @@ strength.
   the games run offline, as a guest or with the card's file kept in the write folder (`cards\<number>.bin`).
   A card written while the server was away is sent at its next insertion; if it was also played elsewhere
   meanwhile, the server's is used and the file kept as `<number>.old.bin`.
+- A card bought in the game (the player's not put in before Start) is kept under `AIME_ACCESS_CODE`, or the
+  real reader's card, only when that number has no card yet: no file beside the game and the server answering
+  404. Otherwise (a card there, or the server not answering) it is kept beside the game only, as
+  `cards\<number>-bought-<date>.bin`, never sent to the server: the player's card is not overwritten. An
+  empty `AIME_ACCESS_CODE` still starts a new card, with a number of its own.
+- The server list: ArcServer behind a public name lists its public address for the game database, the
+  matching, the events and their checks. On the network module's ports (TCP 51783, 51784, 51882; UDP 51457,
+  51353, 51354; 6 AA's and 7 AAX's own ports, taken to these) any other address is sent to `TITLE_HOST`, so
+  a PC on the server's own network reaches it without the router going out and back in (error 5112, "DB
+  Server Checked : NG" otherwise); the answers are shown to the game as coming from the listed address. Left
+  as they are: 127.x, the cabinet's network, 192.168.37.x and the other cabinets of `LINK`.
 
 **Lamps and outputs**: `RawDrive` (the servoboard); the JVS board's outputs as `RawLamps` and `lamp<n>`, named
 from the OUTPUT TEST: `LampStart`, `LampView1` (`lamp0`, `lamp1`), `LampUp`, `LampDown`, `LampLeft`, `LampRight`

@@ -686,10 +686,11 @@ static int to_server(const sockaddr *a, int len, sockaddr_in *to, const char *ho
 
 // Initial D 6, 7 and 8: the server list's addresses (UserDB, Match, Event, Ping, Echo, given by
 // "get Server List" on :51783) are taken as the server writes them. ArcServer behind a public name
-// writes its public address (82.65.210.73): a player on the shop's network then goes out and back in
+// writes its public address (203.0.113.1, say): a player on the shop's network then goes out and back in
 // by the router, which most routers refuse (no NAT loopback): "DB Server Checked : NG", the card's
 // createServerData lost, 5112. On the network module's ports (TCP 51783, 51784, 51882; UDP 51457,
-// 51353, 51354) any IPv4 address other than TITLE_HOST's, private or public, is sent to TITLE_HOST.
+// 51353, 51354; Initial D 6's and 7's own ports taken to them first, wl_system_port_map) any IPv4
+// address other than TITLE_HOST's, private or public, is sent to TITLE_HOST.
 // Left as they are: 0.0.0.0 (allnet_connect's own rule), 127.x (this PC's servers), the cabinet's
 // network (the gateway's /24, 192.168.1.x by default), the shop's broadcast network 192.168.37.x
 // and the other cabinets of LINK (wl_link_pc_of). to is filled and 1 returned when it is sent there
@@ -718,7 +719,8 @@ int wl_allnet_module_server(const sockaddr *a, int len, sockaddr_in *to)
     if (!id_game())
         return 0;
     const sockaddr_in *in = (const sockaddr_in *)a;
-    if (!module_port(in->sin_port))
+    unsigned short port = wl_system_mapped_port(in->sin_port); // Initial D 6's and 7's ports: Initial D 8's
+    if (!module_port(port))
         return 0;
     unsigned long titleIp = wl_allnet_artemis_ip();
     unsigned long ip = in->sin_addr.s_addr; // network order
@@ -733,14 +735,15 @@ int wl_allnet_module_server(const sockaddr *a, int len, sockaddr_in *to)
     if (wl_link_count() && wl_link_pc_of(wl_link_to_real(ip)))
         return 0;
     *to = *in;
+    to->sin_port = port;
     to->sin_addr.s_addr = titleIp;
     InterlockedExchange(&g_listAddr, (LONG)ip);
     static volatile LONG told;
     if (InterlockedIncrement(&told) <= 8)
     {
         const unsigned char *t = (const unsigned char *)&titleIp;
-        wl_log("allnet: %u.%u.%u.%u:%u (the server list's address) -> %u.%u.%u.%u, TITLE_HOST", b[0], b[1], b[2], b[3],
-               ntohs(in->sin_port), t[0], t[1], t[2], t[3]);
+        wl_log("allnet: %u.%u.%u.%u:%u (the server list's address) -> %u.%u.%u.%u:%u, TITLE_HOST", b[0], b[1], b[2], b[3],
+               ntohs(in->sin_port), t[0], t[1], t[2], t[3], ntohs(port));
     }
     return 1;
 }

@@ -3032,6 +3032,7 @@ static void id_manual_gear_hook(int id6, int id7)
 // (+0x43EA5F) drop their "D coin charge" when the credit object says free play (vtable +0x28 ->
 // +0xA06600, the free play byte at +0xFD3782), as SEGA's own cabinets sold the coins for credits.
 // In free play the charge screen takes no credit: the coins of the offer are given at once.
+// Only with FREE_PLAY_DCOIN (off by default: the game as SEGA made it).
 static void id8_dcoin_free_play(void)
 {
     unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
@@ -3417,6 +3418,10 @@ static void id_billing_certificate(void)
 static void id_link_settings(void)
 {
     id_billing_certificate();
+#ifndef _WIN64
+    if (A == &g_id8Addrs && wl_game_option_bool("FREE_PLAY_DCOIN"))
+        id8_dcoin_free_play();
+#endif
     int n = wl_link_settings_peers(GetModuleHandleW(NULL), "192.168.1", 11);
     if (!n)
     {
@@ -3591,7 +3596,6 @@ int wl_game_ringedge(const wchar_t *exePath, const char **name, const char **tit
         {
 #ifndef _WIN64
             id8_glyph_guard();
-            id8_dcoin_free_play();
 #endif
         }
 #ifndef _WIN64
