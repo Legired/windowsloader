@@ -323,6 +323,7 @@ int wl_game_options_save(const wchar_t *file)
 // module's part that reads them
 void wl_game_settings(void)
 {
+    wl_keychip_settings();
     for (int i = 0; i < g_optionCount; i++)
     {
         const WlGameOption *o = &g_options[i];

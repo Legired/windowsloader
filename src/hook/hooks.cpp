@@ -75,10 +75,9 @@ typedef struct
 static CodeHook g_codeHooks[128];
 static volatile LONG g_codeHookCount;
 static int g_codeWaiting; // code hooks whose module is not loaded again yet
-// From wl_hooks_init to the first wl_hooks_install_pending (windowsloader's start, the game not
-// running yet): wl_hook_code's hooks only queued, all enabled together by that first install.
-// MinHook freezes the other threads at each activation, a snapshot of every thread of the system
-// (about 40 ms each): Initial D 8's 27 hooks took 1.1 s one by one.
+// Until the first wl_hooks_install_pending, wl_hook_code's hooks are only queued: MinHook freezes the
+// other threads at each activation (a snapshot of the whole system's, about 40 ms), over a second for a
+// game with many hooks. The game does not run yet, so none of them can be missed meanwhile
 static int g_deferApply;
 
 // A module unloaded, whoever unloads it (Windows' DLLs too), told by the loader: its hooks marked,
@@ -146,8 +145,7 @@ void wl_hooks_add(WlHook *hooks, int count)
     LeaveCriticalSection(&g_hookLock);
 }
 
-// The hooks queued and not enabled yet (queue_one), each with its name: when MH_ApplyQueued fails,
-// enabled one by one (apply_queued), the one that fails named
+// The hooks queued and not enabled yet, with their names: MH_ApplyQueued does not tell which one failed
 typedef struct
 {
     void *target;
@@ -158,7 +156,8 @@ static QueuedHook g_queued[MAX_QUEUED];
 static int g_queuedCount;
 
 // Creates the hook and queues its activation: MH_ApplyQueued then freezes the other threads
-// once for all of them (about 100 ms each time). The list full, the hook is enabled at once, alone.
+// once for all of them. A hook past the list's end is enabled at once: another one's failure
+// would leave it off, unnamed.
 static int queue_one(void *target, void *detour, void **original, const char *what, int again = 0)
 {
     char where[128];
@@ -185,8 +184,8 @@ static int queue_one(void *target, void *detour, void **original, const char *wh
     return 1;
 }
 
-// The hooks queued enabled together. When that fails, each one enabled alone, so that the others
-// still work and the log names the one that failed
+// One hook that cannot be enabled makes MH_ApplyQueued leave the ones after it off: each is then
+// enabled alone, for the others to work and the log to name it
 static void apply_queued(void)
 {
     if (!g_queuedCount)
@@ -251,7 +250,7 @@ void wl_hooks_install_pending(void)
         return;
     wl_busy_enter();
     EnterCriticalSection(&g_hookLock);
-    g_deferApply = 0; // the start's code hooks, queued (wl_hook_code), enabled with the rest below
+    g_deferApply = 0;
     if (InterlockedExchange(&g_freed, 0))
     {
         for (int i = 0; i < g_codeHookCount; i++)

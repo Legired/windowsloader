@@ -37,6 +37,9 @@ void wl_allnet_game_names(void);       // allnet.cpp, in the game: the names it 
 void wl_allnet_game_router(unsigned router); // allnet.cpp, in the game: the shop's router (tenporouter.loc) at this address
 void wl_allnet_allow_artemis(void);    // allnet.cpp: Artemis (TITLE_SERVER=ARTEMIS) reachable on the local network
 unsigned long wl_allnet_artemis_ip(void); // allnet.cpp: Artemis's address (network order), 0 when TITLE_SERVER is LOCAL
+struct sockaddr;
+struct sockaddr_in;
+int wl_allnet_module_server(const struct sockaddr *a, int len, struct sockaddr_in *to); // allnet.cpp: Initial D 6/7/8's server list address -> TITLE_HOST
 int wl_game_stormracer(const wchar_t *exePath, const char **name, const char **title); // Storm Racer G (usb_io.dll)
 int wl_game_cardrw(const wchar_t *exePath, const char **name, const char **title);     // Initial D 7 and 8's card unit (picodaemon.exe)
 int wl_game_wahlap(const wchar_t *exePath, const char **name, const char **title);     // Storm Rider (motobikeio.dll)
@@ -76,6 +79,15 @@ const char *wl_game_motor(void);
 // recognizes its game, called once the settings are read, before the game runs
 void wl_game_on_settings(void (*fn)(void));
 void wl_game_settings(void);
+
+// KEYCHIP (keychip.cpp): the cabinet's ALL.Net keychip, the one its online server gave it
+// ([Game.<short name>] KEYCHIP, else [Network] KEYCHIP). Short: the 11 characters ALL.Net's PowerOn and
+// Aime's header carry ("A69E01K0427"); long: the keychip's 16 ("A69E-01K04270000"). NULL when none is
+// set, or the game has no server set (offline): the game keeps its own made-up one
+const char *wl_keychip_short(void);
+const char *wl_keychip_long(void);
+void wl_keychip_settings(void); // read with the settings, before the game's module reads its own
+void wl_keychip_start(void);    // told to the server, for the games that carry another serial
 
 // A game's own options (gameoptions.h, their tables gameoptions.cpp's); --set Game.KEY=VALUE for
 // the game launched. The menu's "Options du jeu" page lists them; "Sauvegarder" and "Sauvegarder

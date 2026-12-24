@@ -1322,7 +1322,7 @@ static const struct
     {"keychip.appboot.systemflag", "0", ""},
     {"keychip.appboot.dvdflag", "00", ""}, // Initial D 8 asks it; windowsarcadeloader's pcp.rs answers 00
     {"keychip.appboot.networkaddr", "192.168.1.0", ""},
-    {"keychip.billing.keyid", "A72E-01A12345678", ""},
+    {"keychip.billing.keyid", "A72E-01A12345678", ""}, // without KEYCHIP (game.h)
     // BillingTdRestoreNb accepts *pResult 2 or 3 as success (0/1 keep it busy or fail).
     {"keychip.tracedata.restore", "2", ""},
     {"keychip.version", "0104", ""},
@@ -1794,6 +1794,12 @@ static int pcp_answer(const char *request, char *response, size_t size)
         }
         else
             snprintf(response, size, "%s=%s", command, slot);
+        return 1;
+    }
+    // The keychip's ID (its 16 characters, the PowerOn's serial its 11 first): KEYCHIP's when set
+    if (!strcmp(command, "keychip.billing.keyid") && !strcmp(value, "?") && wl_keychip_long())
+    {
+        snprintf(response, size, "%s=%s", command, wl_keychip_long());
         return 1;
     }
     for (int i = 0; i < (int)(sizeof g_answers / sizeof g_answers[0]); i++)
@@ -3029,6 +3035,41 @@ static void id_manual_gear_hook(int id6, int id7)
         InterlockedExchange(&g_idManualHook, 1);
 }
 
+// D coin charge in free play: the Factory menu (seqTerminalMenu, +0x5FFC6C) and the tuning screen
+// (+0x43EA5F) drop their "D coin charge" when the credit object says free play (vtable +0x28 ->
+// +0xA06600, the free play byte at +0xFD3782), as SEGA's own cabinets sold the coins for credits.
+// In free play the charge screen takes no credit: the coins of the offer are given at once.
+// Only with FREE_PLAY_DCOIN (off by default: the game as SEGA made it).
+static void id8_dcoin_free_play(void)
+{
+    unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
+    // test al, al; jnz (free play: the item off)
+    static const unsigned char menu[] = {0x84, 0xC0, 0x75, 0x10}, tuning[] = {0x84, 0xC0, 0x75, 0x07};
+    static const unsigned char menuFix[] = {0x84, 0xC0, 0x90, 0x90};
+    static const unsigned char tuningFix[] = {0x84, 0xC0, 0x90, 0x90};
+    if (!memcmp(exe + 0x5ffc84, menu, sizeof menu))
+        wl_patch_code(exe + 0x5ffc84, menu, menuFix, sizeof menu, "the Factory's D coin charge kept in free play");
+    else
+        wl_log("initiald8: the Factory's free play check not found: no D coin charge in free play");
+    if (!memcmp(exe + 0x43ea79, tuning, sizeof tuning))
+        wl_patch_code(exe + 0x43ea79, tuning, tuningFix, sizeof tuning, "the tuning's D coin charge kept in free play");
+    else
+        wl_log("initiald8: the tuning's free play check not found: no D coin charge there in free play");
+    // The stamp card (seqPlayStamp, +0x890000, its D coin at 10 stamps) and the stamps' count at the
+    // start of a play (+0x86D250) skip themselves in free play too: test al, al; jnz near
+    static const unsigned char stamp[] = {0x84, 0xC0, 0x0F, 0x85, 0xE8, 0x00, 0x00, 0x00};
+    static const unsigned char count[] = {0x84, 0xC0, 0x0F, 0x85, 0xA3, 0x00, 0x00, 0x00};
+    static const unsigned char stampFix[] = {0x84, 0xC0, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+    if (!memcmp(exe + 0x490081, stamp, sizeof stamp))
+        wl_patch_code(exe + 0x490081, stamp, stampFix, sizeof stamp, "the stamp card kept in free play");
+    else
+        wl_log("initiald8: the stamp card's free play check not found: no stamps in free play");
+    if (!memcmp(exe + 0x46d2c5, count, sizeof count))
+        wl_patch_code(exe + 0x46d2c5, count, stampFix, sizeof count, "the stamps' count kept in free play");
+    else
+        wl_log("initiald8: the stamps' count free play check not found");
+}
+
 static void id8_glyph_guard(void)
 {
     unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
@@ -3072,13 +3113,9 @@ static void id_no_close_time(void)
 }
 
 #ifndef _WIN64
-// The servoboard's start (Initial D 8 +0x37CB50, 7 +0x336F80, 6 +0x3188B0, the wheel object's
-// method its seqInitWheel calls each frame with the ms since the sequence began): a timetable for a
-// real motor, its steps at 1, 2, 3, 4, 5, 15, 16, 21 and 22 s (reset, settings, a 10 s wait, the
-// centre's push), the game going on at 22 s. The board emulated answers at once: the same steps
-// eight times faster, the sequence's own 3 s minimum then the longest. Only with WHEEL_FAST_START
-// (off by default: the emulated board's output may drive a real motor) and the board emulated; a real
-// board ([Emulation] EMULATE_DRIVEBOARD = false, the game's COM1 on the PC's port) keeps its timetable.
+// The wheel's start sequence (Initial D 8 +0x37CB50, 7 +0x336F80, 6 +0x3188B0) leaves a real motor the
+// time to move; the emulated board needs none. Faster only with WHEEL_FAST_START: the emulated
+// board's output may drive a real motor, and a real board ([Emulation] EMULATE_DRIVEBOARD = false) has one
 #define ID_WHEEL_START_SPEED 8
 typedef char(__fastcall *IdWheelStart)(void *self, void *edx, int elapsed);
 static IdWheelStart oIdWheelStart;
@@ -3090,20 +3127,17 @@ static char __fastcall id_wheel_start(void *self, void *edx, int elapsed)
         int fast = wl_game_option_bool("WHEEL_FAST_START"), emulated = wl_settings_get_bool("Emulation", "EMULATE_DRIVEBOARD", 1);
         speed = fast && emulated ? ID_WHEEL_START_SPEED : 1;
         wl_log("%s: the servoboard's start timetable %s", A->tag,
-               speed > 1 ? "8 times faster (WHEEL_FAST_START)"
+               speed > 1 ? "shortened (WHEEL_FAST_START)"
                          : (fast ? "kept: a real board (EMULATE_DRIVEBOARD false)" : "kept (WHEEL_FAST_START false)"));
     }
     return oIdWheelStart(self, edx, elapsed > 0 ? elapsed * speed : elapsed);
 }
 
-// Initial D 6, 7 and 8's start made shorter where the cabinet's hardware or ALL.Net's many
-// cabinets had it wait, each found by its code:
-// - alpb's first accounting report waits 0 to 60 s, a number of 4 s taken from the keychip's serial
-//   (imul edx, 4000: Initial D 8 +0x9517A3), so that a country's cabinets do not all call at once:
-//   52 s with A72E01A1234. One server for a few cabinets here: at once;
-// - after each display mode change (two at its start) the game sleeps 3 s for the screen
-//   (push 3000; call Sleep, +0x7475F5): windowsloader leaves the screen as it is (windowed mode);
-// - the servoboard's timetable above.
+// Initial D 6, 7 and 8 wait at their start for things a PC does not have:
+// - a whole country's cabinets calling ALL.Net at the same time: the first accounting report is put off by
+//   0 to 60 s, by the keychip's serial (Initial D 8 +0x9517A3);
+// - a cabinet's screen changing its mode, 3 s each time (+0x7475F5): in windowed mode it does not change;
+// - the wheel's motor, above.
 static void id_fast_start(void)
 {
     unsigned char *exe = (unsigned char *)GetModuleHandleW(NULL);
@@ -3119,7 +3153,7 @@ static void id_fast_start(void)
     static const unsigned char sleep[] = {0x83, 0xC8, 0x40, 0x8B, 0x8D, 0x24, 0xFF, 0xFF, 0xFF, 0x89, 0x01, 0x68, 0xB8, 0x0B, 0x00, 0x00, 0xFF, 0x15};
     static const unsigned char push3000[] = {0x68, 0xB8, 0x0B, 0x00, 0x00}, push0[] = {0x68, 0x00, 0x00, 0x00, 0x00};
     at = image_find(exe, end, sleep, sizeof sleep);
-    // (out of windowed mode the game's display mode is set: its wait kept for the screen)
+    // Out of windowed mode the screen does change its mode
     if (g_wl.windowed &&
         (!at || !wl_patch_code(at + 11, push3000, push0, sizeof push0, "the 3 s wait after a display mode change (windowed mode)")))
         wl_log("%s: the display mode change's 3 s wait not found", A->tag);
@@ -3127,8 +3161,8 @@ static void id_fast_start(void)
     static const unsigned char wheel[] = {0x56, 0x8B, 0xF1, 0x8B, 0x46, 0x0C, 0x83, 0xC0, 0xFC, 0x57, 0x83,
                                           0xF8, 0x12, 0x77, 0x28, 0x8B, 0x7C, 0x24, 0x0C, 0xFF, 0x24, 0x85};
     at = image_find(exe, end, wheel, sizeof wheel);
-    if (!at || !wl_hook_code(at, (void *)id_wheel_start, (void **)&oIdWheelStart, "the servoboard's start timetable (8 times faster with WHEEL_FAST_START)"))
-        wl_log("%s: the servoboard's start timetable not found: its 22 s kept", A->tag);
+    if (!at || !wl_hook_code(at, (void *)id_wheel_start, (void **)&oIdWheelStart, "the servoboard's start timetable (WHEEL_FAST_START)"))
+        wl_log("%s: the servoboard's start timetable not found: kept", A->tag);
 }
 #endif
 
@@ -3445,6 +3479,10 @@ static void id_billing_certificate(void)
 static void id_link_settings(void)
 {
     id_billing_certificate();
+#ifndef _WIN64
+    if (A == &g_id8Addrs && wl_game_option_bool("FREE_PLAY_DCOIN"))
+        id8_dcoin_free_play();
+#endif
     int n = wl_link_settings_peers(GetModuleHandleW(NULL), "192.168.1", 11);
     if (!n)
     {

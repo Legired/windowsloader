@@ -90,6 +90,7 @@ static RECT g_pic;                 // the whole picture's place (beyond g_dest w
 static RECT g_src;                 // the back buffer's part shown (Direct3D 9's Present, cropped)
 static int g_full = 1;             // the picture is the whole client area
 static int g_glPicture;            // an OpenGL game whose picture windowsloader copies into its window (glhook.cpp)
+static int g_glBelow;              // rows of that window below the screen (apply_mode), left out of the layout
 static int g_hidden;               // a program of the cabinet's that shows nothing (wl_display_hidden)
 static int g_monitor;              // [Display] MONITOR: Windows' display n, 0 the window's own
 
@@ -135,6 +136,7 @@ static const char *const g_vsyncNames[WL_VSYNC_COUNT] = {"GAME", "ON", "OFF"};
 static volatile LONG g_showFrame;  // [Display] SHOW_FRAME: the frame's number in the window's title
 static volatile LONG g_keepActive = 1; // [Display] KEEP_ACTIVE: the game never told it lost the activation
 static int g_hideCursor = 1;           // [Display] HIDE_CURSOR: no mouse pointer over a full screen picture
+static int g_glComposed;               // [Display] GL_COMPOSED: the OpenGL full screen window one row taller than the screen
 static int g_keepFront;                // [Display] KEEP_FRONT: the window put back in front for the whole game
 
 static const char *g_aspectNames[WL_ASPECT_COUNT] = {"ORIGINAL", "4:3", "16:9", "4:3_LETTERBOX", "4:3_STRETCH", "16:9_STRETCH", "4:3_CROP", "16:9_CROP", "21:9"};
@@ -211,8 +213,17 @@ static const char *g_defaults =
     "\r\n"
     "# true (a cabinet): the game's window is put back in front, for the whole game, whenever another\r\n"
     "# window (a console, the frontend, a message, a return to Windows) keeps it behind for 3 seconds.\r\n"
-    "# false: only while the game starts (its first 10 seconds), as a PC's game. Default: false\r\n"
+    "# A program that takes the focus under the full screen (its window not seen, the keys gone to it)\r\n"
+    "# gives it back at once; Windows' screen capture (Print Screen, Win+Shift+S) is left in front.\r\n"
+    "# false: only while the game starts (its first 10 seconds), as a PC's game: a program chosen after\r\n"
+    "# that (Alt+Tab) comes over the full screen, and the game over it again once it has the front back.\r\n"
+    "# Default: false\r\n"
     "KEEP_FRONT = false\r\n"
+    "# true: an OpenGL game's full screen or borderless window is one row taller than the screen (that row\r\n"
+    "# below it), so that Windows composes it: some drivers (NVIDIA's) show a window exactly the screen's\r\n"
+    "# size without the desktop, and Windows' screenshot (Print Screen, Win+Shift+S) then gets the window\r\n"
+    "# under it. The composition may add a frame of delay; a screen placed below shows the row. Default: false\r\n"
+    "GL_COMPOSED = false\r\n"
     "# The screen the game is shown on: AUTO, the one its window opens on (the main one, mostly); 1, 2...:\r\n"
     "# Windows' display n (\\\\.\\DISPLAYn, its number in Windows' display settings). Default: AUTO\r\n"
     "MONITOR = AUTO\r\n"
@@ -254,6 +265,13 @@ static const char *g_defaults =
     "# true: the game gets the PC's cameras. false: never (a game with an emulated camera gets that one).\r\n"
     "# Default: AUTO\r\n"
     "CAMERA = AUTO\r\n"
+    "\r\n"
+    "[Network]\r\n"
+    "# The keychip your online server gave this cabinet, for a server that refuses the ones it does not know:\r\n"
+    "# the 11 characters it shows, A69E01K0427, or the full 16, A69E-01K04270000. Only for a game with its\r\n"
+    "# online server set (TITLE_HOST, AUTH_SERVER or ARCSERVER). KEYCHIP in a game's [Game.<short name>] section\r\n"
+    "# wins over this one. Empty: the games' made-up ones. Default: empty\r\n"
+    "KEYCHIP =\r\n"
     "\r\n"
     "[Paths]\r\n"
     "# The folder everything is written to (or --write-dir); the launcher's and the games' folders are then\r\n"
@@ -426,6 +444,9 @@ void wl_display_load(void)
     g_keepActive = wl_settings_get_bool("Display", "KEEP_ACTIVE", 1);
     g_hideCursor = wl_settings_get_bool("Display", "HIDE_CURSOR", 1);
     g_keepFront = wl_settings_get_bool("Display", "KEEP_FRONT", 0);
+    g_glComposed = wl_settings_get_bool("Display", "GL_COMPOSED", 0);
+    if (g_glComposed)
+        wl_log("display: GL_COMPOSED true: an OpenGL full screen window one row taller than the screen, composed by Windows");
     g_windowVsync = wl_settings_get_bool("Display", "WINDOW_VSYNC", 1);
     if (!g_windowVsync)
         wl_log("display: WINDOW_VSYNC false: a game in a window presents without waiting for the screen");
@@ -739,6 +760,8 @@ static RECT fit(int w, int h, double aspect)
 static void layout(void)
 {
     GetClientRect(g_wnd, &g_client);
+    if (g_glBelow && g_client.bottom > g_glBelow)
+        g_client.bottom -= g_glBelow;
     int w = g_client.right, h = g_client.bottom;
     // UE4's SetFullscreenState, refused in windowed mode, shrinks the window to 0x0 (then
     // Windows parks it at -32000,-32000): the picture has no place there, the mode is restored
@@ -867,6 +890,18 @@ static void screen_resolution(int full)
     }
 }
 
+// Whether the window that covers the screen is topmost now: while the game starts and with KEEP_FRONT,
+// always; else as long as the game has the front (or Windows' screen capture took it). The player gone
+// to another program (Alt+Tab), it is given up: that program's window would stay under the game's, the
+// keys gone to a window nobody sees (place_step, display_wndproc)
+static ULONGLONG g_focusUntil, g_focusNext;
+static int focus_is_ours(void);
+static int capture_tool(HWND fg);
+static int topmost_wanted(void)
+{
+    return g_keepFront || GetTickCount64() < g_focusUntil || focus_is_ours() || capture_tool(GetForegroundWindow());
+}
+
 static void apply_mode(void)
 {
     if (!g_wnd)
@@ -881,7 +916,8 @@ static void apply_mode(void)
     DWORD ex = (DWORD)GetWindowLongW(g_wnd, GWL_EXSTYLE) & ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME);
     int cover = mode == WL_MODE_FULLSCREEN || mode == WL_MODE_FULLSCREEN_STRETCH || mode == WL_MODE_BORDERLESS ||
                 mode == WL_MODE_BORDERLESS_STRETCH;
-    if (cover)
+    int top = cover && topmost_wanted();
+    if (top)
         ex |= WS_EX_TOPMOST;
     else
         ex &= ~WS_EX_TOPMOST;
@@ -912,9 +948,16 @@ static void apply_mode(void)
         y = mi.rcMonitor.top;
         w = mi.rcMonitor.right - mi.rcMonitor.left;
         h = mi.rcMonitor.bottom - mi.rcMonitor.top;
+        // An OpenGL window exactly the screen's size is shown by the driver (NVIDIA's) without the
+        // desktop's composition: Windows' screenshot (Print Screen, Win+Shift+S) then gets what
+        // was under it, or an older picture. One row taller, below the screen, it stays composed
+        // (GL_COMPOSED, off by default: the composition may delay the picture)
+        g_glBelow = g_glPicture && g_glComposed ? 1 : 0;
+        h += g_glBelow;
     }
     else
     {
+        g_glBelow = 0;
         style = mode == WL_MODE_WINDOW_STRETCH ? WS_OVERLAPPEDWINDOW | WS_VISIBLE : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE;
         style |= g_child ? WS_CLIPCHILDREN : 0;
         RECT frame = {0, 0, 0, 0};
@@ -964,8 +1007,13 @@ static void apply_mode(void)
     RECT wr;
     GetWindowRect(g_wnd, &wr);
     DWORD curStyle = (DWORD)GetWindowLongW(g_wnd, GWL_STYLE);
+    // Topmost only by SetWindowPos (the style's bit alone does not move the window): a window already
+    // shown kept its place under the others, which then came over the full screen when they took the
+    // focus (Initial D 8: a chat program, a browser, a console; its picture still on the screen, the driver
+    // showing it unscathed, the keys gone to them)
+    int topmost = (GetWindowLongW(g_wnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
     int already = !iconic && IsWindowVisible(g_wnd) && curStyle == style && wr.left == x && wr.top == y && wr.right == x + w &&
-                  wr.bottom == y + h;
+                  wr.bottom == y + h && topmost == top;
     if (already)
     {
         g_appliedMode = mode;
@@ -978,10 +1026,19 @@ static void apply_mode(void)
     SetWindowLongW(g_wnd, GWL_EXSTYLE, (LONG)ex);
     // SWP_NOACTIVATE + HWND_NOTOPMOST on an already visible window sends it behind the caller
     // (UE4 retries exclusive fullscreen, the picture jumps in front then back): resized in place
+    // (a topmost one, back in a window, leaves the topmost ones: over the others)
     UINT flags = SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE;
+    HWND after = top ? HWND_TOPMOST : HWND_TOP;
     if (iconic || !IsWindowVisible(g_wnd))
         flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW;
-    SetWindowPos(g_wnd, cover ? HWND_TOPMOST : HWND_TOP, x, y, w, h, flags);
+    else if (top && !topmost)
+        flags &= ~SWP_NOZORDER;
+    else if (!top && topmost)
+    {
+        flags &= ~SWP_NOZORDER;
+        after = HWND_NOTOPMOST;
+    }
+    SetWindowPos(g_wnd, after, x, y, w, h, flags);
     wl_busy_leave();
     g_appliedMode = mode;
     layout();
@@ -1032,8 +1089,6 @@ static int cursor_hidden(void)
 }
 
 static UINT g_focusMsg;
-static ULONGLONG g_focusUntil, g_focusNext;
-
 static int focus_is_ours(void)
 {
     DWORD pid = 0;
@@ -1063,6 +1118,101 @@ static HWND window_over(HWND wnd, int whole)
         return w;
     }
     return NULL;
+}
+
+// The window in front, another program's, one the player cannot see: not shown (hidden, shrunk, not
+// drawn), or all of it under the game's window. A full screen or borderless window is topmost: a
+// program that takes the focus (a chat program, a browser, a console another program starts) may stay
+// under it, the game's picture on the screen and the keys going to that program, until the game's
+// window is clicked. No window in front (a switch going on, the secure desktop): not this
+static int front_hidden(HWND fg)
+{
+    if (!fg || !g_wnd)
+        return 0;
+    DWORD cloaked = 0;
+    if (!IsWindowVisible(fg) || IsIconic(fg) || (SUCCEEDED(DwmGetWindowAttribute(fg, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked))
+        return 1;
+    RECT mine, r, screens, both;
+    if (!GetWindowRect(g_wnd, &mine) || !GetWindowRect(fg, &r))
+        return 0;
+    SetRect(&screens, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    if (!IntersectRect(&r, &r, &screens))
+        return 1; // off the screens
+    if (!IntersectRect(&both, &mine, &r) || !EqualRect(&both, &r))
+        return 0; // a part of it beside the game's window
+    int n = 0;
+    for (HWND w = GetWindow(g_wnd, GW_HWNDNEXT); w && n < 2000; w = GetWindow(w, GW_HWNDNEXT), n++)
+        if (w == fg)
+            return 1;
+    return 0; // over the game's window
+}
+
+// Windows' screen capture (Print Screen, Win+Shift+S: the Snipping Tool's overlay, hidden for a
+// moment as it opens): left in front while the player chooses the part to capture
+static int capture_tool(HWND fg)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+    if (!p)
+        return 0;
+    wchar_t exe[MAX_PATH];
+    DWORD len = MAX_PATH;
+    int is = 0;
+    if (QueryFullProcessImageNameW(p, 0, exe, &len))
+    {
+        const wchar_t *name = wcsrchr(exe, L'\\');
+        name = name ? name + 1 : exe;
+        is = !_wcsicmp(name, L"SnippingTool.exe") || !_wcsicmp(name, L"ScreenClippingHost.exe") || !_wcsicmp(name, L"ScreenSketch.exe");
+    }
+    CloseHandle(p);
+    return is;
+}
+
+// Without KEEP_FRONT, past the start: the full screen window's place when the game loses the front (no
+// longer topmost, under the window that took it, which Windows may have raised before that) and when it
+// has it again (topmost). On the window's own thread
+static void place_window(HWND wnd)
+{
+    if (wnd != g_wnd || !g_keepWindow || g_keepFront || GetTickCount64() < g_focusUntil || !IsWindowVisible(wnd) || IsIconic(wnd))
+        return;
+    int topmost = (GetWindowLongW(wnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    HWND fg = GetForegroundWindow(), after;
+    if (fg == wnd)
+    {
+        if (topmost)
+            return;
+        after = HWND_TOPMOST;
+    }
+    else
+    {
+        if (focus_is_ours() || capture_tool(fg))
+            return; // a window of the game's own, or the capture of its picture
+        DWORD cloaked = 0;
+        int seen = fg && IsWindowVisible(fg) && !IsIconic(fg) &&
+                   !(SUCCEEDED(DwmGetWindowAttribute(fg, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked);
+        if (seen && !(GetWindowLongW(fg, GWL_EXSTYLE) & WS_EX_TOPMOST) && front_hidden(fg))
+            after = fg; // behind a window that is not topmost: no longer topmost either
+        else if (topmost)
+            after = HWND_NOTOPMOST;
+        else
+            return;
+    }
+    wl_busy_enter();
+    SetWindowPos(wnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    wl_busy_leave();
+    static int told;
+    if (told++ < 20)
+    {
+        char what[160];
+        describe_window(fg, what, sizeof what);
+        if (after == HWND_TOPMOST)
+            wl_log("display: the game has the front again: its window over the others");
+        else
+            wl_log("display: the front gone to another program (%s): the game's window no longer kept over the others", what);
+    }
 }
 
 // Put over the window that hides it, on its own thread. Windows does it with the activation, but
@@ -1177,16 +1327,36 @@ static void focus_start(void)
     g_focusNext = 0;
 }
 
-// Each frame: every half second, the window put back in front if another one took it
+// Each frame: every half second, the window put back in front if another one took it: at the start;
+// with KEEP_FRONT, for the whole game, at once when that window is one the player cannot see
+// (front_hidden), else once it has kept the front 3 seconds. Without KEEP_FRONT, past the start, the
+// player's own switch to another program (Alt+Tab) is left alone
+static ULONGLONG g_placeNext; // place_window's next look, once the start is past (0: not yet, or agent mode)
+
 static void focus_step(void)
 {
-    if (!g_focusUntil || !g_wnd)
+    if (!g_wnd)
         return;
     ULONGLONG now = GetTickCount64();
+    // The window's messages tell the front lost, but Windows may raise the other one before or after
+    // them (and the Alt+Tab list takes the front first): looked at again, 4 times a second
+    if (g_placeNext && now >= g_placeNext)
+    {
+        g_placeNext = now + 250;
+        if (owns(g_wnd))
+            place_window(g_wnd);
+        else
+            PostMessageW(g_wnd, g_focusMsg, 2, 0);
+    }
+    if (!g_focusUntil)
+        return;
     static ULONGLONG lostSince;
-    if (now >= g_focusUntil && !g_keepFront)
+    static int hiddenSeen;
+    int start = now < g_focusUntil;
+    if (!start && !g_keepFront)
     {
         g_focusUntil = 0;
+        g_placeNext = 1;
         if (!focus_is_ours())
             wl_log("display: the game's window is not in front (another program kept it): its keys are read once it is clicked, ExitGame's "
                    "until then");
@@ -1195,6 +1365,7 @@ static void focus_step(void)
     if (focus_is_ours())
     {
         lostSince = 0;
+        hiddenSeen = 0;
         if (now < g_focusNext)
             return;
         g_focusNext = now + 500;
@@ -1206,25 +1377,52 @@ static void focus_step(void)
             PostMessageW(g_wnd, g_focusMsg, 1, 0);
         return;
     }
-    // KEEP_FRONT, past the start: put back in front once another window has kept it 3 seconds
-    if (now >= g_focusUntil)
-    {
-        if (!lostSince)
-            lostSince = now;
-        if (now - lostSince < 3000)
-            return;
-        static int told;
-        if (told++ < 20)
-        {
-            char fg[160];
-            front_window(fg, sizeof fg);
-            wl_log("display: KEEP_FRONT: the game's window put back in front (%s had it)", fg);
-        }
-        lostSince = now;
-    }
     if (now < g_focusNext)
         return;
     g_focusNext = now + 500;
+    if (!start)
+    {
+        HWND fg = GetForegroundWindow();
+        if (capture_tool(fg))
+        {
+            lostSince = 0;
+            hiddenSeen = 0;
+            return;
+        }
+        // A window the player cannot see: back in front at once (seen twice, half a second apart: a
+        // window opening may be hidden for a moment)
+        if (front_hidden(fg))
+        {
+            if (!hiddenSeen++)
+                return;
+            static int told;
+            if (told++ < 20)
+            {
+                char what[160];
+                describe_window(fg, what, sizeof what);
+                wl_log("display: the window in front (%s) cannot be seen, under the game's: the game's put back in front", what);
+            }
+            lostSince = 0;
+            hiddenSeen = 0;
+        }
+        else
+        {
+            hiddenSeen = 0;
+            // KEEP_FRONT: put back in front once another window has kept it 3 seconds
+            if (!lostSince)
+                lostSince = now;
+            if (now - lostSince < 3000)
+                return;
+            static int told;
+            if (told++ < 20)
+            {
+                char what[160];
+                front_window(what, sizeof what);
+                wl_log("display: KEEP_FRONT: the game's window put back in front (%s had it)", what);
+            }
+            lostSince = now;
+        }
+    }
     if (owns(g_wnd))
         take_focus(g_wnd);
     else
@@ -1436,6 +1634,8 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     // A game that pauses when its window loses the activation (Sega Rally 3: its threads stopped, a
     // race's loading or the race itself frozen while another program's window is in front, until the
     // game's is clicked; Battle Gear 4 too): a cabinet's game runs on, the loss not passed on (KEEP_ACTIVE)
+    if (msg == WM_ACTIVATEAPP && !wp)
+        place_window(h);
     if (msg == WM_ACTIVATEAPP && !wp && g_keepActive)
     {
         static volatile LONG logged;
@@ -1445,7 +1645,9 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (msg == g_focusMsg && g_focusMsg)
     {
-        if (wp) // raised only: the player may have gone to another program since
+        if (wp == 2)
+            place_window(h);
+        else if (wp) // raised only: the player may have gone to another program since
             raise_window(h, 1);
         else
             take_focus(h);
@@ -1460,7 +1662,10 @@ static LRESULT CALLBACK display_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE && cursor_hidden())
         SetCursor(NULL);
     if (msg == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE && h == g_wnd)
+    {
+        place_window(h);
         raise_window(h, 0);
+    }
     if (wl_menu_wndproc(h, msg, wp, lp, &result))
         return result;
     if (msg == WM_SYSKEYDOWN && wp == VK_RETURN && (lp & (1 << 29)))

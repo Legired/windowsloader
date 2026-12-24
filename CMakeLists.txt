@@ -211,6 +211,7 @@ add_library(wl_hook SHARED
     src/hook/pcp.cpp
     src/hook/nfcreader.cpp
     src/hook/rtprofiles.cpp
+    src/hook/keychip.cpp
     src/hook/jvs.cpp
     src/hook/servoboard.cpp
     src/hook/segashell.cpp

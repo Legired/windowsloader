@@ -90,7 +90,8 @@ static void system_property(void)
 {
     const DWORD cpuError = 100, cpuWarning = 95, loaders = 1, model = (DWORD)(g_game->platformId[3] - '0'), region = 1, flag = 0x64;
     static const unsigned char server[4] = {192, 168, 172, 0}, server6[16] = {0};
-    static const char keychipId[17] = "A69E-01A88888888"; // segatools' default, 16 characters (amSerialIdConvert)
+    // segatools' default, 16 characters (amSerialIdConvert); KEYCHIP's written over it (keychip.cpp)
+    static const char keychipId[17] = "A69E-01A88888888";
     static const WlRegValue root[] = {{"OSVersion", REG_SZ, "0_0_0", 0}};
     const WlRegValue stat[] = {
         {"CpuTempError", REG_DWORD, &cpuError, 4},

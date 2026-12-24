@@ -110,6 +110,7 @@ static void wl_init(void)
     wl_files_write_dir(); // WRITE_DIR\<game>: its short name and the [Paths] keys known now
     wl_ffb_settings(); // before the game's: its module may ask for a spring or a damper there, under their gains
     wl_game_settings();
+    wl_keychip_start();
     wl_vdev_settings();
     wl_display_load();
     wl_outputs_init();

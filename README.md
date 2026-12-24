@@ -154,6 +154,11 @@ windowsloader knows that are not in the games folder, greyed: their sheet can be
 - `<short name>.ini` beside `windowsloader.ini` (`gticlub3.ini`) is read instead of it for that game. The
   menu's "Sauvegarder pour ce jeu" makes it.
 - `[Launcher] SETTINGS_MENU = false` keeps Tab from opening the menu, for a public cabinet.
+- `[Network] KEYCHIP`: the keychip your online server gave this cabinet, for a server that refuses the ones it
+  does not know: the 11 characters it shows (`A69E01K0427`), or the full 16 (`A69E-01K04270000`). `KEYCHIP` in
+  a game's section wins. The ALLS, Nu and RingEdge games present it as their own; for the others (Mario Kart
+  DX, Wangan Midnight, Raw Thrills, Battle Gear 4), windowsloader tells it to the server. The log says whether
+  the server took it. Empty, or a game with no server set: nothing changes.
 
 ### Display
 

@@ -237,6 +237,9 @@ struct WlRegValue
     DWORD size;
 };
 void wl_registry_add_key(const char *path, const WlRegValue *values, int count);
+// One value of a made-up key set (made when missing), as the game's own RegSetValueEx would: 0 when
+// no key was made up at that path
+int wl_registry_set_value(const char *path, const char *name, DWORD type, const void *data, DWORD size);
 
 // Per-module hook tables
 void wl_files_hooks(void);
