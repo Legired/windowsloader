@@ -155,10 +155,11 @@ windowsloader knows that are not in the games folder, greyed: their sheet can be
   menu's "Sauvegarder pour ce jeu" makes it.
 - `[Launcher] SETTINGS_MENU = false` keeps Tab from opening the menu, for a public cabinet.
 - `[Network] KEYCHIP`: the keychip your online server gave this cabinet, for a server that refuses the ones it
-  does not know: the 11 characters it shows (`A69E01K0427`), or the full 16 (`A69E-01K04270000`). `KEYCHIP` in
-  a game's section wins. windowsloader tells it to the server for every game with a server set; the ALLS, Nu
-  and RingEdge games also present it as their own. The log says whether the server took it, and holds the
-  keychip: take it out before you share a log. Empty, or a game with no server set: nothing changes.
+  does not know: the 11 characters it shows (`A69E01K0427`), or the full 16 (`A69E-01K04270000`). The Tab menu's
+  and the picker's game options have it too, beside the card number. `KEYCHIP` in a game's section wins.
+  windowsloader tells it to the server for every game with a server set; the ALLS, Nu and RingEdge games also
+  present it as their own. The log says whether the server took it, and holds the keychip: take it out before
+  you share a log. Empty, or a game with no server set: nothing changes.
 
 ### Display
 

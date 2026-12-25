@@ -62,6 +62,9 @@ const char *wl_game_options_table_of(const char *name, const char *version);
 
 // 1: the option is drawn on the controls page, not on the game's options page (FIRST_GEAR)
 int wl_controls_option(const char *key);
+// 1: the option is the cabinet's, the same for every game (KEYCHIP): read from and saved to [Network],
+// unless the game's own section has one, which wins and is then the one edited
+int wl_network_option(const char *key);
 
 // A setting's value as a box's: 1 for true, yes, on or a number not 0, 0 for false, no, off or 0
 // (any case), def for anything else

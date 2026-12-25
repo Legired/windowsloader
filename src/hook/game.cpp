@@ -228,6 +228,7 @@ static WlGameOption g_options[MAX_OPTIONS]; // the module's table, with its call
 static int g_optionCount;
 static char g_started[MAX_OPTIONS][WL_OPTION_VALUE_SIZE], g_edited[MAX_OPTIONS][WL_OPTION_VALUE_SIZE];
 static char g_section[64];
+static int g_network[MAX_OPTIONS]; // 1: kept in [Network] (wl_network_option)
 
 void wl_game_set_options(const WlGameOption *options, int count)
 {
@@ -310,12 +311,17 @@ const char *wl_game_option_started(int i)
     return g_started[i];
 }
 
-// The edited values, in the game's section of the file
+static const char *option_section(int i)
+{
+    return g_network[i] ? "Network" : wl_game_option_section();
+}
+
+// The edited values, in the game's section of the file, or [Network]
 int wl_game_options_save(const wchar_t *file)
 {
     int ok = 1;
     for (int i = 0; i < g_optionCount; i++)
-        ok &= wl_settings_write(file, wl_game_option_section(), g_options[i].key, g_edited[i]);
+        ok &= wl_settings_write(file, option_section(i), g_options[i].key, g_edited[i]);
     return ok;
 }
 
@@ -331,8 +337,11 @@ void wl_game_settings(void)
             snprintf(g_started[i], WL_OPTION_VALUE_SIZE, "%s", wl_game_option_bool(o->key) ? "true" : "false");
         else
             wl_game_option(o->key, g_started[i], WL_OPTION_VALUE_SIZE);
+        g_network[i] = wl_network_option(o->key) && !g_started[i][0]; // the game's section has none
+        if (g_network[i])
+            wl_settings_get("Network", o->key, "", g_started[i], WL_OPTION_VALUE_SIZE);
         memcpy(g_edited[i], g_started[i], WL_OPTION_VALUE_SIZE);
-        wl_log("game: option [%s] %s = %s", wl_game_option_section(), o->key, g_started[i]);
+        wl_log("game: option [%s] %s = %s", option_section(i), o->key, g_started[i]);
         if (!strcmp(o->key, "VIRTUAL_DISPLAY"))
             wl_vscreen_settings(g_started[i]); // the screen the game is told (vscreen.h)
     }

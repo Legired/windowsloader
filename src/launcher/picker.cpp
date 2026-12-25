@@ -854,6 +854,7 @@ static struct
     const WlGameOption *options;
     int count;
     char values[PICKER_OPTIONS][WL_OPTION_VALUE_SIZE];
+    int network[PICKER_OPTIONS]; // 1: kept in [Network] (wl_network_option)
     wchar_t file[MAX_PATH], own[MAX_PATH], section[80];
     char title[300], fileShown[MAX_PATH * 3], status[MAX_PATH * 3 + 128];
     int wide; // a wide picture (wl_game_options_wide): 21:9 and the sizes wider than 16:9 offered, as the menu does
@@ -999,6 +1000,9 @@ static void options_open(const Entry *e)
     {
         char read[WL_OPTION_VALUE_SIZE * 3];
         ini_get(f, section, g_opt.options[i].key, "", read, sizeof read);
+        g_opt.network[i] = wl_network_option(g_opt.options[i].key) && !read[0]; // the game's section has none
+        if (g_opt.network[i])
+            ini_get(f, "Network", g_opt.options[i].key, "", read, sizeof read);
         wl_game_option_normalize(&g_opt.options[i], read, g_opt.values[i], WL_OPTION_VALUE_SIZE);
     }
     g_opt.wide = wl_game_options_wide(g_opt.options);
@@ -1101,7 +1105,7 @@ static void options_save(int forGame)
     char section[96];
     wl_utf8(g_opt.section, section, sizeof section);
     for (int i = 0; i < g_opt.count; i++)
-        ok &= ini_put(f, section, g_opt.options[i].key, g_opt.values[i]);
+        ok &= ini_put(f, g_opt.network[i] ? "Network" : section, g_opt.options[i].key, g_opt.values[i]);
     // controls.ini: only what was changed (a missing file is made by the game's first start, with its
     // comments)
     int controlsOk = 1;

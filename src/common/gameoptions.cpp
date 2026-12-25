@@ -69,6 +69,13 @@ static const char g_vscreenHelp[] =
     WL_N("La taille d'écran que le jeu croit avoir, pour un écran plus petit qu'il ne l'accepte (un CRT en 512x384 ou 1024x384 : « The current "
          "resolution is too low »). AUTO : sa taille minimale, seulement quand l'écran est plus petit ; une taille (1280x720) : toujours "
          "elle ; OFF : l'écran réel. Son image est mise ensuite sur l'écran réel selon les réglages d'affichage.");
+// The cabinet's keychip (src/hook/keychip.cpp), beside the card number of the games with an online server
+static const char g_keychipLabel[] = WL_N("Keychip de la borne");
+static const char g_keychipHelp[] =
+    WL_N("Celui que ton serveur a donné à cette borne : 11 caractères (A69E01K0427), ou 16 avec le tiret (A69E-01K04270000). "
+         "Le même pour tous les jeux qui lisent ce fichier de réglages. Vide : celui d'origine du jeu. Pris au prochain lancement.");
+#define KEYCHIP_OPTION {"KEYCHIP", g_keychipLabel, g_keychipHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL}
+
 // rtprofiles.cpp's: the Raw Thrills profiles opened by an Aime card
 static const char g_aimeCodeHelp[] =
     WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur : quand le jeu laisse le joueur se "
@@ -135,6 +142,7 @@ static const WlGameOption g_swdcOptions[] = {
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre compte."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    KEYCHIP_OPTION,
     WL_CARD_READER_OPTIONS,
     {"FREE_PLAY", WL_N("Jeu gratuit"),
      WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
@@ -177,6 +185,7 @@ static const WlGameOption g_idzOptions[] = {
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    KEYCHIP_OPTION,
     WL_CARD_READER_OPTIONS,
     {"FREE_PLAY", WL_N("Jeu gratuit"),
      WL_N("Décoché : une partie par pièce. Écrit au lancement dans la mémoire de la borne, là où le menu de test du système le met "
@@ -239,6 +248,7 @@ static const WlGameOption g_idacOptions[] = {
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"),
      WL_N("Les 20 chiffres de ta carte virtuelle. Insert (ou P1_Card) la pose sur le lecteur. Un numéro différent = un autre profil."),
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    KEYCHIP_OPTION,
     WL_CARD_READER_OPTIONS,
     {"FFB_CONSTANT", WL_N("Force du volant (couple)"),
      WL_N("Le couple que la carte moteur demande, en % (100 : comme le jeu le demande). Pris au prochain lancement."), WL_OPTION_INT, NULL,
@@ -376,6 +386,7 @@ static const WlGameOption g_mkdxOptions[] = {
     MKDX_TEXTURES_OPTION,
     MKDX_AUTH_OPTION,
     MKDX_CARD_OPTIONS,
+    KEYCHIP_OPTION,
     WL_CARD_READER_OPTIONS,
     WL_CAMERA_OPTIONS,
 };
@@ -403,6 +414,7 @@ static const WlGameOption g_wmmt6Options[] = {
     WMMT_LINK_OPTIONS,
     MKDX_AUTH_OPTION, // online: AMAuthd (AMCUS) and the game server, ArcServer's Wangan module
     MKDX_CARD_OPTIONS,
+    KEYCHIP_OPTION,
     WL_CARD_READER_OPTIONS,
 };
 
@@ -468,6 +480,7 @@ static const char g_idWheelHelp[] =
     {"TITLE_HOST", g_id8HostLabel, g_id8HostHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},                        \
     {"TITLE_PORT", g_id8PortLabel, g_id8PortHelp, WL_OPTION_TEXT, NULL, 0, 0, "8088", 1, NULL},                    \
     {"AIME_ACCESS_CODE", g_id8AimeLabel, g_id8AimeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},                  \
+    KEYCHIP_OPTION,                                                                                                \
     WL_CARD_READER_OPTIONS,                                                                                        \
     {"FREE_PLAY", g_id8FreePlayLabel, g_id8FreePlayHelp, WL_OPTION_BOOL, NULL, 0, 0, "true", 1, NULL},             \
     WL_SERVOBOARD_OPTIONS("100"), \
@@ -655,6 +668,7 @@ static const WlGameOption g_dirtydrivinOptions[] = {
      WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     LINK_OPTION(8),
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    KEYCHIP_OPTION,
     WL_CARD_READER_OPTIONS,
     {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
@@ -717,6 +731,7 @@ static const WlGameOption g_bg4Options[] = {
      WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
     // A real card on the PC's reader is a key (taito.cpp's bg4_card_thread), its key kept on ArcServer
     WL_CARD_READER_OPTIONS,
+    KEYCHIP_OPTION,
     {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"),
      WL_N("hôte:port d'ArcServer, qui garde les profils sous le numéro de la carte : retrouvés sur toutes les bornes. Vide : les "
           "profils restent sur ce PC. Pris au prochain lancement."),
@@ -764,6 +779,7 @@ static const WlGameOption g_batmanOptions[] = {
     {"VIRTUAL_DISPLAY", g_vscreenLabel, g_vscreenHelp, WL_OPTION_TEXT, NULL, 0, 0, "1360x768", 1, NULL},
     LINK_OPTION(8),
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    KEYCHIP_OPTION,
     WL_CARD_READER_OPTIONS,
     {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
@@ -797,6 +813,7 @@ static const WlGameOption g_rtcardOptions[] = {
     {"FFB_PHYSICS_GAME", WL_N("Force du jeu (%)"), WL_N("La force que le jeu envoie lui-même au volant, gardée avec ces effets."),
      WL_OPTION_INT, NULL, 0, 200, "100", 0, NULL},
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    KEYCHIP_OPTION,
     WL_CARD_READER_OPTIONS,
     {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
     {"FIRST_GEAR", WL_N("Démarrer la course en 1re"), g_firstGearHelp, WL_OPTION_BOOL, NULL, 0, 0, "false", 0, NULL},
@@ -814,10 +831,16 @@ int wl_controls_option(const char *key)
     return 0;
 }
 
+int wl_network_option(const char *key)
+{
+    return !_stricmp(key, "KEYCHIP");
+}
+
 // taito.cpp's Wacky Races: the link of 4, its password kept by an Aime card on ArcServer
 static const WlGameOption g_wackyOptions[] = {
     LINK_OPTION(4),
     {"AIME_ACCESS_CODE", WL_N("Numéro de carte Aime"), g_aimeCodeHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 0, NULL},
+    KEYCHIP_OPTION,
     WL_CARD_READER_OPTIONS,
     {"ARCSERVER", WL_N("Serveur des profils (ArcServer)"), g_arcserverHelp, WL_OPTION_TEXT, NULL, 0, 0, "", 1, NULL},
 };
